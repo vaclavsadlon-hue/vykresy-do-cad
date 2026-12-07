@@ -1,0 +1,16 @@
+# Záznam rozhodnutí
+
+Každý řádek: datum · rozhodnutí · důvod · kdo rozhodl · odkaz na zápis.
+
+| Datum | Rozhodnutí | Důvod | Kdo | Zápis |
+|---|---|---|---|---|
+| 2026-12-07 | Appka v prohlížeči bez instalace | na PC nebyl Python ani Node | Claude (zadání nechal uživatel na mně) | [01](2026-12-07_01_prvni-verze-desktop.md) |
+| 2026-12-07 | Skenování telefonem včetně režimu „panorama“ | skenery nejsou, výkresy A3 | uživatel | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | Mobilní appka jako **PWA** | iPhone i Android, bez App Store a Macu | uživatel | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | API klíč Anthropic **v telefonu** (nastavení) | jednoduché, bez serveru | uživatel | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | Výpočty v **Pythonu přes Pyodide 0.28.3** (opencv 4.11, numpy 2.2.5, ezdxf 1.4.5) | stejný kód testovatelný na PC; ezdxf umí HATCH a DIMENSION s bloky | Claude | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | Geometrie se vyrovnává **podle napsaných kót** (nejmenší čtverce) | papír se sráží, ruční kresba je nepřesná | Claude | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | DXF **R2013** místo R12 | R12 neumí šrafy | Claude | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | Nainstalován Python 3.12.10 (winget, uživatelsky) | původní Python 3.14 byl smazaný | uživatel povolil („nainstaluj sám“) | [02](2026-12-07_02_mobilni-architektura-a-jadro.md) |
+| 2026-12-07 | Další části běží v samostatných sessions | přání uživatele | uživatel | [README](README.md) |
+| 2026-12-07 | Vývojové zápisy se vedou automaticky v `docs/vyvoj/` | přání uživatele | uživatel | [README](README.md) |

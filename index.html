@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Výkresy do CAD</title>
+<meta name="description" content="Digitalizace starých stavebních výkresů fotoaparátem telefonu do AutoCADu (DXF).">
+<meta name="theme-color" content="#1f3b57">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Výkresy">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="ikony/ikona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="ikony/ikona-180.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 id="title">Výkresy do CAD</h1>
+  <span id="pyStatus" class="chip" title="Stav výpočetního jádra">jádro…</span>
+</header>
+
+<main>
+  <!-- ================= DOMŮ ================= -->
+  <section id="scr-home" class="screen active">
+    <div class="actions">
+      <label class="bigbtn" for="inPhoto"><span class="ico">📷</span><span><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span></label>
+      <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
+      <button class="bigbtn" id="btnSweep"><span class="ico">🎞</span><span><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem – nejostřejší sken</small></span></button>
+      <label class="bigbtn" for="inFile"><span class="ico">🖼</span><span><b>Z galerie / PDF / zálohy</b><small>fotka, sken, PDF nebo záloha projektu</small></span></label>
+      <input id="inFile" type="file" accept="image/*,application/pdf,.json,application/json" hidden>
+    </div>
+    <h2>Uložené projekty</h2>
+    <div id="projList" class="projlist"><p class="muted">Zatím žádné projekty.</p></div>
+  </section>
+
+  <!-- ================= ROHY ================= -->
+  <section id="scr-corners" class="screen full">
+    <div class="fullhead"><b id="cornerTitle">Rohy listu</b><span id="cornerHint" class="muted"></span></div>
+    <div class="canvaswrap"><canvas id="cornerCanvas"></canvas></div>
+    <div class="fullbar">
+      <label class="field inline">Papír
+        <select id="cornerPaper"><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option></select>
+      </label>
+      <button id="cornerReset" class="btn">Celý obrázek</button>
+      <button id="cornerFlat" class="btn" title="Obrázek je už srovnaný sken – použít bez perspektivy">Už je srovnaný</button>
+      <button id="cornerCancel" class="btn">Zrušit</button>
+      <button id="cornerOk" class="btn primary">Srovnat ✓</button>
+    </div>
+  </section>
+
+  <!-- ================= PRŮJEZD ================= -->
+  <section id="scr-sweep" class="screen full dark">
+    <div class="camview">
+      <video id="swVideo" playsinline muted autoplay></video>
+      <img id="swSimImg" alt="" hidden>
+      <div id="swFlash" class="flash"></div>
+      <div class="ovl top">
+        <div id="swAdvice" class="advice lvl-info">…</div>
+        <div id="swTilt" class="tilt" hidden></div>
+        <div data-phase="track" class="speed"><span>rychlost</span><div class="track"><div id="swSpeedBar" class="bar ok"></div></div></div>
+      </div>
+      <canvas id="swMap" class="minimap" data-phase="track"></canvas>
+      <div class="ovl bottom">
+        <div id="swCount" class="count"></div>
+        <div data-phase="overview" class="row">
+          <button id="swCancel" class="btn">Zrušit</button>
+          <button id="swShoot" class="shutter" aria-label="Vyfotit celý list"></button>
+          <span class="muted small" id="swRes"></span>
+        </div>
+        <div data-phase="track" class="row">
+          <button id="swPause" class="btn">⏸ Pauza</button>
+          <button id="swTorch" class="btn" hidden>🔦 Světlo</button>
+          <button id="swDone" class="btn">✓ Hotovo – složit</button>
+        </div>
+        <div data-phase="compose" class="col">
+          <progress id="swProg" max="1" value="0"></progress>
+          <span id="swProgText">Skládám…</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= KONTROLA ================= -->
+  <section id="scr-review" class="screen review">
+    <div class="viewer">
+      <canvas id="revCanvas"></canvas>
+      <div class="viewer-tools">
+        <details id="revLayers" class="layers">
+          <summary>Vrstvy</summary>
+          <label><input type="checkbox" data-layer="sken"> Sken</label>
+          <label><input type="checkbox" data-layer="cary"> Čáry ze skenu</label>
+          <label><input type="checkbox" data-layer="zdi"> Zdi</label>
+          <label><input type="checkbox" data-layer="otvory"> Okna a dveře</label>
+          <label><input type="checkbox" data-layer="koty"> Kóty</label>
+          <label><input type="checkbox" data-layer="texty"> Texty</label>
+          <label><input type="checkbox" data-layer="mistnosti"> Místnosti</label>
+          <label><input type="checkbox" data-layer="necitelne"> Nečitelné</label>
+          <label><input type="checkbox" data-layer="upozorneni"> Upozornění</label>
+        </details>
+        <button id="revFit" class="btn small">⤢ Celý list</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panelhead">
+        <input id="projName" class="name" aria-label="Název projektu">
+        <div class="row">
+          <button id="btnRead" class="btn primary">🔍 Přečíst výkres</button>
+          <button id="btnRecalc" class="btn" disabled>↻ Přepočítat</button>
+        </div>
+        <div id="readInfo" class="muted small"></div>
+      </div>
+      <div class="tabs" id="revTabs">
+        <button data-tab="warn" class="on">Upozornění <span id="cntWarn" class="badge"></span></button>
+        <button data-tab="dims">Kóty <span id="cntDims" class="badge"></span></button>
+        <button data-tab="texts">Texty <span id="cntTexts" class="badge"></span></button>
+        <button data-tab="rooms">Místnosti</button>
+      </div>
+      <div class="tabpane on" data-pane="warn"><ol id="listWarn" class="list"></ol></div>
+      <div class="tabpane" data-pane="dims"><div id="listDims" class="list"></div></div>
+      <div class="tabpane" data-pane="texts"><div id="listTexts" class="list"></div></div>
+      <div class="tabpane" data-pane="rooms"><div id="listRooms" class="list"></div></div>
+    </div>
+  </section>
+
+  <!-- ================= EXPORT ================= -->
+  <section id="scr-export" class="screen">
+    <h2>Výstup pro AutoCAD</h2>
+    <div id="expSummary" class="card muted">Nejdřív naskenujte a přečtěte výkres.</div>
+    <div class="actions">
+      <button id="btnShare" class="bigbtn" disabled><span class="ico">📤</span><span><b>Sdílet / odeslat</b><small>DXF + vyčištěný sken PNG + protokol (e-mail, Disk, WhatsApp…)</small></span></button>
+      <button id="btnDlDxf" class="btn wide" disabled>⬇ Stáhnout DXF</button>
+      <button id="btnDlPng" class="btn wide" disabled>⬇ Stáhnout vyčištěný sken (PNG)</button>
+      <button id="btnDlTxt" class="btn wide" disabled>⬇ Stáhnout protokol (TXT)</button>
+      <button id="btnBackup" class="btn wide" disabled>💾 Záloha projektu (pro jiné zařízení)</button>
+    </div>
+    <p class="muted small">PNG se skenem dejte do stejné složky jako DXF – v AutoCADu je to podklad v hladině SKEN.</p>
+    <pre id="expProto" class="proto" hidden></pre>
+  </section>
+
+  <!-- ================= NASTAVENÍ ================= -->
+  <section id="scr-settings" class="screen">
+    <h2>Nastavení</h2>
+    <div class="card">
+      <label class="field">API klíč Anthropic
+        <input id="setKey" type="password" autocomplete="off" placeholder="sk-ant-…" spellcheck="false">
+      </label>
+      <p class="muted small">Klíč zůstává jen v tomto zařízení (v prohlížeči). Výkres se posílá přímo do Anthropic.</p>
+      <div class="row"><button id="btnTestKey" class="btn">Ověřit klíč</button><span id="keyInfo" class="small"></span></div>
+    </div>
+    <div class="card">
+      <label class="field">Model
+        <select id="setModel">
+          <option value="claude-opus-5-5">Claude Opus 5.5 (doporučeno)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (levnější)</option>
+          <option value="claude-fable-5-2">Claude Fable 5.2 (nejschopnější, dražší)</option>
+        </select>
+      </label>
+      <label class="field">Pečlivost čtení
+        <select id="setEffort"><option value="medium">střední</option><option value="high" selected>vysoká (doporučeno)</option><option value="xhigh">velmi vysoká</option></select>
+      </label>
+      <label class="field">Dělení listu na výřezy
+        <select id="setTiles"><option value="auto" selected>automaticky (A3 ≈ 6 výřezů)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option></select>
+      </label>
+    </div>
+    <div class="card">
+      <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
+      <button id="btnSimSweep" class="btn">▶ Simulace průjezdu z testovacích snímků</button>
+      <button id="btnSimPhoto" class="btn">▶ Testovací fotka (tests/data/foto.jpg)</button>
+    </div>
+    <div class="card">
+      <div id="storageInfo" class="small muted"></div>
+      <button id="btnUpdate" class="btn">↻ Aktualizovat aplikaci</button>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button data-go="home" class="on"><span>📁</span>Projekty</button>
+  <button data-go="review"><span>🔍</span>Kontrola</button>
+  <button data-go="export"><span>📤</span>Export</button>
+  <button data-go="settings"><span>⚙</span>Nastavení</button>
+</nav>
+
+<div id="busy" class="busy" hidden>
+  <div class="busybox">
+    <div class="spinner"></div>
+    <div id="busyText">Pracuji…</div>
+    <progress id="busyProg" max="1" hidden></progress>
+    <button id="busyCancel" class="btn small" hidden>Zrušit</button>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/pyrt.js"></script>
+<script src="js/img.js"></script>
+<script src="js/store.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/corners.js"></script>
+<script src="js/sweep.js"></script>
+<script src="js/review.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# Testovací data – vygeneruje je `python tests/make_synthetic.py` (≈ 56 MB)
+tests/data/
+
+# Výstupy exportu a testování v kořeni projektu (DXF, skripty, skeny, protokoly)
+/*.dxf
+/*.scr
+/*_sken.png
+/*_protokol.txt
+/*_mistnosti.csv
+/*_projekt.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Lokální nastavení Claude Code
+.claude/settings.local.json
+
+# Systém
+Thumbs.db
+desktop.ini
+.DS_Store

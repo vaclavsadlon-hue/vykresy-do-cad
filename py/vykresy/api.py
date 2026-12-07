@@ -1,0 +1,407 @@
+"""
+Rozhraní jádra pro webovou appku (běží v Pyodide ve Web Workeru).
+
+Všechny příkazy jdou přes dispatch(cmd, args_json, buf):
+  - args_json: JSON s parametry
+  - buf: volitelný binární vstup (obraz v šedotónu w×h, nebo PNG/JPEG bajty)
+  - vrací (JSON text, bytes | None)
+
+Stav (fotka, srovnaný list, tracker průjezdu, keyframy, linework, model) drží modul.
+Průběh dlouhých operací hlásí přes set_progress(cb) → cb(JSON text).
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+
+import cv2
+import numpy as np
+
+from . import scan
+from .linework import Linework, normalize
+
+S: dict = {}            # stav
+_progress = None
+
+
+# ------------------------------------------------------------------ pomocné
+def set_progress(cb):
+    global _progress
+    _progress = cb
+
+
+def _report(stage, done=0, total=0, text=""):
+    if _progress is not None:
+        try:
+            _progress(json.dumps({"stage": stage, "done": done, "total": total, "text": text}, ensure_ascii=False))
+        except Exception:
+            pass
+
+
+def _np(buf):
+    if buf is None:
+        return None
+    if hasattr(buf, "to_py"):
+        buf = buf.to_py()
+    return np.frombuffer(buf, np.uint8)
+
+
+def _gray(buf, w, h):
+    a = _np(buf)
+    if a.size == w * h:
+        return a.reshape(h, w).copy()
+    if a.size == w * h * 4:
+        return cv2.cvtColor(a.reshape(h, w, 4), cv2.COLOR_RGBA2GRAY)
+    raise ValueError(f"Velikost obrazu nesedí: {a.size} B pro {w}×{h}")
+
+
+def _jdef(o):
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        v = float(o)
+        return None if math.isnan(v) or math.isinf(v) else v
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, (set, tuple)):
+        return list(o)
+    return str(o)
+
+
+def _clean(o):
+    """NaN/inf → None (JSON je neumí)"""
+    if isinstance(o, float):
+        return None if (math.isnan(o) or math.isinf(o)) else o
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    return o
+
+
+def _preview(img, max_side):
+    h, w = img.shape[:2]
+    s = min(1.0, max_side / max(h, w))
+    if s < 1:
+        img = cv2.resize(img, (max(1, int(w * s)), max(1, int(h * s))), interpolation=cv2.INTER_AREA)
+    return img
+
+
+def _set_sheet(img, dpi, paper_mm, source):
+    S["sheet"] = img
+    S["dpi"] = float(dpi)
+    S["paper_mm"] = [float(paper_mm[0]), float(paper_mm[1])]
+    S["source"] = source
+    S["sheet_ver"] = S.get("sheet_ver", 0) + 1
+    S.pop("lw", None)
+    S.pop("model", None)
+    h, w = img.shape
+    return {"w": w, "h": h, "dpi": S["dpi"], "paper_mm": S["paper_mm"], "source": source}
+
+
+def _need_sheet():
+    if S.get("sheet") is None:
+        raise ValueError("Není načtený žádný list – nejdřív naskenujte nebo otevřete výkres.")
+    return S["sheet"]
+
+
+# ------------------------------------------------------------------ příkazy
+def c_ping():
+    import sys
+    return {"python": sys.version.split()[0], "numpy": np.__version__, "opencv": cv2.__version__}
+
+
+def c_load_photo(_buf, w, h):
+    """fotka (šedotón) → detekce rohů listu"""
+    img = _gray(_buf, w, h)
+    S["photo"] = img
+    t = time.time()
+    det = scan.detect_page(img)
+    det["w"], det["h"] = w, h
+    det["ms"] = int((time.time() - t) * 1000)
+    return det
+
+
+def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
+    """srovná fotku podle 4 rohů. role=sheet → list pro čtení, role=reference → přehled pro průjezd"""
+    img = S.get("photo")
+    if img is None:
+        raise ValueError("Chybí fotka.")
+    rec = scan.rectify(img, quad, paper, custom_mm)
+    if role == "reference":
+        S["ref"] = rec
+        S["tracker"] = scan.Tracker(rec["image"], rec["paper_mm"])
+        S["kfs"] = []
+        S["prior"] = None
+        S["pending"] = None
+        S.pop("photo", None)
+        tr = S["tracker"]
+        cm = tr.content_mask()
+        S["content"] = cm
+        h, w = rec["image"].shape
+        prev = _preview(rec["image"], 420)
+        ph, pw = prev.shape
+        return ({"w": w, "h": h, "dpi": rec["dpi"], "paper_mm": rec["paper_mm"], "grid": list(cm.shape),
+                 "content": cm.astype(np.uint8).ravel().tolist(), "prev_w": pw, "prev_h": ph}, prev.tobytes())
+    info = _set_sheet(rec["image"], rec["dpi"], rec["paper_mm"], "foto")
+    info["native_dpi"] = rec["native_dpi"]
+    S.pop("photo", None)
+    return info
+
+
+def c_set_sheet(_buf, w=0, h=0, dpi=300.0, paper_mm=None, encoded=False, source="import"):
+    """hotový list: šedotón w×h, nebo zakódovaný PNG/JPEG (encoded=True)"""
+    if encoded:
+        img = cv2.imdecode(_np(_buf), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            raise ValueError("Obrázek nejde načíst.")
+    else:
+        img = _gray(_buf, w, h)
+    hh, ww = img.shape
+    if not paper_mm:
+        paper_mm = [ww / dpi * 25.4, hh / dpi * 25.4]
+    return _set_sheet(img, dpi, paper_mm, source)
+
+
+def c_sheet_preview(max_side=1600, clean=False):
+    img = _need_sheet()
+    if clean:
+        img = normalize(img, S["dpi"])
+    p = _preview(img, max_side)
+    h, w = p.shape
+    H, W = S["sheet"].shape
+    return {"w": w, "h": h, "full_w": W, "full_h": H, "dpi": S["dpi"], "paper_mm": S["paper_mm"]}, p.tobytes()
+
+
+def c_sheet_png(clean=True):
+    img = _need_sheet()
+    if clean:
+        img = normalize(img, S["dpi"])
+    ok, enc = cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    return {"bytes": int(enc.size)}, enc.tobytes()
+
+
+def c_tile_jpeg(x, y, w, h, max_side=2000, quality=88, clean=True):
+    """výřez listu jako JPEG pro Claude (souřadnice v px listu)"""
+    img = _need_sheet()
+    H, W = img.shape
+    x0, y0 = max(0, int(x)), max(0, int(y))
+    x1, y1 = min(W, int(round(x + w))), min(H, int(round(y + h)))
+    crop = img[y0:y1, x0:x1]
+    if clean:
+        crop = normalize(crop, S["dpi"])
+    s = min(1.0, max_side / max(crop.shape))
+    if s < 1:
+        crop = cv2.resize(crop, (max(1, int(round(crop.shape[1] * s))), max(1, int(round(crop.shape[0] * s)))),
+                          interpolation=cv2.INTER_AREA)
+    ok, enc = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
+    return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "scale": s, "out_w": crop.shape[1], "out_h": crop.shape[0]}, enc.tobytes()
+
+
+# ---- průjezd
+def _cov_list():
+    tr = S["tracker"]
+    cm = S.get("content")
+    return {"coverage": (tr.coverage > 0.5).astype(np.uint8).ravel().tolist(),
+            "covered": tr.coverage_fraction(cm), "n_kf": len(S.get("kfs", []))}
+
+
+def c_track(_buf, w, h, t, min_new=0.25):
+    """zmenšený snímek z kamery → poloha na listu, rada, zda uložit plný snímek"""
+    tr = S.get("tracker")
+    if tr is None:
+        raise ValueError("Nejdřív vyfoťte přehled celého listu.")
+    img = _gray(_buf, w, h)
+    t0 = time.time()
+    loc = tr.locate(img, float(t), S.get("prior"))
+    cap = tr.should_capture(loc, min_new)
+    if loc["ok"]:
+        S["prior"] = np.array(loc["H"])
+        S["fails"] = 0
+    else:
+        S["fails"] = S.get("fails", 0) + 1
+        if S["fails"] > 2:
+            S["prior"] = None
+    S["pending"] = {"H": loc["H"], "corners_mm": loc.get("corners_mm"), "small_w": w} if cap else None
+    keys = ("ok", "advice", "level", "sharp_rel", "content", "rel_speed", "speed_mm_s", "frac_sheet",
+            "corners_mm", "center_mm", "new_area", "footprint_mm", "inliers")
+    out = {k: loc.get(k) for k in keys}
+    out["capture"] = cap
+    out["ms"] = int((time.time() - t0) * 1000)
+    out["n_kf"] = len(S.get("kfs", []))
+    return _clean(out)
+
+
+def c_add_keyframe(_buf, w, h):
+    """plné rozlišení snímku, který track() označil k uložení"""
+    p = S.get("pending")
+    if not p:
+        return {"added": False, **_cov_list()}
+    img = _gray(_buf, w, h)
+    S["kfs"].append({"image": img, "H_small": p["H"], "small_scale": p["small_w"] / w})
+    if p.get("corners_mm"):
+        S["tracker"].mark_covered(p["corners_mm"])
+    S["pending"] = None
+    return {"added": True, **_cov_list()}
+
+
+def c_sweep_status():
+    return _cov_list()
+
+
+def c_composite(out_dpi=300.0):
+    ref, tr, kfs = S.get("ref"), S.get("tracker"), S.get("kfs") or []
+    if ref is None:
+        raise ValueError("Chybí přehledový snímek.")
+    n = len(kfs)
+    orig = scan._register_to_ref
+    cnt = [0]
+
+    def wrapped(*a, **k):
+        cnt[0] += 1
+        _report("composite", cnt[0], n, f"Skládám snímek {cnt[0]} z {n}")
+        return orig(*a, **k)
+
+    scan._register_to_ref = wrapped
+    try:
+        t = time.time()
+        comp = scan.composite(ref["image"], ref["dpi"], ref["paper_mm"], kfs, tr, out_dpi=out_dpi)
+    finally:
+        scan._register_to_ref = orig
+    used = sum(1 for r in comp["report"] if r.get("used"))
+    info = _set_sheet(comp["image"], comp["dpi"], ref["paper_mm"], "pruchod")
+    info.update({"coverage": comp["coverage"], "used": used, "keyframes": n, "s": round(time.time() - t, 1),
+                 "report": [r for r in comp["report"] if not r.get("used")]})
+    S["kfs"] = []
+    return _clean(info)
+
+
+def c_sweep_reset():
+    for k in ("ref", "tracker", "kfs", "prior", "pending", "content"):
+        S.pop(k, None)
+    return {"ok": True}
+
+
+# ---- čtení a rekonstrukce
+def _linework():
+    lw = S.get("lw")
+    if lw is None or S.get("lw_ver") != S.get("sheet_ver"):
+        _report("linework", 0, 1, "Hledám čáry ve skenu…")
+        lw = Linework(_need_sheet(), S["dpi"])
+        S["lw"], S["lw_ver"] = lw, S.get("sheet_ver")
+    return lw
+
+
+def c_linework():
+    lw = _linework()
+    segs = [[round(s["x1"]), round(s["y1"]), round(s["x2"]), round(s["y2"])] for s in lw.segments()]
+    return {"summary": lw.summary(), "segments": segs}
+
+
+def c_reconstruct(ai, options=None):
+    from .reconstruct import Reconstructor
+
+    sheet = _need_sheet()
+    lw = _linework()
+    H, W = sheet.shape
+    _report("reconstruct", 0, 1, "Skládám model…")
+    t = time.time()
+    r = Reconstructor(json.loads(json.dumps(ai)), lw, S["dpi"], (W, H), options=options or {})
+    model = r.run()
+    S["model"] = model
+    S["ai"] = ai
+    warns = []
+    for wn in model["warnings"]:
+        warns.append({"level": wn.get("level"), "text": wn.get("text"), "x": wn.get("x"), "y": wn.get("y"), "kind": wn.get("kind")})
+    dims = [{"text": d.get("text"), "value": d.get("value"), "check": d.get("check")} for d in model["dims"]]
+    rooms = [{"number": rm.get("number"), "name": rm.get("name"), "area_written": rm.get("area_written"),
+              "area_calc": rm.get("area_calc"), "area_diff_pct": rm.get("area_diff_pct")} for rm in model["rooms"]]
+    unexpl = [[round(v, 1) for v in (a[0], a[1], b[0], b[1])] for a, b in model.get("unexplained", [])]
+    return _clean({"warnings": warns, "stats": model["stats"], "scale_den": model["scale_den"], "mm_per_px": model["mm_per_px"],
+                   "sheet_mm": [model["sheet"]["w"], model["sheet"]["h"]], "dims": dims, "rooms": rooms,
+                   "n_unexplained": len(unexpl), "s": round(time.time() - t, 2)})
+
+
+def _protocol(name, rep):
+    m = S["model"]
+    tb = m.get("title_block") or {}
+    dr = m.get("drawing") or {}
+    st = m["stats"]
+    L = [f"PROTOKOL DIGITALIZACE – {name}", "=" * 60,
+         f"Datum zpracování: {time.strftime('%d.%m.%Y %H:%M')}",
+         f"Zdroj: {S.get('source', '?')}, list {S['paper_mm'][0]:.0f}×{S['paper_mm'][1]:.0f} mm, sken {S['dpi']:.0f} DPI",
+         f"Měřítko: 1:{m['scale_den']:.0f} ({dr.get('scale_text', '')}), jednotky kót: {dr.get('dimension_unit', '')}",
+         f"Výkres: {dr.get('title', '')} – {dr.get('summary', '')}", ""]
+    if any(v for k, v in tb.items() if k != "other"):
+        L.append("RAZÍTKO")
+        names = {"project": "Stavba", "investor": "Investor", "location": "Místo", "author": "Projektant", "drawn_by": "Kreslil",
+                 "date": "Datum", "drawing_number": "Číslo výkresu", "part": "Část", "stage": "Stupeň"}
+        for k, lab in names.items():
+            if tb.get(k):
+                L.append(f"  {lab}: {tb[k]}")
+        L.append("")
+    L += ["VÝSLEDEK",
+          f"  zdi: {st['walls']} (potvrzeno ve skenu {st['walls_with_evidence']})",
+          f"  otvory: {st['openings']}",
+          f"  kóty: {st['dims']} (použito pro geometrii {st['dims_used']}, v rozporu {st['dims_conflict']})",
+          f"  místnosti s kontrolou plochy: {st['rooms_checked']} (sedí {st['rooms_ok']})",
+          f"  nezařazené čáry ze skenu: {st['unexplained']}",
+          f"  DXF: {rep.get('entities')} entit, kontrola souboru: chyb {rep.get('errors')}, oprav {rep.get('fixes')}", ""]
+    for rm in m["rooms"]:
+        ac = rm.get("area_calc")
+        L.append(f"  místnost {rm.get('number', '')} {rm.get('name', '')}: napsáno {rm.get('area_written')} m², vypočteno "
+                 f"{'' if ac is None else round(ac, 2)} m²")
+    L += ["", "CO ZKONTROLOVAT (hladina KONTROLA v DXF)"]
+    for wn in m["warnings"]:
+        mark = {"error": "!!", "warn": "! ", "info": "  "}.get(wn.get("level"), "  ")
+        L.append(f" {mark} {wn.get('text')}")
+    L += ["", "Pozn.: Geometrie je přichycená na čáry ve skenu a řízená kótami. Sken je v DXF jako podklad (hladina SKEN) –",
+          "soubor PNG musí ležet ve stejné složce jako DXF."]
+    return "\n".join(L)
+
+
+def c_export(name="vykres", image_name=None):
+    from . import dxfout
+
+    if S.get("model") is None:
+        raise ValueError("Nejdřív spusťte rekonstrukci.")
+    H, W = S["sheet"].shape
+    _report("export", 0, 1, "Zapisuji DXF…")
+    text, rep = dxfout.export(S["model"], image_name or f"{name}_sken.png", (W, H))
+    proto = _protocol(name, rep)
+    return _clean({"report": rep, "protocol": proto, "chars": len(text)}), text.encode("utf-8")
+
+
+def c_check_dxf(_buf):
+    """nezávislé načtení DXF a audit (pro ověření)"""
+    import io
+
+    import ezdxf
+
+    txt = bytes(_np(_buf)).decode("utf-8")
+    doc = ezdxf.read(io.StringIO(txt))
+    aud = doc.audit()
+    cnt = {}
+    for e in doc.modelspace():
+        cnt[e.dxftype()] = cnt.get(e.dxftype(), 0) + 1
+    return {"version": doc.dxfversion, "errors": len(aud.errors), "fixes": len(aud.fixes), "entities": cnt,
+            "layers": [l.dxf.name for l in doc.layers]}
+
+
+COMMANDS = {k[2:]: v for k, v in dict(globals()).items() if k.startswith("c_") and callable(v)}
+
+
+def dispatch(cmd, args_json="{}", buf=None):
+    fn = COMMANDS.get(cmd)
+    if fn is None:
+        raise ValueError(f"Neznámý příkaz {cmd}")
+    args = json.loads(args_json) if args_json else {}
+    if buf is not None and type(buf).__name__ not in ("JsNull", "NoneType"):   # JS null → pyodide jsnull
+        args["_buf"] = buf
+    res = fn(**args)
+    if isinstance(res, tuple):
+        obj, b = res
+    else:
+        obj, b = res, None
+    return json.dumps(_clean(obj), default=_jdef, ensure_ascii=False), b
