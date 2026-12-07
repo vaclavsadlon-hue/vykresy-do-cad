@@ -202,7 +202,8 @@
       s.insul = {};
       for (const z of truth.insulation) s.insul[z.kind] = [len(z.polyline), 0, 0];
       for (const z of m.insulation) { const a = s.insul[z.kind] || (s.insul[z.kind] = [0, 0, 0]); a[1] += len(z.polyline); a[2]++; }
-      s.lines = m.lines.map(l => `${l.kind}:${Math.round(Math.hypot(l.x2 - l.x1, l.y2 - l.y1))}`);
+      s.axisCopies = m.lines.filter(l => l._from_axes).length;
+      s.lines = m.lines.filter(l => !l._from_axes).map(l => `${l.kind}:${Math.round(Math.hypot(l.x2 - l.x1, l.y2 - l.y1))}`);
       s.axes = m.axes.map(a => `${a.label || '?'}:${Math.round(Math.hypot(a.x2 - a.x1, a.y2 - a.y1))}${a.bubble_x != null ? '◯' : ''}`);
       s.axesOk = m.axes.length === truth.axes.length && truth.axes.every(t => m.axes.some(a => a.label === t.label && a.bubble_x != null &&
         Math.abs(Math.hypot(a.x2 - a.x1, a.y2 - a.y1) - Math.hypot(t.x2 - t.x1, t.y2 - t.y1)) < 15));
@@ -240,6 +241,7 @@
       const insOk = Object.entries(A.s.insul).every(([, a]) => Math.abs(a[1] - a[0]) / a[0] < 0.03);
       ok('A: délka izolací = pravda ±3 %, kusy spojené', insOk && A.s.insul.thermal[2] === 1, Object.entries(A.s.insul).map(([k, a]) => `${k} ${(a[1] / a[0] * 100).toFixed(1)} % (${a[2]} kusů)`).join(', '));
       ok('A: osa přes 4 výřezy = 1 úsečka', A.s.lines.filter(x => x.startsWith('axis')).length === 1, A.s.lines.join(', '));
+      ok('A: osy z axes zkopírovány i do lines (kompatibilita s Pythonem)', A.s.axisCopies === truth.axes.length, String(A.s.axisCopies));
       const r = A.res.result;
       ok('A: osy přes výřezy spojené, označení a kroužek zachovány', A.s.axesOk, A.s.axes.join(', '));
       ok('A: označení prvků (text, rámeček) bez duplicit', A.s.marks[0] === A.s.marks[1] && A.s.marks[2] === 0, A.s.marks.join('/'));

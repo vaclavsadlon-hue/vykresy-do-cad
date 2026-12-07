@@ -779,7 +779,8 @@ ${TEMPLATE}`;
       stairs: dedupe(ordered('stairs', st => { const l = st.lines[0] || { x1: 0, y1: 0 }; return [l.x1, l.y1]; }),
         (a, b) => { const p = a.lines[0] || { x1: 0, y1: 0 }, q = b.lines[0] || { x1: 0, y1: 0 }; return norm(a.label) === norm(b.label) && dist([p.x1, p.y1], [q.x1, q.y1]) < tol * 3; }),
       symbols: dedupe(ordered('symbols', boxMid), (a, b) => a.kind === b.kind && dist(boxMid(a), boxMid(b)) < tol),
-      lines: fix(segs, (ss) => mergeSegs(ss, tol * 0.3)),
+      // osy navíc i jako čáry kind 'axis' – současný Python kreslí osy z lines (až bude číst axes, tyto kopie má přeskočit: `_from_axes`)
+      lines: fix(segs, (ss) => mergeSegs(ss, tol * 0.3)).concat(axes.map(a => ({ kind: 'axis', x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2, _from_axes: true }))),
       unreadable: [],
       warnings: [],
     };
@@ -829,7 +830,7 @@ ${TEMPLATE}`;
       insulation: m.insulation.filter(z => z.polyline.some(p => inT(p[0], p[1]))).map(z => [z.kind, z.label, ...bb(bboxOf(z.polyline))]),
       stairs: m.stairs.filter(st => st.lines.some(segIn)).map(st => [st.label, st.lines.length]),
       symbols: m.symbols.filter(y => inT((y.x0 + y.x1) / 2, (y.y0 + y.y1) / 2)).map(y => [y.kind, y.label, ...bb(y)]),
-      lines: m.lines.filter(segIn).map(l => [l.kind, X(l.x1), Y(l.y1), X(l.x2), Y(l.y2)]),
+      lines: m.lines.filter(l => !l._from_axes && segIn(l)).map(l => [l.kind, X(l.x1), Y(l.y1), X(l.x2), Y(l.y2)]),
       unreadable: m.unreadable.filter(u => inT((u.x0 + u.x1) / 2, (u.y0 + u.y1) / 2)).map(u => [u.what, ...bb(u)]),
     };
     for (const k of Object.keys(out)) if (!out[k].length) delete out[k];
