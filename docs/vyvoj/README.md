@@ -18,5 +18,6 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [03](2026-12-07_03_presnost-jadra.md) | 2026-12-07 | Přesnost a robustnost jádra (session *presnost-jadra*) | cíl splněn (6/6 PASS), σ 1,0 nedokončeno |
 | [04](2026-12-07_04_mobilni-pwa.md) | 2026-12-07 | Mobilní PWA: kamera, průjezd, Pyodide, Claude, export (session *mobilni-pwa*) | hotovo, čeká na test na telefonu |
 | [05](2026-12-07_05_nasazeni-github-pages.md) | 2026-12-07 | Git a nasazení na GitHub Pages | nasazeno |
+| [06](2026-12-07_06_oprava-schematu-ai.md) | 2026-12-07 | Oprava čtení Claudem (schéma příliš velké → šablona + kontrola) | nasazeno, čeká na test |
 
 > Poznámka 2026-12-07: obě sessions zastavil bezpečnostní filtr API (`reasoning_extraction`) hned poté, co dostaly pokyn psát „co zkoušely a proč“. Zápisy se proto zadávají jen jako věcný changelog (soubory, výsledky, otevřené problémy).

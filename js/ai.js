@@ -68,6 +68,59 @@ const AI = (() => {
     warnings: arr(str),
   });
 
+  /* ---------- šablona do zadání + kontrola odpovědi ----------
+     Schéma se NEposílá jako structured output (API ho odmítlo: „compiled grammar is too large“).
+     Claude dostane šablonu v textu a odpověď se tu zkontroluje a doplní podle SCHEMA. */
+  function template(s) {
+    if (s.anyOf) return template(s.anyOf.find(x => x.type !== 'null'));
+    if (s.enum) return s.enum.join('|');
+    if (Array.isArray(s.type)) return s.type.join('|');
+    if (s.type === 'object') { const o = {}; for (const [k, v] of Object.entries(s.properties)) o[k] = template(v); return o; }
+    if (s.type === 'array') return [template(s.items)];
+    return s.type === 'boolean' ? 'true|false' : s.type;
+  }
+  const TEMPLATE = JSON.stringify(template(SCHEMA));
+
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  const toNum = (v) => isNum(v) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v.replace(',', '.')) ? +v.replace(',', '.') : NaN);
+  /** doplní chybějící pole, opraví typy; prvky polí s chybějící povinnou souřadnicí zahodí (vrací null) */
+  function normalize(v, s) {
+    if (s.anyOf) {
+      if (v == null) return null;
+      const r = normalize(v, s.anyOf.find(x => x.type !== 'null'));
+      return r === null ? null : r;
+    }
+    if (s.enum) return s.enum.includes(v) ? v : (s.enum.includes('cm') ? 'cm' : s.enum[s.enum.length - 1]);
+    if (Array.isArray(s.type)) { const n = toNum(v); return Number.isFinite(n) ? n : null; }
+    switch (s.type) {
+      case 'number': { const n = toNum(v); return Number.isFinite(n) ? n : NaN; }
+      case 'string': return v == null ? '' : String(v);
+      case 'boolean': return v === true || v === 'true';
+      case 'array': return (Array.isArray(v) ? v : []).map(x => normalize(x, s.items)).filter(x => x !== null);
+      case 'object': {
+        const src = v && typeof v === 'object' ? v : {};
+        const o = {};
+        for (const [k, ps] of Object.entries(s.properties)) {
+          o[k] = normalize(src[k], ps);
+          if (ps.type === 'number' && Number.isNaN(o[k])) return null;   // bez povinné souřadnice je prvek k ničemu
+        }
+        return o;
+      }
+    }
+    return v;
+  }
+  function parseJson(text) {
+    let t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('v odpovědi není JSON');
+    return JSON.parse(t.slice(a, b + 1));
+  }
+  function toResult(raw) {
+    const r = normalize(raw, SCHEMA);
+    if (!r) throw new Error('odpověď neodpovídá šabloně');
+    return r;
+  }
+
   const SYSTEM = `Jsi zkušený český stavební technik. Digitalizuješ staré ručně kreslené stavební výkresy (převážně z let 1950–1990, tuš nebo tužka na pauzáku či papíře) do AutoCADu.
 Dostaneš srovnaný sken listu nebo jeho výřez. Přečti ho a vrať data přesně podle schématu. Geometrii pak program přichytí na čáry ve skenu a dopočítá z kót – tvoje souřadnice proto stačí přibližné (do 1–2 % rozměru obrázku), ale ČÍSLA, TEXTY a VZTAHY musí být správně.
 
@@ -99,7 +152,10 @@ MĚŘÍTKO: scale_text doslova ("M 1:100"), scale_denominator číslo (100), jin
 NEČITELNÁ MÍSTA (unreadable): každé místo, kde nejde jistě přečíst číslo, text nebo kresbu (skvrna, přehyb, vybledlá tužka, utržený roh) – obdélník + co tam je (what) + poznámka (note). Raději nahlas víc než méně.
 warnings: česky stručně celková upozornění (např. „papír je zvlněný“, „chybí měřítko“).
 
-Nic si nevymýšlej. Co není na výkrese, vynech; nejisté označ confidence low.`;
+Nic si nevymýšlej. Co není na výkrese, vynech; nejisté označ confidence low.
+
+FORMÁT ODPOVĚDI: vrať POUZE jeden JSON objekt (bez dalšího textu a bez \`\`\`) přesně s touto strukturou. Hodnoty v šabloně říkají typ: "number" = číslo, "number|null" = číslo nebo null, "string" = text (neznámé = ""), "a|b|c" = jedna z uvedených hodnot, [ … ] = seznam takových prvků (může být prázdný). title_block_bbox může být i null.
+${TEMPLATE}`;
 
   /* ---------- přepočet souřadnic ---------- */
   const XK = ['x', 'x1', 'x2', 'text_x', 'label_x', 'hinge_x', 'swing_x', 'x0'];
@@ -150,39 +206,46 @@ Nic si nevymýšlej. Co není na výkrese, vynech; nejisté označ confidence lo
   }
 
   async function callClaude(client, A, cfg, b64, w, h, ctxText, signal) {
-    const params = {
+    const ask = (extra) => ({
       model: cfg.model,
       max_tokens: 64000,
       thinking: { type: 'adaptive' },
       system: SYSTEM,
-      output_config: { effort: cfg.effort, format: { type: 'json_schema', schema: SCHEMA } },
+      output_config: { effort: cfg.effort },
       messages: [{
         role: 'user',
         content: [
           { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } },
-          { type: 'text', text: `Rozměr obrázku: ${w} × ${h} px.\n${ctxText}\nPřečti výkres a vrať data podle schématu.` },
+          { type: 'text', text: `Rozměr obrázku: ${w} × ${h} px.\n${ctxText}\nPřečti výkres a vrať JSON podle šablony.${extra}` },
         ],
       }],
-    };
-    let msg;
-    try {
-      // server-side fallback: když model požadavek odmítne, API ho zopakuje na záložním modelu
-      const stream = client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal });
-      msg = await stream.finalMessage();
-    } catch (e) {
-      if (e instanceof A.BadRequestError && /fallback/i.test(e.message || '')) {
-        msg = await client.messages.stream(params, { signal }).finalMessage();
-      } else throw e;
+    });
+    let lastErr = null, inTok = 0, outTok = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const params = ask(attempt ? '\nPOZOR: předchozí odpověď nebyla platný JSON. Vrať jen samotný JSON objekt, nic jiného.' : '');
+      let msg;
+      try {
+        // server-side fallback: když model požadavek odmítne, API ho zopakuje na záložním modelu
+        const stream = client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal });
+        msg = await stream.finalMessage();
+      } catch (e) {
+        if (e instanceof A.BadRequestError && /fallback/i.test(e.message || '')) {
+          msg = await client.messages.stream(params, { signal }).finalMessage();
+        } else throw e;
+      }
+      inTok += (msg.usage && msg.usage.input_tokens) || 0;
+      outTok += (msg.usage && msg.usage.output_tokens) || 0;
+      if (msg.stop_reason === 'refusal') {
+        const why = msg.stop_details && msg.stop_details.explanation ? ': ' + msg.stop_details.explanation : '';
+        throw new Error('Model požadavek odmítl' + why);
+      }
+      if (msg.stop_reason === 'max_tokens') throw new Error('Odpověď byla useknuta – zvolte v Nastavení více výřezů.');
+      const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+      try {
+        return { data: toResult(parseJson(text)), usage: { input_tokens: inTok, output_tokens: outTok }, model: msg.model };
+      } catch (e) { lastErr = e; }
     }
-    if (msg.stop_reason === 'refusal') {
-      const why = msg.stop_details && msg.stop_details.explanation ? ': ' + msg.stop_details.explanation : '';
-      throw new Error('Model požadavek odmítl' + why);
-    }
-    if (msg.stop_reason === 'max_tokens') throw new Error('Odpověď byla useknuta – zvolte v Nastavení více výřezů.');
-    const tb = msg.content.find(b => b.type === 'text');
-    if (!tb) throw new Error('Model nevrátil žádná data.');
-    try { return { data: JSON.parse(tb.text), usage: msg.usage, model: msg.model }; }
-    catch { throw new Error('Odpověď modelu není platný JSON.'); }
+    throw new Error('Odpověď modelu není platný JSON (' + (lastErr && lastErr.message) + ').');
   }
 
   /* ---------- sloučení výsledků z výřezů ---------- */
@@ -331,5 +394,5 @@ Nic si nevymýšlej. Co není na výkrese, vynech; nejisté označ confidence lo
     } catch (e) { return { ok: false, text: friendlyError(A, e) }; }
   }
 
-  return { analyze, fake, testKey, planTiles, transform, SCHEMA };
+  return { analyze, fake, testKey, planTiles, transform, SCHEMA, TEMPLATE, normalize, parseJson, toResult };
 })();
