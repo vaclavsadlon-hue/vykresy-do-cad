@@ -15,4 +15,5 @@ Každý řádek: datum · rozhodnutí · důvod · kdo rozhodl · odkaz na zápi
 | 2026-12-07 | Další části běží v samostatných sessions | přání uživatele | uživatel | [README](README.md) |
 | 2026-12-07 | Vývojové zápisy se vedou automaticky v `docs/vyvoj/` | přání uživatele | uživatel | [README](README.md) |
 | 2026-12-07 | Zápisy jen jako věcný changelog (bez popisu úvah modelu) | pokyn „co jsi zkoušel a proč“ zastavil obě sessions filtrem API `reasoning_extraction` | Claude | [README](README.md) |
+| 2026-12-07 | Nasazení na **GitHub Pages**, veřejné repo `vaclavsadlon-hue/vykresy-do-cad`, e-mail v commitech nahrazen adresou noreply | HTTPS pro kameru v telefonu; uživatel nechtěl zveřejnit e-mail | uživatel | [05](2026-12-07_05_nasazeni-github-pages.md) |
 | 2026-12-07 | Projekt pod gitem (`main`), `tests/data/` a výstupy exportu v `.gitignore` | uživatel nainstaloval git; worktree pro paralelní sessions, historie změn | uživatel / Claude | [03](2026-12-07_03_presnost-jadra.md) |

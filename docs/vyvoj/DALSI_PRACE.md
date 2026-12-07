@@ -11,8 +11,9 @@
 | Rekonstrukce podle kót | 6/6 PASS do σ 0,6 % (zdi ≤ 13 mm, plochy ≤ 0,33 %) | `py/vykresy/reconstruct.py`, `tests/run_all.py` |
 | DXF (šrafy, kóty, dveře, okna, kontrola) | funguje, audit bez chyb | `py/vykresy/dxfout.py` |
 | Mobilní PWA + most k Pyodide + čtení Claudem | hotovo, ověřeno v prohlížeči na PC | `index.html`, `js/`, `py/vykresy/api.py` |
-| Verzování | git, větev `main`, první commit `140adce` | — |
-| Ověření na skutečném telefonu | čeká | — |
+| Verzování | git, větev `main`, GitHub `vaclavsadlon-hue/vykresy-do-cad` | — |
+| Nasazení | https://vaclavsadlon-hue.github.io/vykresy-do-cad/ (push = aktualizace) | [05](2026-12-07_05_nasazeni-github-pages.md) |
+| Ověření na skutečném telefonu | čeká na uživatele (appka je nasazená) | — |
 | Ověření v AutoCADu | čeká, na tomto PC AutoCAD není | — |
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
