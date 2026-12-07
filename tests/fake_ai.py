@@ -108,6 +108,28 @@ def make(gt, dpi, sigma_pct=0.3, seed=1, misread=True):
     for s, (x, y) in [("Rodinný dům Novákovi", (360, 252)), ("Ing. J. Dvořák 1978", (360, 266)), ("3 Půdorys 1.NP M 1:100", (360, 280))]:
         texts.append({"text": s, "x": x / 25.4 * dpi, "y": y / 25.4 * dpi, "height_px": 3 / 25.4 * dpi, "angle_deg": 0, "category": "title_block", "confidence": "high"})
 
+    # další prvky (izolace, oblasti šraf, výškové kóty, popisky detailu) – souřadnice v mm papíru
+    ex = gt.get("extras") or {}
+    k = dpi / 25.4
+
+    def Qn(x, y, noise=True):
+        return (x * k + (rnd.gauss(0, sig) if noise else 0), y * k + (rnd.gauss(0, sig) if noise else 0))
+
+    hatch_regions = []
+    for h in ex.get("hatch_regions", []):
+        hatch_regions.append({"polygon": [list(Qn(x, y)) for x, y in h["polygon"]], "pattern": h["pattern"], "angle_deg": h["angle_deg"],
+                              "spacing_px": h["spacing_mm"] * k, "note": h.get("note", "")})
+    insulation = [{"kind": i["kind"], "polyline": [list(Qn(x, y)) for x, y in i["polyline"]], "thickness_px": i["thickness_mm"] * k,
+                   "label": i.get("label", "")} for i in ex.get("insulation", [])]
+    levels = []
+    for lv in ex.get("levels", []):
+        x, y = Qn(lv["x"], lv["y"])
+        levels.append({"text": lv["text"], "value_m": lv["value_m"], "x": x, "y": y})
+    for t in ex.get("texts", []):
+        x, y = Qn(t["x"], t["y"])
+        texts.append({"text": t["text"], "x": x, "y": y, "height_px": t["h"] * k, "angle_deg": 0, "category": "label", "confidence": "high"})
+    # kóty detailu a celková kóta dole (ex["omitted_dims"]) AI v simulaci záměrně vynechá
+
     sx, sy = P(10600, -1500, noise=False)
     r = 9 / 25.4 * dpi
     ai = {
@@ -118,6 +140,7 @@ def make(gt, dpi, sigma_pct=0.3, seed=1, misread=True):
         "title_block_bbox": {"x0": 250 / 25.4 * dpi, "y0": 245 / 25.4 * dpi, "x1": 410 / 25.4 * dpi, "y1": 287 / 25.4 * dpi},
         "walls": walls, "openings": openings, "dimensions": dims, "rooms": rooms, "texts": texts,
         "stairs": [], "symbols": [], "lines": [],
+        "hatch_regions": hatch_regions, "insulation": insulation, "levels": levels,
         "unreadable": [{"x0": sx - r, "y0": sy - r, "x1": sx + r, "y1": sy + r, "what": "kóta v horním řetězci", "note": "skvrna – hodnota 345 nejistá"}] if misread else [],
         "warnings": ["Kóta 345 v horním řetězci je částečně zakrytá skvrnou."] if misread else [],
     }

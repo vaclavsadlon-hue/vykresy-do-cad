@@ -156,6 +156,238 @@ def cm_label(v_mm):
     return f"{whole}" + ("⁵" if rest == 5 else "")
 
 
+# ----------------------------------------------------------------- další prvky (izolace, šrafy, výšky, osy, drobná kresba)
+# Souřadnice v mm PAPÍRU (x doprava, y dolů). Pro simulaci AI (fake_ai) se ukládají do ground_truth["extras"].
+EXTRAS = {"hatch_regions": [], "insulation": [], "levels": [], "texts": [], "omitted_dims": [], "axes": []}
+
+
+def Q(x, y):
+    """mm papíru → px"""
+    return (x * PX, y * PX)
+
+
+def hatch_box(img, x0, y0, x1, y1, spacing_mm, angle_deg, w_mm=0.16, gray=95):
+    """rovnoběžná šrafa pod úhlem v obdélníku (mm papíru)"""
+    (px0, py0), (px1, py1) = Q(x0, y0), Q(x1, y1)
+    lay = np.full_like(img, 255)
+    a = math.radians(angle_deg)
+    d = (math.cos(a), -math.sin(a))                 # směr čáry (y dolů → úhel proti směru hodin)
+    n = (-d[1], d[0])
+    cx, cy = (px0 + px1) / 2, (py0 + py1) / 2
+    R = math.hypot(px1 - px0, py1 - py0) / 2 + 5
+    s = spacing_mm * PX
+    for c in np.arange(-R, R, s):
+        p0 = (cx + n[0] * c - d[0] * R, cy + n[1] * c - d[1] * R)
+        p1 = (cx + n[0] * c + d[0] * R, cy + n[1] * c + d[1] * R)
+        hand_line(lay, p0, p1, w_mm, gray=gray, wobble_mm=0.05)
+    mask = np.zeros_like(img)
+    cv2.rectangle(mask, (int(px0), int(py0)), (int(px1), int(py1)), 255, -1)
+    img[:] = np.where(mask > 0, np.minimum(img, lay), img)
+
+
+def box_outline(img, x0, y0, x1, y1, w=0.45, gray=45):
+    for a, b in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]:
+        hand_line(img, Q(*a), Q(*b), w, gray=gray, overshoot_mm=0.3)
+
+
+def dashed(img, a, b, w_mm, dash_mm, gap_mm, dot=False, gray=50):
+    """čárkovaná (dot=True: čerchovaná – čárka, tečka) čára mezi body v mm papíru"""
+    L = math.hypot(b[0] - a[0], b[1] - a[1])
+    u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+    t = 0.0
+    while t < L:
+        e = min(L, t + dash_mm)
+        hand_line(img, Q(a[0] + u[0] * t, a[1] + u[1] * t), Q(a[0] + u[0] * e, a[1] + u[1] * e), w_mm, gray=gray, wobble_mm=0.04)
+        t = e + gap_mm
+        if dot and t < L:
+            c = Q(a[0] + u[0] * (t + 0.15), a[1] + u[1] * (t + 0.15))
+            cv2.circle(img, (int(round(c[0])), int(round(c[1]))), max(2, int(w_mm * PX * 0.7)), gray, -1, cv2.LINE_AA)
+            t += 0.3 + gap_mm
+
+
+def zigzag(img, x0, x1, y0, y1, period_mm, w_mm=0.25, gray=55):
+    """tepelná izolace: cik-cak mezi svislými hranicemi x0, x1 od y0 do y1"""
+    pts = []
+    y, k = y0, 0
+    while y <= y1 + 1e-6:
+        pts.append((x0 if k % 2 == 0 else x1, y))
+        y += period_mm / 2
+        k += 1
+    for a, b in zip(pts, pts[1:]):
+        hand_line(img, Q(*a), Q(*b), w_mm, gray=gray, wobble_mm=0.03)
+    return pts
+
+
+def concrete_dots(img, x0, y0, x1, y1, spacing_mm=1.3):
+    r = random.Random(11)
+    for yy in np.arange(y0 + 0.6, y1 - 0.4, spacing_mm):
+        for xx in np.arange(x0 + 0.6, x1 - 0.4, spacing_mm):
+            x, y = xx + r.uniform(-0.45, 0.45), yy + r.uniform(-0.45, 0.45)
+            if r.random() < 0.12:            # kamenivo – malý trojúhelník
+                s = r.uniform(0.7, 1.0)
+                a = r.uniform(0, 2 * math.pi)
+                tri = [Q(x + s * 0.6 * math.cos(a + k * 2.094), y + s * 0.6 * math.sin(a + k * 2.094)) for k in range(3)]
+                cv2.polylines(img, [np.round(np.array(tri) * 4).astype(np.int32)], True, 70, 2, cv2.LINE_AA, shift=2)
+            else:
+                c = Q(x, y)
+                cv2.circle(img, (int(round(c[0] * 4)), int(round(c[1] * 4))), int(r.uniform(0.2, 0.3) * PX * 4), 70, -1, cv2.LINE_AA, shift=2)
+
+
+def gravel(img, x0, y0, x1, y1, spacing_mm=2.0):
+    r = random.Random(12)
+    for yy in np.arange(y0 + 1.0, y1 - 0.8, spacing_mm * 0.9):
+        for xx in np.arange(x0 + 1.0, x1 - 0.8, spacing_mm):
+            x, y = xx + r.uniform(-0.3, 0.3) + (spacing_mm / 2 if int(yy) % 2 else 0), yy + r.uniform(-0.3, 0.3)
+            if x > x1 - 0.9:
+                continue
+            c = Q(x, y)
+            rad = r.uniform(0.45, 0.75) * PX
+            cv2.ellipse(img, (int(round(c[0] * 4)), int(round(c[1] * 4))), (int(rad * 4), int(rad * 0.8 * 4)), r.uniform(0, 180), 0, 360, 70, 2, cv2.LINE_AA, shift=2)
+
+
+def earth(img, x0, x1, y_line, period_mm=4.0):
+    """rostlá zemina: skupinky tří krátkých šikmých čar pod čarou terénu"""
+    for x in np.arange(x0 + 1.0, x1 - 2.5, period_mm):
+        for k in range(3):
+            a = (x + k * 0.7, y_line + 0.6)
+            b = (a[0] + 1.8, a[1] + 1.8)
+            hand_line(img, Q(*a), Q(*b), 0.18, gray=60, wobble_mm=0.02)
+
+
+def level_mark(img, x, y, txt):
+    """výšková kóta: trojúhelník hrotem na čáře (x, y), vodorovná čárka a text"""
+    hw, hh = 1.4, 2.4
+    for a, b in [((x - hw, y - hh), (x, y)), ((x, y), (x + hw, y - hh)), ((x - hw, y - hh), (x + 11, y - hh))]:
+        hand_line(img, Q(*a), Q(*b), 0.25, gray=45, wobble_mm=0.02)
+    text(img, txt, (x + 5.5) * PX, (y - hh - 2.0) * PX, 2.3)
+
+
+def dim_chain_paper(img, orient, pos, pts, labels):
+    """řetězec kót v mm papíru (kótovací čára, vynášecí čáry, šikmé značky, text)"""
+    if orient == "h":
+        hand_line(img, Q(pts[0] - 3, pos), Q(pts[-1] + 3, pos), 0.18, gray=60)
+        for x in pts:
+            hand_line(img, Q(x, pos - 3), Q(x, pos + 3), 0.18, gray=60)
+            cx, cy = Q(x, pos)
+            hand_line(img, (cx - 9, cy + 9), (cx + 9, cy - 9), 0.35, gray=40)
+        for (a, b), s in zip(zip(pts, pts[1:]), labels):
+            text(img, s, (a + b) / 2 * PX, (pos - 2.2) * PX, 2.4)
+    else:
+        hand_line(img, Q(pos, pts[0] - 3), Q(pos, pts[-1] + 3), 0.18, gray=60)
+        for y in pts:
+            hand_line(img, Q(pos - 3, y), Q(pos + 3, y), 0.18, gray=60)
+            cx, cy = Q(pos, y)
+            hand_line(img, (cx - 9, cy + 9), (cx + 9, cy - 9), 0.35, gray=40)
+        for (a, b), s in zip(zip(pts, pts[1:]), labels):
+            text(img, s, (pos - 2.2) * PX, (a + b) / 2 * PX, 2.4, angle=90)
+    for a, b in zip(pts, pts[1:]):
+        EXTRAS["omitted_dims"].append({"o": orient, "pos_paper": pos, "a_paper": a, "b_paper": b})
+
+
+def label(img, s, x, y, h=2.3, leader_to=None):
+    text(img, s, x * PX, y * PX, h)
+    EXTRAS["texts"].append({"text": s, "x": x, "y": y, "h": h})
+    if leader_to:
+        hand_line(img, Q(x - len(s) * h * 0.32, y + h * 0.75), Q(*leader_to), 0.18, gray=60)
+
+
+def draw_extras(img):
+    # ---- DETAIL A 1:20 – řez obvodovou stěnou a základem (vpravo nahoře)
+    text(img, "DETAIL A  1:20", 320 * PX, 40 * PX, 4)
+    EXTRAS["texts"].append({"text": "DETAIL A 1:20", "x": 320, "y": 40, "h": 4})
+    wall = (290, 62, 308, 150)
+    ins = (280, 62, 290, 150)
+    found = (276, 150, 322, 185)
+    slab = (308, 140, 395, 150)
+    grav = (322, 153, 395, 163)
+    hatch_box(img, *wall, 1.6, 45)
+    concrete_dots(img, *found)
+    hatch_box(img, *slab, 1.2, 45, w_mm=0.14)
+    hatch_box(img, *slab, 1.2, 135, w_mm=0.14)
+    gravel(img, *grav)
+    zz = zigzag(img, 280.4, 289.6, 62, 150, 5.0)
+    box_outline(img, *wall, 0.5)
+    hand_line(img, Q(280, 62), Q(280, 150), 0.25, gray=50)
+    hand_line(img, Q(280, 62), Q(290, 62), 0.25, gray=50)
+    box_outline(img, *found, 0.5)
+    box_outline(img, *slab, 0.4)
+    # hydroizolace: silná čárkovaná – pod deskou a na líci základu
+    dashed(img, (322, 151.5), (395, 151.5), 0.7, 3.0, 1.2)
+    dashed(img, (274.4, 150), (274.4, 185), 0.7, 3.0, 1.2)
+    # terén a zemina
+    hand_line(img, Q(246, 150), Q(274, 150), 0.5, gray=40)
+    earth(img, 246, 273, 150)
+    earth(img, 277, 321, 185)
+    # osa stěny s kroužkem
+    dashed(img, (299, 58), (299, 212), 0.18, 8.0, 1.0, dot=True, gray=60)
+    c = Q(299, 54)
+    cv2.circle(img, (int(c[0]), int(c[1])), int(3.5 * PX), 50, 3, cv2.LINE_AA)
+    text(img, "A", 299 * PX, 54 * PX, 3)
+    EXTRAS["axes"].append({"label": "A", "p1": (299, 58), "p2": (299, 212), "bubble": (299, 54, 3.5)})
+    # výškové kóty
+    level_mark(img, 380, 140, "±0,000")
+    level_mark(img, 252, 150, "-0,150")
+    hand_line(img, Q(258, 185), Q(276, 185), 0.18, gray=60)
+    level_mark(img, 260, 185, "-0,850")
+    for v, x, y, t in [(0.0, 380, 140, "±0,000"), (-0.15, 252, 150, "-0,150"), (-0.85, 260, 185, "-0,850")]:
+        EXTRAS["levels"].append({"text": t, "value_m": v, "x": x, "y": y})
+    # popisky s odkazovými čarami
+    label(img, "tep. izolace 100", 252, 95, leader_to=(284, 100))
+    label(img, "zdivo CP 450", 335, 80, leader_to=(304, 84))
+    label(img, "ŽB deska 100", 345, 128, leader_to=(345, 141))
+    label(img, "hydroizolace", 352, 172, leader_to=(340, 151.5))
+    label(img, "štěrk 100", 375, 178)
+    label(img, "zemina", 258, 175)
+    label(img, "beton", 340, 192, leader_to=(318, 180))
+    # kóty detailu – AI je v simulaci vynechá
+    dim_chain_paper(img, "v", 403, [62, 140, 150, 185], ["156", "20", "70"])
+    dim_chain_paper(img, "h", 205, [276, 290, 308, 322], ["28", "36", "28"])
+    # oblasti a izolace pro simulaci AI
+    def poly(b):
+        return [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+    EXTRAS["hatch_regions"] += [
+        {"polygon": poly(wall), "pattern": "brick", "angle_deg": 45, "spacing_mm": 1.6, "note": "zdivo"},
+        {"polygon": poly(found), "pattern": "concrete", "angle_deg": 0, "spacing_mm": 1.3, "note": "základ"},
+        {"polygon": poly(slab), "pattern": "reinforced_concrete", "angle_deg": 45, "spacing_mm": 1.2, "note": "ŽB deska"},
+        {"polygon": poly(grav), "pattern": "gravel", "angle_deg": 0, "spacing_mm": 2.0, "note": "štěrk"},
+        {"polygon": poly(ins), "pattern": "insulation_thermal", "angle_deg": 0, "spacing_mm": 5.0, "note": "tepelná izolace"},
+        {"polygon": [(246, 150), (273, 150), (273, 153), (246, 153)], "pattern": "earth", "angle_deg": 45, "spacing_mm": 4.0, "note": "zemina"},
+    ]
+    EXTRAS["insulation"] += [
+        {"kind": "thermal", "polyline": [(285, 62), (285, 150)], "thickness_mm": 10, "label": "tep. izolace 100"},
+        {"kind": "waterproofing", "polyline": [(322, 151.5), (395, 151.5)], "thickness_mm": 0.7, "label": "hydroizolace"},
+        {"kind": "waterproofing", "polyline": [(274.4, 150), (274.4, 185)], "thickness_mm": 0.7, "label": "hydroizolace"},
+    ]
+
+    # ---- půdorys: osa nosné zdi, výška podlahy, stůl se židlemi, směrovka, vnější celková kóta
+    xa = ORIGIN[0] + 5550 / SCALE
+    dashed(img, (xa, ORIGIN[1] - 33), (xa, ORIGIN[1] - 3), 0.18, 8.0, 1.0, dot=True, gray=60)
+    c = Q(xa, ORIGIN[1] - 36.5)
+    cv2.circle(img, (int(c[0]), int(c[1])), int(3.5 * PX), 50, 3, cv2.LINE_AA)
+    text(img, "B", c[0], c[1], 3)
+    EXTRAS["axes"].append({"label": "B", "p1": (xa, ORIGIN[1] - 33), "p2": (xa, ORIGIN[1] - 3), "bubble": (xa, ORIGIN[1] - 36.5, 3.5)})
+    lx, ly = ORIGIN[0] + 13.0, ORIGIN[1] + 53.0
+    level_mark(img, lx, ly, "±0,000")
+    hand_line(img, Q(lx - 4, ly), Q(lx + 4, ly), 0.25, gray=45)
+    EXTRAS["levels"].append({"text": "±0,000", "value_m": 0.0, "x": lx, "y": ly})
+    tx0, ty0 = ORIGIN[0] + 102, ORIGIN[1] + 72
+    box_outline(img, tx0, ty0, tx0 + 12, ty0 + 8, 0.25, gray=55)
+    for cx, cy in [(tx0 + 3, ty0 - 2.5), (tx0 + 9, ty0 - 2.5), (tx0 + 3, ty0 + 10.5), (tx0 + 9, ty0 + 10.5)]:
+        p = Q(cx, cy)
+        cv2.circle(img, (int(p[0]), int(p[1])), int(1.6 * PX), 60, 2, cv2.LINE_AA)
+    # směrovka (sever)
+    nc = Q(45, 130)
+    cv2.circle(img, (int(nc[0]), int(nc[1])), int(8 * PX), 50, 3, cv2.LINE_AA)
+    tri = np.array([Q(45, 122), Q(48, 136), Q(45, 133), Q(42, 136)])
+    cv2.polylines(img, [np.round(tri * 4).astype(np.int32)], True, 45, 3, cv2.LINE_AA, shift=2)
+    half = np.array([Q(45, 122), Q(45, 133), Q(42, 136)])
+    cv2.fillPoly(img, [np.round(half * 4).astype(np.int32)], 45, cv2.LINE_AA, shift=2)
+    text(img, "S", 45 * PX, 117 * PX, 3.5)
+    # celková vnější kóta dole – AI ji v simulaci vynechá
+    y2 = ORIGIN[1] + (H_TOTAL + 2000) / SCALE
+    dim_chain_paper(img, "h", y2, [ORIGIN[0], ORIGIN[0] + W_TOTAL / SCALE], [cm_label(W_TOTAL)])
+
+
 # ----------------------------------------------------------------- list
 def draw_sheet():
     W, H = int(PAPER_W * PX), int(PAPER_H * PX)
@@ -255,6 +487,9 @@ def draw_sheet():
     text(img, "Výkres č.:", bx0 + 30 * PX, by0 + 35 * PX, 2.5)
     text(img, "3   Půdorys 1.NP   M 1:100", bx0 + 110 * PX, by0 + 35 * PX, 3)
 
+    # izolace, další šrafy, výškové kóty, osy, drobná kresba, kóty mimo AI
+    draw_extras(img)
+
     # papír: lehce zažloutlý, zrno, přehyb, skvrna od kávy přes část kóty
     paper = np.full((H, W, 3), (232, 240, 246), np.float32)  # BGR – teplá bílá
     paper += np_rng.normal(0, 3, (H, W, 1)).astype(np.float32)
@@ -353,6 +588,7 @@ def main():
         "photo_H_sheet_to_photo": Hp.tolist(),
         "sweep_overview_H": Hov.tolist(),
         "sweep_frames": frames,
+        "extras": EXTRAS,
     }
     with open(os.path.join(OUT, "ground_truth.json"), "w", encoding="utf-8") as f:
         json.dump(gt, f, ensure_ascii=False, indent=1)
