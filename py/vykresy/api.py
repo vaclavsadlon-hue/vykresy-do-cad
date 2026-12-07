@@ -130,6 +130,7 @@ def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
         raise ValueError("Chybí fotka.")
     rec = scan.rectify(img, quad, paper, custom_mm)
     if role == "reference":
+        t0 = time.time()
         S["ref"] = rec
         S["tracker"] = scan.Tracker(rec["image"], rec["paper_mm"])
         S["kfs"] = []
@@ -142,8 +143,9 @@ def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
         h, w = rec["image"].shape
         prev = _preview(rec["image"], 420)
         ph, pw = prev.shape
-        return ({"w": w, "h": h, "dpi": rec["dpi"], "paper_mm": rec["paper_mm"], "grid": list(cm.shape),
-                 "content": cm.astype(np.uint8).ravel().tolist(), "prev_w": pw, "prev_h": ph}, prev.tobytes())
+        return ({"w": w, "h": h, "dpi": rec["dpi"], "native_dpi": rec["native_dpi"], "paper_mm": rec["paper_mm"],
+                 "grid": list(cm.shape), "content": cm.astype(np.uint8).ravel().tolist(), "prev_w": pw, "prev_h": ph,
+                 "n_kp": len(tr.kp), "ms": int((time.time() - t0) * 1000)}, prev.tobytes())
     info = _set_sheet(rec["image"], rec["dpi"], rec["paper_mm"], "foto")
     info["native_dpi"] = rec["native_dpi"]
     S.pop("photo", None)
@@ -207,25 +209,26 @@ def _cov_list():
             "covered": tr.coverage_fraction(cm), "n_kf": len(S.get("kfs", []))}
 
 
-def c_track(_buf, w, h, t, min_new=0.25):
-    """zmenšený snímek z kamery → poloha na listu, rada, zda uložit plný snímek"""
+def c_track(_buf, w, h, t, min_new=0.25, motion=None):
+    """zmenšený snímek z kamery → poloha na listu, rada, zda uložit plný snímek.
+    motion: rychlost pohybu změřená v prohlížeči (šířek záběru za sekundu) – rozhoduje o uložení snímku."""
     tr = S.get("tracker")
     if tr is None:
         raise ValueError("Nejdřív vyfoťte přehled celého listu.")
     img = _gray(_buf, w, h)
     t0 = time.time()
     loc = tr.locate(img, float(t), S.get("prior"))
-    cap = tr.should_capture(loc, min_new)
+    cap = tr.should_capture(loc, min_new, motion=None if motion is None else float(motion))
     if loc["ok"]:
         S["prior"] = np.array(loc["H"])
         S["fails"] = 0
     else:
         S["fails"] = S.get("fails", 0) + 1
-        if S["fails"] > 2:
+        if S["fails"] > 1:
             S["prior"] = None
     S["pending"] = {"H": loc["H"], "corners_mm": loc.get("corners_mm"), "small_w": w} if cap else None
-    keys = ("ok", "advice", "level", "sharp_rel", "content", "rel_speed", "speed_mm_s", "frac_sheet",
-            "corners_mm", "center_mm", "new_area", "footprint_mm", "inliers")
+    keys = ("ok", "advice", "level", "why", "sharp_rel", "sharpness", "content", "rel_speed", "speed_mm_s", "frac_sheet",
+            "corners_mm", "center_mm", "new_area", "footprint_mm", "inliers", "n_kp", "n_good", "ms_prep", "ms_match")
     out = {k: loc.get(k) for k in keys}
     out["capture"] = cap
     out["ms"] = int((time.time() - t0) * 1000)
@@ -246,33 +249,73 @@ def c_add_keyframe(_buf, w, h):
     return {"added": True, **_cov_list()}
 
 
+def c_add_photo(_buf, w, h, rect_mm=None, max_dpi=650.0):
+    """
+    Detailní sken z více fotek: fotka části listu v plném rozlišení → hned se napasuje na přehled
+    (rect_mm = plánovaná oblast [x0, y0, x1, y1] v mm z navádění). Uloží se jen napasovaná fotka,
+    zmenšená na max_dpi (víc detailu by výsledek stejně nevyužil a šetří se paměť).
+    """
+    tr = S.get("tracker")
+    if tr is None:
+        raise ValueError("Nejdřív vyfoťte přehled celého listu.")
+    img = _gray(_buf, w, h)
+    st = {}
+    t0 = time.time()
+    H, n_in = scan._register_to_ref(img, tr, stats=st, hint_rect_mm=rect_mm)
+    out = {"ok": H is not None, "ms": int((time.time() - t0) * 1000), "w": w, "h": h,
+           **{k: st.get(k) for k in ("method", "inliers", "ncc", "ecc", "tried", "reason")}}
+    if H is None:
+        out.update(_cov_list())
+        return _clean(out)
+    corners = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), H).reshape(4, 2)
+    mm = corners / tr.px_per_mm
+    px_per_mm = math.sqrt(w * h / max(1.0, cv2.contourArea(mm.astype(np.float32))))
+    dpi = px_per_mm * 25.4
+    if dpi > max_dpi * 1.1:
+        f = max_dpi / dpi
+        img = cv2.resize(img, (int(round(w * f)), int(round(h * f))), interpolation=cv2.INTER_AREA)
+        H = H @ np.diag([1 / f, 1 / f, 1.0])
+    S["kfs"].append({"image": img, "H_ref": H, "inliers": n_in})
+    tr.mark_covered(mm.tolist())
+    out.update({"corners_mm": mm.tolist(), "photo_dpi": round(dpi), "stored_px": list(img.shape[::-1]), **_cov_list()})
+    return _clean(out)
+
+
+def c_remove_photo(index=-1):
+    """zahodí detail (např. když ho uživatel fotí znovu); pokrytí se přepočítá"""
+    kfs = S.get("kfs") or []
+    if kfs:
+        kfs.pop(int(index))
+    tr = S.get("tracker")
+    if tr is not None:
+        tr.coverage[:] = 0
+        for k in kfs:
+            img = k["image"]
+            h, w = img.shape
+            c = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), np.asarray(k["H_ref"]))
+            tr.mark_covered((c.reshape(4, 2) / tr.px_per_mm).tolist())
+    return _cov_list()
+
+
 def c_sweep_status():
     return _cov_list()
 
 
-def c_composite(out_dpi=300.0):
+def c_composite(out_dpi=300.0, max_px=7000, source="pruchod"):
     ref, tr, kfs = S.get("ref"), S.get("tracker"), S.get("kfs") or []
     if ref is None:
         raise ValueError("Chybí přehledový snímek.")
     n = len(kfs)
-    orig = scan._register_to_ref
-    cnt = [0]
 
-    def wrapped(*a, **k):
-        cnt[0] += 1
-        _report("composite", cnt[0], n, f"Skládám snímek {cnt[0]} z {n}")
-        return orig(*a, **k)
+    def prog(i, total):
+        _report("composite", i, total, f"Skládám snímek {i} z {total}")
 
-    scan._register_to_ref = wrapped
-    try:
-        t = time.time()
-        comp = scan.composite(ref["image"], ref["dpi"], ref["paper_mm"], kfs, tr, out_dpi=out_dpi)
-    finally:
-        scan._register_to_ref = orig
+    t = time.time()
+    comp = scan.composite(ref["image"], ref["dpi"], ref["paper_mm"], kfs, tr, out_dpi=out_dpi, max_px=int(max_px), progress=prog)
     used = sum(1 for r in comp["report"] if r.get("used"))
-    info = _set_sheet(comp["image"], comp["dpi"], ref["paper_mm"], "pruchod")
+    info = _set_sheet(comp["image"], comp["dpi"], ref["paper_mm"], source)
     info.update({"coverage": comp["coverage"], "used": used, "keyframes": n, "s": round(time.time() - t, 1),
-                 "report": [r for r in comp["report"] if not r.get("used")]})
+                 "report": [{k: r.get(k) for k in ("index", "used", "reason", "method", "inliers", "ncc", "ms")} for r in comp["report"]]})
     S["kfs"] = []
     return _clean(info)
 

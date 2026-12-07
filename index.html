@@ -27,7 +27,8 @@
     <div class="actions">
       <label class="bigbtn" for="inPhoto"><span class="ico">📷</span><span><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span></label>
       <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
-      <button class="bigbtn" id="btnSweep"><span class="ico">🎞</span><span><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem – nejostřejší sken</small></span></button>
+      <button class="bigbtn" id="btnMulti"><span class="ico">🔬</span><span><b>Detailní sken z více fotek</b><small>přehled + 4–6 fotek částí listu v plném rozlišení – nejpřesnější, až 600 DPI</small></span></button>
+      <button class="bigbtn" id="btnSweep"><span class="ico">🎞</span><span><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem s naváděním</small></span></button>
       <label class="bigbtn" for="inFile"><span class="ico">🖼</span><span><b>Z galerie / PDF / zálohy</b><small>fotka, sken, PDF nebo záloha projektu</small></span></label>
       <input id="inFile" type="file" accept="image/*,application/pdf,.json,application/json" hidden>
     </div>
@@ -54,22 +55,29 @@
   <section id="scr-sweep" class="screen full dark">
     <div class="camview">
       <video id="swVideo" playsinline muted autoplay></video>
-      <img id="swSimImg" alt="" hidden>
+      <canvas id="swSimCanvas" class="simcam" hidden></canvas>
       <div id="swFlash" class="flash"></div>
+      <div id="swArrow" class="bigarrow" hidden aria-hidden="true">➜</div>
       <div class="ovl top">
-        <div id="swAdvice" class="advice lvl-info">…</div>
-        <div id="swTilt" class="tilt" hidden></div>
+        <div id="swAdvice" class="advice lvl-info" role="status" aria-live="polite">…</div>
         <div data-phase="track" class="speed"><span>rychlost</span><div class="track"><div id="swSpeedBar" class="bar ok"></div></div></div>
+        <div id="swDiag" class="diaghud" hidden></div>
       </div>
       <canvas id="swMap" class="minimap" data-phase="track"></canvas>
       <div class="ovl bottom">
         <div id="swCount" class="count"></div>
-        <div data-phase="overview" class="row">
-          <button id="swCancel" class="btn">Zrušit</button>
-          <button id="swShoot" class="shutter" aria-label="Vyfotit celý list"></button>
+        <div data-phase="overview" class="col">
+          <p id="swNativeHint" class="hint" hidden>Tip: přehled vyfoťte tlačítkem <b>📷 Fotoaparát</b> – má mnohem vyšší rozlišení než video a navádění se pak spolehlivě chytá kresby.</p>
+          <div class="row">
+            <button id="swCancel" class="btn">Zrušit</button>
+            <button id="swShoot" class="shutter" aria-label="Vyfotit celý list z videa"></button>
+            <label class="btn" for="swNative">📷 Fotoaparát</label>
+            <input id="swNative" type="file" accept="image/*" capture="environment" hidden>
+          </div>
           <span class="muted small" id="swRes"></span>
         </div>
         <div data-phase="track" class="row">
+          <button id="swCancel2" class="btn">✕</button>
           <button id="swPause" class="btn">⏸ Pauza</button>
           <button id="swTorch" class="btn" hidden>🔦 Světlo</button>
           <button id="swDone" class="btn">✓ Hotovo – složit</button>
@@ -80,6 +88,37 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <!-- ================= DETAILNÍ SKEN Z VÍCE FOTEK ================= -->
+  <section id="scr-multi" class="screen">
+    <h2>Detailní sken z více fotek</h2>
+    <p class="muted small">Nejpřesnější režim: fotky v plném rozlišení fotoaparátu. Každá část se napasuje na přehled, takže se chyby nesčítají.</p>
+    <div class="card">
+      <div class="row spread"><b>1. Přehled celého listu</b><span id="msOvInfo" class="small muted"></span></div>
+      <p class="small muted">Celý list shora, všechny 4 rohy v záběru, bez stínu.</p>
+      <button id="msOvBtn" class="btn primary wide">📷 Vyfotit celý list</button>
+      <input id="msOvIn" type="file" accept="image/*" capture="environment" hidden>
+    </div>
+    <div class="card" id="msStep2" hidden>
+      <div class="row spread"><b>2. Části listu podle schématu</b><span id="msState" class="small muted"></span></div>
+      <div class="planwrap"><canvas id="msPlan" aria-label="Schéma listu s částmi k vyfocení"></canvas></div>
+      <p id="msHint" class="small"></p>
+      <button id="msShoot" class="btn primary wide">📷 Vyfotit část 1</button>
+      <input id="msPartIn" type="file" accept="image/*" capture="environment" hidden>
+      <div class="row"><button id="msSkip" class="btn">Přeskočit část</button><span class="small muted">Klepnutím na část ve schématu ji vyberete (i znovu).</span></div>
+      <pre id="msLog" class="small muted mslog"></pre>
+    </div>
+    <div class="card" id="msStep3" hidden>
+      <b>3. Složit sken</b>
+      <div class="row">
+        <label class="field inline">Rozlišení
+          <select id="msDpi"><option value="300">300 DPI</option><option value="400" selected>400 DPI (doporučeno)</option><option value="600">600 DPI (hodně paměti)</option></select>
+        </label>
+        <button id="msCompose" class="btn" disabled>✓ Složit sken</button>
+      </div>
+    </div>
+    <button id="msCancel" class="btn">Zrušit</button>
   </section>
 
   <!-- ================= KONTROLA ================= -->
@@ -166,8 +205,18 @@
     </div>
     <div class="card">
       <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
-      <button id="btnSimSweep" class="btn">▶ Simulace průjezdu z testovacích snímků</button>
+      <button id="btnSimSweep" class="btn">▶ Simulace průjezdu (virtuální kamera)</button>
+      <button id="btnSimMulti" class="btn">▶ Simulace detailního skenu z více fotek</button>
       <button id="btnSimPhoto" class="btn">▶ Testovací fotka (tests/data/foto.jpg)</button>
+    </div>
+    <div class="card">
+      <label class="check"><input id="setDiag" type="checkbox"> Diagnostika skenování – zaznamenat rychlost, lícování a kameru (pro ladění na vašem telefonu)</label>
+      <p id="diagInfo" class="small muted"></p>
+      <div class="row">
+        <button id="btnDiagShare" class="btn" disabled>📤 Poslat protokol</button>
+        <button id="btnDiagDl" class="btn" disabled>⬇ Stáhnout</button>
+        <button id="btnDiagClear" class="btn" disabled>Smazat</button>
+      </div>
     </div>
     <div class="card">
       <div id="storageInfo" class="small muted"></div>
@@ -198,8 +247,11 @@
 <script src="js/store.js"></script>
 <script src="js/ai.js?v=2"></script>
 <script src="js/corners.js"></script>
-<script src="js/sweep.js"></script>
+<script src="js/diag.js?v=3"></script>
+<script src="js/flow.js?v=3"></script>
+<script src="js/sweep.js?v=3"></script>
+<script src="js/multishot.js?v=3"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=2"></script>
+<script src="js/app.js?v=3"></script>
 </body>
 </html>

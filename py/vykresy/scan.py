@@ -12,6 +12,7 @@ Skenování výkresu fotoaparátem telefonu.
 from __future__ import annotations
 
 import math
+import time
 
 import cv2
 import numpy as np
@@ -244,13 +245,48 @@ def rectify(img: np.ndarray, quad, paper: str = "A3", custom_mm=None, dpi: float
 
 
 # ---------------------------------------------------------------- kvalita snímku
+def normalize_contrast(gray: np.ndarray, win: int | None = None) -> np.ndarray:
+    """
+    Vyrovná osvětlení a roztáhne kontrast kresby: obraz se vydělí odhadem jasu papíru
+    (lokální maximum + vyhlazení), „inkoust“ = 1 − obraz/papír se zesílí tak, aby
+    nejtmavší čáry byly skoro černé. Slabá tužka na zažloutlém papíře ve stínu tak
+    vypadá jako kontrastní kresba – na tom stojí detekce kresby, ostrost i hledání bodů.
+    """
+    h, w = gray.shape
+    if win is None:
+        win = max(15, int(min(h, w) / 25))
+    f = 4 if min(h, w) >= 200 else 1
+    sm = cv2.resize(gray, (max(1, w // f), max(1, h // f)), interpolation=cv2.INTER_AREA) if f > 1 else gray
+    k = max(3, (win // f) | 1)
+    bg = cv2.dilate(sm, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    bg = cv2.blur(bg, (k, k))
+    if f > 1:
+        bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR)
+    g = cv2.GaussianBlur(gray, (0, 0), 0.7) if min(h, w) >= 200 else gray     # šum snímače
+    bgf = bg.astype(np.float32)
+    ink = 1.0 - g.astype(np.float32) / np.maximum(bgf, 8.0)
+    # statistiky jen z papíru: stůl/okolí listu je tmavší a zesílení by určil on (tužka by zmizela)
+    paper = (bgf > 0.45 * float(np.percentile(bgf[::4, ::4], 90)))[::3, ::3]
+    sample = ink[::3, ::3][paper]
+    if sample.size < 100:
+        sample = ink[::3, ::3].ravel()
+    # práh šumu papíru: medián + 3σ (σ z dolní poloviny rozdělení, kde je jen papír)
+    p16, p50 = np.percentile(sample, (16, 50))
+    floor = p50 + 3.0 * max(0.004, p50 - p16)
+    ink -= floor
+    np.clip(ink, 0, 1, out=ink)
+    top = float(np.percentile(np.clip(sample - floor, 0, 0.6), 99.7))
+    gain = 230.0 / max(0.08, top)               # prázdný papír: zbytek šumu se nezesílí do „kresby“
+    return np.clip(255.0 - ink * gain, 0, 255).astype(np.uint8)
+
+
 def sharpness(gray: np.ndarray) -> float:
     """rozptyl Laplaciánu – vyšší = ostřejší (závisí ale i na množství kresby)"""
     return float(cv2.Laplacian(gray, cv2.CV_32F, ksize=3).var())
 
 
 def content_amount(gray: np.ndarray) -> float:
-    """podíl pixelů se silnou hranou – kolik kresby je v záběru (0..1)"""
+    """podíl pixelů se silnou hranou – kolik kresby je v záběru (0..1); vstup s vyrovnaným kontrastem"""
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     mag = cv2.magnitude(gx, gy)
@@ -292,21 +328,37 @@ def _orb(n):
     return cv2.ORB_create(nfeatures=n, scaleFactor=1.2, nlevels=8, edgeThreshold=15, patchSize=31, fastThreshold=8)
 
 
+def _sift(n):
+    return cv2.SIFT_create(nfeatures=n, contrastThreshold=0.02)
+
+
+def _bucket(kps, shape, n_total, grid):
+    """rovnoměrné rozložení bodů po ploše (jinak by se nahromadily jen u textů)"""
+    h, w = shape
+    per = max(1, n_total // (grid[0] * grid[1]))
+    cells = {}
+    for k in kps:
+        c = (min(grid[1] - 1, int(k.pt[1] * grid[1] / h)), min(grid[0] - 1, int(k.pt[0] * grid[0] / w)))
+        cells.setdefault(c, []).append(k)
+    out = []
+    for lst in cells.values():
+        lst.sort(key=lambda p: -p.response)
+        out.extend(lst[:per])
+    return out
+
+
 def _detect_grid(gray, n_total, grid=(6, 4)):
-    """rovnoměrné rozložení bodů po celé ploše (jinak by se nahromadily jen u textů)"""
-    orb = _orb(max(50, n_total // (grid[0] * grid[1]) * 2))
-    h, w = gray.shape
-    kps = []
-    for gy in range(grid[1]):
-        for gx in range(grid[0]):
-            x0, x1 = gx * w // grid[0], (gx + 1) * w // grid[0]
-            y0, y1 = gy * h // grid[1], (gy + 1) * h // grid[1]
-            m = np.zeros_like(gray)
-            m[y0:y1, x0:x1] = 255
-            k = orb.detect(gray, m)
-            k = sorted(k, key=lambda p: -p.response)[: n_total // (grid[0] * grid[1])]
-            kps.extend(k)
+    """ORB body rozložené po mřížce (jedna detekce, pak výběr nejsilnějších v každé buňce)"""
+    kps = _orb(n_total * 4).detect(gray, None)
+    kps = _bucket(kps, gray.shape, n_total, grid)
     kps, des = _orb(n_total).compute(gray, kps)
+    return kps, des
+
+
+def _detect_sift(gray, n_total, grid=(6, 4)):
+    kps = _sift(n_total * 3).detect(gray, None)
+    kps = _bucket(kps, gray.shape, n_total, grid)
+    kps, des = _sift(n_total).compute(gray, kps)
     return kps, des
 
 
@@ -315,42 +367,73 @@ class Tracker:
     """
     Referencí je srovnaný přehledový snímek listu. Každý snímek z kamery se na něj
     lícuje (ORB + RANSAC homografie) → víme, kterou část listu kamera vidí.
+    Snímky i reference mají vyrovnaný kontrast (normalize_contrast) – slabá tužka.
     """
 
     def __init__(self, reference_gray: np.ndarray, paper_mm, ref_width: int = 1600, n_features: int = 5000):
         h, w = reference_gray.shape
+        self.ref_full = reference_gray
         self.ref_scale = ref_width / w
-        self.ref = cv2.resize(reference_gray, (ref_width, int(round(h * self.ref_scale))), interpolation=cv2.INTER_AREA)
+        self.ref = cv2.resize(reference_gray, (ref_width, int(round(h * self.ref_scale))),
+                              interpolation=cv2.INTER_AREA if ref_width < w else cv2.INTER_CUBIC)
+        self.ref_n = normalize_contrast(self.ref)
         self.paper_mm = paper_mm
         self.px_per_mm = self.ref.shape[1] / paper_mm[0]
-        self.kp, self.des = _detect_grid(_clahe(self.ref), n_features, grid=(8, 6))
+        self.kp, self.des = _detect_grid(self.ref_n, n_features, grid=(8, 6))
         self.kp_xy = np.array([k.pt for k in self.kp], np.float32) if self.kp else np.zeros((0, 2), np.float32)
         self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+        self._sift = None
+        self._hi = {}
         self.last = None             # (čas, střed v mm)
         self.coverage = np.zeros((30, 42), np.float32)   # mřížka pokrytí listu (cca 1 cm)
         self.sharp_hist = []
 
+    def sift_ref(self):
+        """SIFT body reference (pomalejší, ale nezávislé na měřítku) – pro fotky bez nápovědy polohy"""
+        if self._sift is None:
+            kp, des = _detect_sift(self.ref_n, 6000, grid=(8, 6))
+            xy = np.array([k.pt for k in kp], np.float32) if kp else np.zeros((0, 2), np.float32)
+            self._sift = (xy, des)
+        return self._sift
+
+    def ref_hi(self, up: float) -> np.ndarray:
+        """reference v up× rozlišení (z plného přehledu, je-li k dispozici) s vyrovnaným kontrastem"""
+        key = round(up, 3)
+        if key not in self._hi:
+            W, H = int(round(self.ref.shape[1] * up)), int(round(self.ref.shape[0] * up))
+            src = self.ref_full
+            interp = cv2.INTER_AREA if src.shape[1] > W else cv2.INTER_CUBIC
+            self._hi = {key: normalize_contrast(cv2.resize(src, (W, H), interpolation=interp))}
+        return self._hi[key]
+
     def locate(self, frame_gray: np.ndarray, t: float, prior_H: np.ndarray | None = None) -> dict:
         """
         frame_gray: zmenšený snímek z kamery (např. 640 px na šířku).
-        Vrací polohu snímku na listu, rychlost (mm/s), ostrost a doporučení pro uživatele.
+        Vrací polohu snímku na listu, rychlost (mm/s), ostrost, doporučení a diagnostiku (počty bodů, časy).
         """
+        t0 = time.perf_counter()
         fh, fw = frame_gray.shape
-        content = content_amount(frame_gray)
-        sh = edge_sharpness(frame_gray)
-        if not math.isnan(sh):
+        fn = normalize_contrast(frame_gray)
+        content = content_amount(fn)
+        sh = edge_sharpness(fn)
+        if not math.isnan(sh) and content > 0.02:      # řídká kresba dává zkreslenou ostrost
             self.sharp_hist = (self.sharp_hist + [sh])[-40:]
-        sharp_ref = max(np.percentile(self.sharp_hist, 90), 1e-6) if self.sharp_hist else 1.0
+        sharp_ref = max(np.percentile(self.sharp_hist, 75), 1e-6) if len(self.sharp_hist) >= 3 else (sh if not math.isnan(sh) else 1.0)
         sharp_rel = 1.0 if math.isnan(sh) else float(min(1.5, sh / sharp_ref))
-        res = {"ok": False, "sharpness": sh, "sharp_rel": sharp_rel, "content": content, "advice": "", "level": "warn", "H": None}
-
-        if content < 0.004:
-            res["advice"] = "Prázdný papír – pokračujte ke kresbě (tady není co snímat)"
+        res = {"ok": False, "sharpness": sh, "sharp_rel": sharp_rel, "content": content, "advice": "", "level": "warn",
+               "H": None, "n_kp": 0, "n_good": 0, "inliers": 0, "ms_prep": 0, "ms_match": 0}
+        t1 = time.perf_counter()
+        res["ms_prep"] = int((t1 - t0) * 1000)
+        if content < 0.005:
+            res["advice"] = "Prázdný papír – najeďte na kresbu"
             res["level"] = "info"
+            res["why"] = "blank"
             return res
-        kp, des = _orb(1500).detectAndCompute(_clahe(frame_gray), None)
+        kp, des = _detect_grid(fn, 1500, grid=(4, 3))
+        res["n_kp"] = len(kp)
         if des is None or len(kp) < 15 or self.des is None:
-            res["advice"] = "Málo kresby v záběru – oddalte telefon nebo najeďte na kresbu"
+            res["advice"] = "Málo kresby v záběru – oddalte telefon"
+            res["why"] = "few_kp"
             return res
         ref_des, ref_xy = self.des, self.kp_xy
         idx = None
@@ -358,40 +441,38 @@ class Tracker:
             # hledáme jen kolem očekávané polohy → rychlejší a spolehlivější
             corners = cv2.perspectiveTransform(np.float32([[[0, 0]], [[fw, 0]], [[fw, fh]], [[0, fh]]]), prior_H).reshape(4, 2)
             c = corners.mean(0)
-            r = np.max(np.linalg.norm(corners - c, axis=1)) * 1.6
+            r = np.max(np.linalg.norm(corners - c, axis=1)) * 1.8
             idx = np.where(np.linalg.norm(ref_xy - c, axis=1) < r)[0]
             if len(idx) > 60:
                 ref_des = self.des[idx]
             else:
                 idx = None
-        knn = self.matcher.knnMatch(des, ref_des, k=2)
-        good = [m[0] for m in knn if len(m) == 2 and m[0].distance < 0.8 * m[1].distance]
-        if len(good) < 12:
-            res["advice"] = "Ztráta polohy – pohybujte pomaleji nebo telefon oddalte"
-            return res
-        src = np.float32([kp[m.queryIdx].pt for m in good])
-        ridx = [m.trainIdx if idx is None else idx[m.trainIdx] for m in good]
-        dst = self.kp_xy[ridx]
-        H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0, maxIters=2000, confidence=0.995)
+        H, n_in, n_good = self._match(kp, des, ref_des, idx)
+        if H is None and idx is not None:            # s nápovědou nevyšlo → celý list
+            H, n_in, n_good = self._match(kp, des, self.des, None)
+        res["n_good"], res["inliers"] = n_good, n_in
+        res["ms_match"] = int((time.perf_counter() - t1) * 1000)
         if H is None:
-            res["advice"] = "Ztráta polohy – pohybujte pomaleji"
+            res["advice"] = "Ztráta polohy – oddalte telefon nebo zpomalte"
+            res["why"] = "no_match"
             return res
-        n_in = int(inl.sum())
         corners = cv2.perspectiveTransform(np.float32([[[0, 0]], [[fw, 0]], [[fw, fh]], [[0, fh]]]), H).reshape(4, 2)
         area = cv2.contourArea(corners)
-        if n_in < 12 or n_in < 0.2 * len(good) or not cv2.isContourConvex(corners) or area <= 0:
-            res["advice"] = "Ztráta polohy – pohybujte pomaleji"
-            return res
-
         mm = corners / self.px_per_mm
         center = mm.mean(0)
+        frac_sheet = (area / self.px_per_mm ** 2) / (self.paper_mm[0] * self.paper_mm[1])
+        if (not cv2.isContourConvex(corners) or area <= 0 or frac_sheet > 1.2 or frac_sheet < 0.005
+                or np.any(center < -20) or center[0] > self.paper_mm[0] + 20 or center[1] > self.paper_mm[1] + 20):
+            res["advice"] = "Ztráta polohy – oddalte telefon nebo zpomalte"
+            res["why"] = "bad_geometry"
+            return res
+
         foot_w = (np.linalg.norm(mm[1] - mm[0]) + np.linalg.norm(mm[2] - mm[3])) / 2
         speed = 0.0
         if self.last is not None and t > self.last[0]:
             speed = float(np.linalg.norm(center - self.last[1]) / (t - self.last[0]))
         self.last = (t, center)
         rel_speed = speed / max(foot_w, 1.0)          # šířek záběru za sekundu
-        frac_sheet = (area / self.px_per_mm ** 2) / (self.paper_mm[0] * self.paper_mm[1])
 
         advice, level = "Dobře – pokračujte", "ok"
         if frac_sheet > 0.45:
@@ -402,7 +483,7 @@ class Tracker:
             advice, level = "Zpomalte!", "bad"
         elif rel_speed > 0.35:
             advice, level = "Trochu pomaleji", "warn"
-        if res["sharp_rel"] < 0.75:
+        if res["sharp_rel"] < 0.7:
             advice, level = "Rozmazané – držte telefon klidně", "bad"
 
         # pokrytí listu
@@ -413,11 +494,27 @@ class Tracker:
         new_frac = float(((cov > 0) & (self.coverage < 0.5)).sum() / max(1, cov.sum()))
 
         res.update({
-            "ok": True, "H": H.tolist(), "inliers": n_in, "corners_mm": mm.tolist(), "center_mm": center.tolist(),
+            "ok": True, "H": H.tolist(), "corners_mm": mm.tolist(), "center_mm": center.tolist(),
             "footprint_mm": float(foot_w), "speed_mm_s": speed, "rel_speed": float(rel_speed),
             "frac_sheet": float(frac_sheet), "new_area": new_frac, "advice": advice, "level": level,
         })
         return res
+
+    def _match(self, kp, des, ref_des, idx, ratio=0.82):
+        knn = self.matcher.knnMatch(des, ref_des, k=2)
+        good = [m[0] for m in knn if len(m) == 2 and m[0].distance < ratio * m[1].distance]
+        if len(good) < 12:
+            return None, 0, len(good)
+        src = np.float32([kp[m.queryIdx].pt for m in good])
+        ridx = [m.trainIdx if idx is None else idx[m.trainIdx] for m in good]
+        dst = self.kp_xy[ridx]
+        H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0, maxIters=2000, confidence=0.995)
+        if H is None:
+            return None, 0, len(good)
+        n_in = int(inl.sum())
+        if n_in < 12 or n_in < 0.15 * len(good):
+            return None, n_in, len(good)
+        return H, n_in, len(good)
 
     def mark_covered(self, corners_mm, weight=1.0):
         gh, gw = self.coverage.shape
@@ -435,13 +532,15 @@ class Tracker:
     def content_mask(self) -> np.ndarray:
         """kde na listu je kresba (prázdný papír není třeba snímat zblízka)"""
         gh, gw = self.coverage.shape
-        g = cv2.resize(_clahe(self.ref), (gw * 8, gh * 8), interpolation=cv2.INTER_AREA)
-        ink = (cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 15, 12) > 0).astype(np.float32)
+        g = cv2.resize(self.ref_n, (gw * 8, gh * 8), interpolation=cv2.INTER_AREA)
+        ink = (g < 150).astype(np.float32)
         cell = cv2.resize(ink, (gw, gh), interpolation=cv2.INTER_AREA)
         return cell > 0.01
 
-    def should_capture(self, loc: dict, min_new: float = 0.3) -> bool:
-        return bool(loc.get("ok") and loc.get("sharp_rel", 0) >= 0.85 and loc.get("rel_speed", 9) < 0.35
+    def should_capture(self, loc: dict, min_new: float = 0.3, motion: float | None = None) -> bool:
+        """motion: rychlost změřená v prohlížeči (šířek záběru za s) – přesnější než rozdíl dvou poloh"""
+        sp = loc.get("rel_speed", 9) if motion is None else motion
+        return bool(loc.get("ok") and loc.get("sharp_rel", 0) >= 0.8 and sp < 0.35
                     and loc.get("new_area", 0) >= min_new and 0.03 < loc.get("frac_sheet", 0) < 0.5)
 
 
@@ -485,65 +584,144 @@ def _ncc(a, b, m):
     return float(np.corrcoef(a, b)[0, 1])
 
 
-def _register_to_ref(kf_gray, tracker: Tracker, H_hint_small=None, small_scale=1.0, work_width=None):
+def hint_from_rect(rect_mm, img_shape, tracker: "Tracker"):
+    """přibližná homografie fotka → ref z plánované oblasti listu [x0, y0, x1, y1] mm (bez natočení)"""
+    h, w = img_shape
+    x0, y0, x1, y1 = [float(v) * tracker.px_per_mm for v in rect_mm]
+    s = math.sqrt(((x1 - x0) * (y1 - y0)) / (w * h))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return np.array([[s, 0, cx - s * w / 2], [0, s, cy - s * h / 2], [0, 0, 1]], np.float64)
+
+
+def _register_to_ref(kf_gray, tracker: Tracker, H_hint_small=None, small_scale=1.0, work_width=None, stats=None,
+                     hint_rect_mm=None):
     """
     Přesná homografie detailní snímek (plné rozlišení) → reference trackeru.
-    1) snímek zmenšíme na měřítko reference a napasujeme body (ORB + RANSAC)
-    2) zpřesníme intenzitním lícováním (ECC) na dvojnásobném rozlišení reference
-    3) ověříme shodu obsahu (korelace) – špatně napasovaný snímek se nepoužije
+    Kandidáti postupně, první ověřený vyhrává:
+      a) ORB na snímku zmenšeném na měřítko reference kolem nápovědy polohy (průjezd / plán fotek)
+      b) SIFT (nezávislý na měřítku) v oblasti nápovědy, pak zpřesnění ORB
+      c) SIFT po celém listu, pak ORB
+    Každý kandidát se zpřesní intenzitním lícováním (ECC) na 2× rozlišení reference a ověří
+    korelací obsahu – špatně napasovaný snímek se nepoužije.
+    stats: volitelný dict, doplní se diagnostika (metoda, body, korelace, čas)
+    hint_rect_mm: přibližná oblast listu na fotce (z navádění) – hledá se jen kolem ní
     """
+    t0 = time.perf_counter()
+    st = stats if stats is not None else {}
     h, w = kf_gray.shape
-    if work_width is None:
+    kf_n = normalize_contrast(kf_gray)
+
+    def ww_for(Hfull):
+        ratio = _footprint_scale(Hfull, w, h)        # px reference / px snímku
+        return int(np.clip(w * ratio * 1.3, 500, 1600))
+
+    def candidates():
+        region = None
         if H_hint_small is not None:
             Hh_full = np.asarray(H_hint_small, np.float64) @ np.diag([small_scale, small_scale, 1.0])
-            ratio = _footprint_scale(Hh_full, w, h)        # px reference / px snímku
-            work_width = int(np.clip(w * ratio * 1.3, 500, 1600))
-        else:
-            work_width = 1200
-    H1, n_in = _register_orb(kf_gray, tracker, H_hint_small, small_scale, work_width)
-    if H1 is None:
-        return None, 0
-    # ECC zpřesnění: reference zvětšená 2×, snímek převzorkovaný do stejného prostoru
+            yield "orb", _register_orb(kf_n, tracker, H_hint_small, small_scale, work_width or ww_for(Hh_full))
+        elif hint_rect_mm is not None:
+            Hr = hint_from_rect(hint_rect_mm, (h, w), tracker)
+            cr = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), Hr).reshape(4, 2)
+            region = (cr.mean(0), float(np.max(np.linalg.norm(cr - cr.mean(0), axis=1))) * 1.6)
+            yield "orb-plán", _register_orb(kf_n, tracker, Hr, 1.0, ww_for(Hr), radius_mult=1.6)
+        for name, reg in (("sift-plán", region), ("sift", None)):
+            if name == "sift-plán" and reg is None:
+                continue
+            H0, n0 = _register_sift(kf_n, tracker, region=reg)
+            if H0 is None:
+                continue
+            H2, n2 = _register_orb(kf_n, tracker, H0, 1.0, ww_for(H0))
+            if H2 is not None and n2 >= 0.5 * n0:
+                yield name + "+orb", (H2, n2)
+            yield name, (H0, n0)
+
+    tried = []
+    for method, (H1, n_in) in candidates():
+        if H1 is None:
+            tried.append(f"{method}:0")
+            continue
+        H2, ncc, ecc = _refine_ecc(kf_n, tracker, H1)
+        tried.append(f"{method}:{n_in}/{ncc:.2f}")
+        if ncc >= 0.3:
+            st.update({"method": method, "inliers": int(n_in), "ncc": round(ncc, 3), "ecc": ecc, "tried": tried,
+                       "ms": int((time.perf_counter() - t0) * 1000)})
+            return H2, n_in
+    st.update({"method": "", "inliers": 0, "tried": tried, "ms": int((time.perf_counter() - t0) * 1000),
+               "reason": "nepodařilo se napasovat" if not tried or all(t.endswith(":0") for t in tried) else "nízká shoda obsahu"})
+    return None, 0
+
+
+def _refine_ecc(kf_n, tracker: Tracker, H1, up=2.0):
+    """ECC zpřesnění: nejdřív hrubě (1× reference, víc rozostřené – dosah ~1 mm), pak jemně (2×).
+    Vrací (H, korelace v jemném kroku, použito_ECC)."""
+    Hc, ncc_c, ecc_c = _ecc_level(kf_n, tracker, H1, 1.0, 2.0, iters=40)
+    if ncc_c < 0.08:
+        return H1, ncc_c, False
+    H2, ncc2, ecc2 = _ecc_level(kf_n, tracker, Hc, up, 1.2, iters=25)
+    return H2, ncc2, (ecc_c or ecc2)
+
+
+def _ecc_level(kf_n, tracker: Tracker, H1, up, sigma, iters=40):
+    """jeden krok ECC v rozlišení up× reference s rozostřením sigma"""
+    S = np.diag([up, up, 1.0])
+    # snímek nejdřív zmenšit na měřítko lícování (warpPerspective neumí INTER_AREA → tenké čáry by zmizely)
+    r = _footprint_scale(S @ H1, kf_n.shape[1], kf_n.shape[0])
+    D = np.eye(3)
+    if r < 0.7:
+        f = r * 1.25
+        kf_n = cv2.resize(kf_n, (max(8, int(kf_n.shape[1] * f)), max(8, int(kf_n.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        D = np.diag([1 / f, 1 / f, 1.0])                 # px zmenšeného snímku → px plného
+    h, w = kf_n.shape
+    H1s = H1 @ D
+    Hs = S @ H1s
+    c = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), Hs).reshape(4, 2)
+    if not np.all(np.isfinite(c)) or not cv2.isContourConvex(c.astype(np.float32)):
+        return H1, 0.0, False
+    ref_hi = tracker.ref_hi(up)
+    ref_up_h, ref_up_w = ref_hi.shape
+    x0, y0 = np.maximum(np.floor(c.min(0)).astype(int), 0)
+    x1, y1 = min(ref_up_w, int(np.ceil(c[:, 0].max()))), min(ref_up_h, int(np.ceil(c[:, 1].max())))
+    if x1 - x0 <= 60 or y1 - y0 <= 60:
+        return H1, 0.0, False
+    T = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], np.float64)
+    ref_crop = ref_hi[y0:y1, x0:x1]
+    kf_w = cv2.warpPerspective(kf_n, T @ Hs, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderValue=255)
+    mask = cv2.warpPerspective(np.full((h, w), 255, np.uint8), T @ Hs, (x1 - x0, y1 - y0), flags=cv2.INTER_NEAREST)
+    mask = cv2.erode(mask, np.ones((9, 9), np.uint8))
+    a = cv2.GaussianBlur(ref_crop, (0, 0), sigma).astype(np.float32)
+    b = cv2.GaussianBlur(kf_w, (0, 0), sigma).astype(np.float32)
+    ncc0 = _ncc(a, b, mask > 0)
+    if ncc0 < 0.08:
+        return H1, ncc0, False                  # zjevně špatně – ECC nemá smysl
     try:
-        up = 2.0
-        S = np.diag([up, up, 1.0])
-        Hs = S @ H1
-        c = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), Hs).reshape(4, 2)
-        x0, y0 = np.maximum(np.floor(c.min(0)).astype(int), 0)
-        ref_up_w, ref_up_h = int(tracker.ref.shape[1] * up), int(tracker.ref.shape[0] * up)
-        x1, y1 = min(ref_up_w, int(np.ceil(c[:, 0].max()))), min(ref_up_h, int(np.ceil(c[:, 1].max())))
-        if x1 - x0 > 60 and y1 - y0 > 60:
-            T = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], np.float64)
-            ref_crop = cv2.resize(tracker.ref, (ref_up_w, ref_up_h), interpolation=cv2.INTER_CUBIC)[y0:y1, x0:x1]
-            kf_w = cv2.warpPerspective(kf_gray, T @ Hs, (x1 - x0, y1 - y0), flags=cv2.INTER_AREA)
-            mask = cv2.warpPerspective(np.full((h, w), 255, np.uint8), T @ Hs, (x1 - x0, y1 - y0), flags=cv2.INTER_NEAREST)
-            mask = cv2.erode(mask, np.ones((9, 9), np.uint8))
-            a = cv2.GaussianBlur(ref_crop, (0, 0), 1.0).astype(np.float32)
-            b = cv2.GaussianBlur(kf_w, (0, 0), 1.0).astype(np.float32)
-            ncc0 = _ncc(a, b, mask > 0)
-            warp = np.eye(3, dtype=np.float32)
-            crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 60, 1e-5)
-            _, warp = cv2.findTransformECC(a, b, warp, cv2.MOTION_HOMOGRAPHY, crit, mask, 5)
-            # warp: souřadnice v ref_crop → souřadnice v kf_w; chceme kf → ref
-            Hcorr = np.linalg.inv(warp.astype(np.float64))
-            H2 = np.linalg.inv(S) @ np.linalg.inv(T) @ Hcorr @ T @ Hs
-            kf_w2 = cv2.warpPerspective(kf_gray, T @ S @ H2, (x1 - x0, y1 - y0), flags=cv2.INTER_AREA)
-            ncc1 = _ncc(a, cv2.GaussianBlur(kf_w2, (0, 0), 1.0).astype(np.float32), mask > 0)
-            if ncc1 >= ncc0 and np.max(np.abs(Hcorr[:2, 2])) < 25:
-                H1 = H2
-                ncc0 = ncc1
-            if ncc0 < 0.35:
-                return None, 0
+        warp = np.eye(3, dtype=np.float32)
+        crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, 1e-4)
+        _, warp = cv2.findTransformECC(a, b, warp, cv2.MOTION_HOMOGRAPHY, crit, mask, 1)
     except cv2.error:
-        pass
-    return H1, n_in
+        return H1, ncc0, False
+    # warp: souřadnice v ref_crop → souřadnice v kf_w; chceme kf → ref
+    Hcorr = np.linalg.inv(warp.astype(np.float64))
+    H2s = np.linalg.inv(S) @ np.linalg.inv(T) @ Hcorr @ T @ Hs
+    kf_w2 = cv2.warpPerspective(kf_n, T @ S @ H2s, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderValue=255)
+    ncc1 = _ncc(a, cv2.GaussianBlur(kf_w2, (0, 0), sigma).astype(np.float32), mask > 0)
+    if ncc1 >= ncc0 and np.max(np.abs(Hcorr[:2, 2])) < 12 * up:
+        return H2s @ np.linalg.inv(D), ncc1, True
+    return H1, ncc0, False
 
 
-def _register_orb(kf_gray, tracker: Tracker, H_hint_small=None, small_scale=1.0, work_width=1400):
-    h, w = kf_gray.shape
+def _lsq_refine(src, dst, inl):
+    m = inl.ravel() > 0
+    H2, _ = cv2.findHomography(src[m], dst[m], 0)
+    return H2
+
+
+def _register_orb(kf_n, tracker: Tracker, H_hint_small=None, small_scale=1.0, work_width=1400, radius_mult=1.5):
+    """kf_n: snímek s vyrovnaným kontrastem (plné rozlišení)"""
+    h, w = kf_n.shape
     s = work_width / w
-    small = cv2.resize(kf_gray, (work_width, int(round(h * s))), interpolation=cv2.INTER_AREA)
-    kp, des = _detect_grid(_clahe(small), 3000, grid=(6, 4))
+    small = cv2.resize(kf_n, (work_width, int(round(h * s))), interpolation=cv2.INTER_AREA)
+    kp, des = _detect_grid(small, 3000, grid=(6, 4))
     if des is None or len(kp) < 20:
         return None, 0
     ref_des, ref_xy, idx = tracker.des, tracker.kp_xy, None
@@ -551,14 +729,14 @@ def _register_orb(kf_gray, tracker: Tracker, H_hint_small=None, small_scale=1.0,
         Hh = np.asarray(H_hint_small, np.float64) @ np.diag([small_scale / s, small_scale / s, 1.0])
         corners = cv2.perspectiveTransform(np.float32([[[0, 0]], [[small.shape[1], 0]], [[small.shape[1], small.shape[0]]], [[0, small.shape[0]]]]), Hh).reshape(4, 2)
         c = corners.mean(0)
-        r = np.max(np.linalg.norm(corners - c, axis=1)) * 1.5
+        r = np.max(np.linalg.norm(corners - c, axis=1)) * radius_mult
         idx = np.where(np.linalg.norm(ref_xy - c, axis=1) < r)[0]
         if len(idx) > 80:
             ref_des = tracker.des[idx]
         else:
             idx = None
     knn = tracker.matcher.knnMatch(des, ref_des, k=2)
-    good = [m[0] for m in knn if len(m) == 2 and m[0].distance < 0.78 * m[1].distance]
+    good = [m[0] for m in knn if len(m) == 2 and m[0].distance < 0.8 * m[1].distance]
     if len(good) < 15:
         return None, 0
     src = np.float32([kp[m.queryIdx].pt for m in good])
@@ -567,19 +745,48 @@ def _register_orb(kf_gray, tracker: Tracker, H_hint_small=None, small_scale=1.0,
     H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 2.5, maxIters=4000, confidence=0.999)
     if H is None or inl.sum() < 15:
         return None, 0
-    # zpřesnění jen na inlierech (metoda nejmenších čtverců)
-    m = inl.ravel() > 0
-    H2, _ = cv2.findHomography(src[m], dst[m], 0)
+    H2 = _lsq_refine(src, dst, inl)            # zpřesnění jen na inlierech (metoda nejmenších čtverců)
     if H2 is not None:
         H = H2
     return H @ np.diag([s, s, 1.0]), int(inl.sum())     # plné rozlišení snímku → px reference
 
 
+def _register_sift(kf_n, tracker: Tracker, work_width=1400, region=None):
+    """hrubé napasování bez přesné nápovědy (fotka detailu): SIFT je nezávislý na měřítku.
+    region: (střed, poloměr) v px reference – body reference jen v této oblasti"""
+    h, w = kf_n.shape
+    s = min(1.0, work_width / w)
+    small = cv2.resize(kf_n, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_AREA)
+    kp, des = _detect_sift(small, 4000, grid=(6, 4))
+    ref_xy, ref_des = tracker.sift_ref()
+    if region is not None and ref_des is not None:
+        sel = np.where(np.linalg.norm(ref_xy - np.asarray(region[0], np.float32), axis=1) < region[1])[0]
+        if len(sel) >= 30:
+            ref_xy, ref_des = ref_xy[sel], ref_des[sel]
+    if des is None or len(kp) < 20 or ref_des is None or len(ref_xy) < 20:
+        return None, 0
+    knn = cv2.BFMatcher(cv2.NORM_L2).knnMatch(des, ref_des, k=2)
+    good = [m[0] for m in knn if len(m) == 2 and m[0].distance < 0.8 * m[1].distance]
+    if len(good) < 15:
+        return None, 0
+    src = np.float32([kp[m.queryIdx].pt for m in good])
+    dst = ref_xy[[m.trainIdx for m in good]]
+    H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0, maxIters=5000, confidence=0.999)
+    if H is None or inl.sum() < 15:
+        return None, 0
+    H2 = _lsq_refine(src, dst, inl)
+    if H2 is not None:
+        H = H2
+    return H @ np.diag([s, s, 1.0]), int(inl.sum())
+
+
 def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: list, tracker: Tracker | None = None,
-              out_dpi: float = 300.0, max_px: int = 7000) -> dict:
+              out_dpi: float = 300.0, max_px: int = 7000, progress=None) -> dict:
     """
     reference_gray: srovnaný přehledový snímek (celý list).
-    keyframes: [{"image": ndarray, "H_small": 3×3 (snímek zmenšený → ref trackeru) nebo None, "small_scale": float}]
+    keyframes: [{"image": ndarray, "H_small": 3×3 (snímek zmenšený → ref trackeru) nebo None, "small_scale": float,
+                 "H_ref": 3×3 (plné rozlišení snímku → ref trackeru), je-li už napasovaný – pak se nelícuje znovu}]
+    progress: volitelně progress(hotovo, celkem) před každým snímkem
     Vrací {"image": složený sken (šedotón), "dpi", "coverage": podíl listu pokrytý detaily, "report": [...]}.
     """
     out_dpi = min(out_dpi, max_px / (max(paper_mm) / 25.4))
@@ -589,17 +796,22 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
     # základ: zvětšený přehled (aby nezůstala díra tam, kde detail chybí); jas papíru se
     # u přehledu i u každého detailu vyrovná na stejnou úroveň (žádné schody jasu na švech)
     win = 6.0 / 25.4 * out_dpi
-    base = _flatfield(cv2.resize(reference_gray, (ow, oh), interpolation=cv2.INTER_CUBIC), None, win)
-    out = base.copy()
-    best_w = np.zeros((oh, ow), np.float32)
+    out = _flatfield(cv2.resize(reference_gray, (ow, oh), interpolation=cv2.INTER_CUBIC), None, win)
+    best_w = np.zeros((oh, ow), np.uint8)          # váha 0..255 (uint8 – při 600 DPI by float32 zabral 280 MB)
     ref_to_out = np.diag([ow / tracker.ref.shape[1], oh / tracker.ref.shape[0], 1.0])
     report = []
 
     for i, kf in enumerate(keyframes):
+        if progress is not None:
+            progress(i + 1, len(keyframes))
         img = to_gray(kf["image"])
-        H, n_in = _register_to_ref(img, tracker, kf.get("H_small"), kf.get("small_scale", 1.0))
+        st = {}
+        if kf.get("H_ref") is not None:
+            H, n_in = np.asarray(kf["H_ref"], np.float64), int(kf.get("inliers", 0))
+        else:
+            H, n_in = _register_to_ref(img, tracker, kf.get("H_small"), kf.get("small_scale", 1.0), stats=st)
         if H is None:
-            report.append({"index": i, "used": False, "reason": "nepodařilo se napasovat"})
+            report.append({"index": i, "used": False, "reason": st.get("reason", "nepodařilo se napasovat"), **st})
             continue
         Ho = ref_to_out @ H
         h, w = img.shape
@@ -624,6 +836,7 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
         sh = sharpness(cv2.resize(img, (w // 2, h // 2)))
         wt *= min(1.0, sh / 150.0) * 0.5 + 0.5
         wt[~valid] = 0
+        wt = np.clip(wt * 255, 0, 255).astype(np.uint8)
         if valid.sum() < 100:
             report.append({"index": i, "used": False, "reason": "mimo list"})
             continue
@@ -633,8 +846,8 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
         upd = wt > region_w
         out[y0:y1, x0:x1][upd] = warped[upd]
         region_w[upd] = wt[upd]
-        report.append({"index": i, "used": True, "inliers": n_in})
+        report.append({"index": i, "used": True, "inliers": n_in, **st})
 
-    coverage = float((best_w > 0.05).mean())
+    coverage = float((best_w > 13).mean())
     return {"image": out, "dpi": float(out_dpi), "paper_mm": list(paper_mm), "coverage": coverage, "report": report,
-            "detail_mask": (best_w > 0.05)}
+            "detail_mask": (best_w > 13)}
