@@ -24,7 +24,7 @@ const App = (() => {
     if (name === 'corners') requestAnimationFrame(() => Corners.resize());
     if (name === 'review') requestAnimationFrame(() => Review.resize());
     if (name === 'home') renderProjects();
-    if (name === 'export') renderExport();
+    if (name === 'export') { renderExport(); prepareExport(); }
     if (name === 'settings') renderStorage();
     window.scrollTo(0, 0);
   }
@@ -349,22 +349,56 @@ const App = (() => {
     $('expProto').hidden = !lastExport; if (lastExport) $('expProto').textContent = lastExport.protocol;
   }
 
+  /** soubory exportu připravit hned po otevření obrazovky Export – sdílení pak proběhne okamžitě */
+  let preparing = null;
+  function exportFresh() { return lastExport && !dirty && lastExport.name === safeName(project.name); }
+  function prepareExport() {
+    if (!project || !project.result || exportFresh() || preparing) return preparing;
+    preparing = buildExport().catch(e => { error(e); return null; }).finally(() => { preparing = null; });
+    return preparing;
+  }
+
+  /**
+   * Sdílení (e-mail, Disk, WhatsApp…). iPhone povolí sdílení souborů jen PŘÍMO po klepnutí:
+   * mezi klepnutím a navigator.share() proto nesmí být žádné dlouhé čekání (generování DXF).
+   * Když soubory ještě nejsou připravené, připraví se a uživatel klepne znovu.
+   */
   async function share() {
-    try {
-      const ex = await buildExport();
-      const all = [ex.dxf, ex.png, ex.txt];
-      if (navigator.canShare && navigator.share) {
-        if (navigator.canShare({ files: all })) { await navigator.share({ files: all, title: ex.name }); return; }
-        // Android Chrome nesdílí .dxf → DXF stáhnout, zbytek sdílet
-        const rest = [ex.png, ex.txt];
-        Img.download(ex.dxf, ex.dxf.name);
-        toast('DXF uložen do Stažených souborů. Sken a protokol sdílím…', 5000);
-        if (navigator.canShare({ files: rest })) await navigator.share({ files: rest, title: ex.name });
-        return;
+    if (!project || !project.result) { error(new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).')); return; }
+    if (!exportFresh()) {
+      await (prepareExport() || Promise.resolve());
+      if (exportFresh()) toast('Soubory jsou připravené – klepněte znovu na „Sdílet / odeslat“.', 6000);
+      return;
+    }
+    const ex = lastExport;
+    // .dxf jako obecný soubor (typ application/dxf iPhone i Android odmítají)
+    const dxfBin = new File([ex.dxf], ex.dxf.name, { type: 'application/octet-stream' });
+    const dxfTxt = new File([ex.dxf], ex.dxf.name, { type: 'text/plain' });
+    const sets = [[dxfBin, ex.png, ex.txt], [dxfTxt, ex.png, ex.txt], [dxfBin], [dxfTxt]];
+    if (navigator.share && navigator.canShare) {
+      const ok = sets.find(files => { try { return navigator.canShare({ files }); } catch { return false; } });
+      if (ok) {
+        try {
+          await navigator.share({ files: ok });            // bez title/text – jinak Mail na iPhonu někdy vloží jen text
+          if (ok.length === 1) toast('Odeslán jen DXF. Sken a protokol stáhnete tlačítky níže.', 6000);
+          return;
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;          // uživatel sdílení zavřel
+          console.warn('share', e);
+        }
       }
-      for (const f of all) Img.download(f, f.name);
-      toast('Soubory staženy.');
-    } catch (e) { if (e && e.name === 'AbortError') return; error(e); }
+      // telefon soubor .dxf sdílet neumí (Android Chrome) → DXF stáhnout, obrázek a protokol sdílet
+      Img.download(ex.dxf, ex.dxf.name);
+      const rest = [ex.png, ex.txt];
+      let sharedRest = false;
+      try { if (navigator.canShare({ files: rest })) { await navigator.share({ files: rest }); sharedRest = true; } }
+      catch (e) { if (e && e.name === 'AbortError') sharedRest = true; }
+      toast(sharedRest ? 'DXF je ve Stažených souborech (telefon ho neumí sdílet). Přiložte ho do e-mailu odtud.'
+                       : 'DXF je ve Stažených souborech – přiložte ho do e-mailu odtud.', 8000);
+      return;
+    }
+    for (const f of [ex.dxf, ex.png, ex.txt]) Img.download(f, f.name);
+    toast('Soubory staženy.');
   }
   async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); } catch (e) { error(e); } }
 
