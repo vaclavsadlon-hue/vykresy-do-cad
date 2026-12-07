@@ -8,17 +8,18 @@
 |---|---|---|
 | Skenování (detekce listu, srovnání, průjezd, skládání) | funguje na simulaci | `py/vykresy/scan.py` |
 | Čáry ze skenu | funguje | `py/vykresy/linework.py` |
-| Rekonstrukce podle kót | funguje při přesnější AI, ladí se robustnost | `py/vykresy/reconstruct.py`, session *presnost-jadra* |
+| Rekonstrukce podle kót | 6/6 PASS do σ 0,6 % (zdi ≤ 13 mm, plochy ≤ 0,33 %) | `py/vykresy/reconstruct.py`, `tests/run_all.py` |
 | DXF (šrafy, kóty, dveře, okna, kontrola) | funguje, audit bez chyb | `py/vykresy/dxfout.py` |
-| Mobilní PWA + most k Pyodide + čtení Claudem | rozpracováno | session *mobilni-pwa* |
+| Mobilní PWA + most k Pyodide + čtení Claudem | hotovo, ověřeno v prohlížeči na PC | `index.html`, `js/`, `py/vykresy/api.py` |
+| Verzování | git, větev `main`, první commit `140adce` | — |
 | Ověření na skutečném telefonu | čeká | — |
 | Ověření v AutoCADu | čeká, na tomto PC AutoCAD není | — |
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
 ## Otevřené problémy
-1. Robustnost proti nepřesným souřadnicím od AI (σ 0,6 % a víc). Řeší *presnost-jadra*.
-2. Chyba Y u skenu složeného z průjezdu (až 143 mm). Řeší *presnost-jadra*.
-3. Polohy dveří v tenkých příčkách. Řeší *presnost-jadra*.
+1. Robustnost pro σ 1,0 % (dveře) nedokončena, viz [03](2026-12-07_03_presnost-jadra.md).
+2. Skvrny jasu ve složeném skenu.
+3. Git není v PATH pro už běžící sessions: použít `C:\Program Files\Git\cmd\git.exe` nebo restartovat appku.
 4. Výkon v telefonu: skládání trvá na PC ~9 s, ve WASM bude 3–5× pomalejší. Možná zmenšit ECC.
 5. Paměť Pyodide + OpenCV na starších iPhonech.
 6. Kamera na iOS: `ImageCapture` chybí, detailní snímky se berou z videa (4K). Ověřit kvalitu.
