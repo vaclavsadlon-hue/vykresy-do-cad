@@ -24,6 +24,8 @@ def nova_pole(ai, gt, dpi, ukazka=False):
     ai.setdefault("hatch_regions", [])
     ai.setdefault("insulation", [])
     ai.setdefault("levels", [])
+    for k in ("axes", "element_marks", "notes"):
+        ai.setdefault(k, [])
     if not ukazka:
         return ai
     ox, oy = gt["origin_paper_mm"]
@@ -55,6 +57,24 @@ def nova_pole(ai, gt, dpi, ukazka=False):
         x, y = r["pos_mm"]
         ai["levels"].append({"text": "±0,000", "value_m": 0.0, **dict(zip(("x", "y"), P(x, y + 900)))})
     ai["levels"].append({"text": "-0,150", "value_m": -0.15, **dict(zip(("x", "y"), P(WT + 600, HT / 2)))})
+    # osy s kroužky (přes několik výřezů), označení prvků, blok poznámek, dvojí kóta
+    a0, a1, b = P(6000, -2500), P(6000, HT + 2500), P(6000, -2900)
+    c0, c1, d = P(-2500, 4500), P(WT + 2500, 4500), P(-2900, 4500)
+    ai["axes"] = [
+        {"label": "3", "x1": a0[0], "y1": a0[1], "x2": a1[0], "y2": a1[1], "bubble_x": b[0], "bubble_y": b[1]},
+        {"label": "B", "x1": c0[0], "y1": c0[1], "x2": c1[0], "y2": c1[1], "bubble_x": d[0], "bubble_y": d[1]},
+    ]
+    f1, st, stl = P(3000, 3000), P(9000, 7000), P(9600, 7600)
+    ai["element_marks"] = [
+        {"text": "F1", "frame": "circle", "x": f1[0], "y": f1[1], "leader_x": None, "leader_y": None, "refers_to": "pole desky"},
+        {"text": "ST1", "frame": "rectangle", "x": st[0], "y": st[1], "leader_x": stl[0], "leader_y": stl[1], "refers_to": "zeď"},
+    ]
+    n0, n1 = [round(20 / 25.4 * dpi, 1), round(240 / 25.4 * dpi, 1)], [round(90 / 25.4 * dpi, 1), round(280 / 25.4 * dpi, 1)]
+    ai["notes"] = [{"kind": "legend", "text": "LEGENDA:\nzdivo CP 45\nŽB sloupy – křížová šrafa\nkóty v mm",
+                    "x0": n0[0], "y0": n0[1], "x1": n1[0], "y1": n1[1], "leader_x": None, "leader_y": None}]
+    p0, p1, pt = P(450, 5000), P(1950, 5000), P(1200, 4800)
+    ai["dimensions"].append({"value_text": "1500(870)", "value_mm": 1500.0, "value_alt_mm": 870.0, "x1": p0[0], "y1": p0[1], "x2": p1[0], "y2": p1[1],
+                             "text_x": pt[0], "text_y": pt[1], "chain_role": "interior", "note": "", "confidence": "high"})
     return ai
 
 

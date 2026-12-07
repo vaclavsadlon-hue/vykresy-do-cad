@@ -124,6 +124,20 @@
             if (c) put('lines', { ...l, x1: X(c[0]) + nz(), y1: Y(c[1]) + nz() * 0.3, x2: X(c[2]) + nz(), y2: Y(c[3]) + nz() * 0.3 });
           }
           for (const u of truth.unreadable) if (inside((u.x0 + u.x1) / 2, (u.y0 + u.y1) / 2)) put('unreadable', { ...u, x0: X(u.x0), y0: Y(u.y0), x1: X(u.x1), y1: Y(u.y1) });
+          for (const a of truth.axes) {                 // osa: kus ve výřezu; označení jen tam, kde je vidět kroužek
+            const c = G.clipSeg(a.x1, a.y1, a.x2, a.y2, r);
+            if (!c) continue;
+            const bIn = a.bubble_x != null && inside(a.bubble_x, a.bubble_y);
+            put('axes', { label: bIn ? a.label : '', x1: X(c[0]) + nz() * 0.3, y1: Y(c[1]) + nz() * 0.3, x2: X(c[2]) + nz() * 0.3, y2: Y(c[3]) + nz() * 0.3,
+              bubble_x: bIn ? X(a.bubble_x) : null, bubble_y: bIn ? Y(a.bubble_y) : null });
+          }
+          for (const e of truth.element_marks) if (inside(e.x, e.y, 40)) put('element_marks', { ...e, x: X(e.x) + nz(), y: Y(e.y) + nz(), leader_x: e.leader_x == null ? null : X(e.leader_x), leader_y: e.leader_y == null ? null : Y(e.leader_y) });
+          for (const n of truth.notes) {                // blok celý ve výřezu → celý, jinak useknutý
+            const full = inside(n.x0, n.y0) && inside(n.x1 - 1, n.y1 - 1);
+            const cx0 = Math.max(n.x0, r.x0), cy0 = Math.max(n.y0, r.y0), cx1 = Math.min(n.x1, r.x1), cy1 = Math.min(n.y1, r.y1);
+            if (cx1 <= cx0 || cy1 <= cy0) continue;
+            put('notes', { ...n, text: full ? n.text : n.text.split('\n').slice(0, 2).join('\n'), x0: X(cx0), y0: Y(cy0), x1: X(cx1), y1: Y(cy1) });
+          }
         }
         if (keys.includes('drawing')) res.drawing = job.pass === 'overview' || job.ti === 0 ? truth.drawing : { ...truth.drawing, title: '', scale_text: '', scale_denominator: null };
         const tb = truth.title_block_bbox;
@@ -189,6 +203,13 @@
       for (const z of truth.insulation) s.insul[z.kind] = [len(z.polyline), 0, 0];
       for (const z of m.insulation) { const a = s.insul[z.kind] || (s.insul[z.kind] = [0, 0, 0]); a[1] += len(z.polyline); a[2]++; }
       s.lines = m.lines.map(l => `${l.kind}:${Math.round(Math.hypot(l.x2 - l.x1, l.y2 - l.y1))}`);
+      s.axes = m.axes.map(a => `${a.label || '?'}:${Math.round(Math.hypot(a.x2 - a.x1, a.y2 - a.y1))}${a.bubble_x != null ? '◯' : ''}`);
+      s.axesOk = m.axes.length === truth.axes.length && truth.axes.every(t => m.axes.some(a => a.label === t.label && a.bubble_x != null &&
+        Math.abs(Math.hypot(a.x2 - a.x1, a.y2 - a.y1) - Math.hypot(t.x2 - t.x1, t.y2 - t.y1)) < 15));
+      s.marks = match('element_marks', (t, e) => t.text === e.text && t.frame === e.frame && Math.hypot(t.x - e.x, t.y - e.y) < 30);
+      s.notesOk = m.notes.length === truth.notes.length && m.notes.every((n, i) => n.text === truth.notes[i].text);
+      const dual = m.dimensions.find(d => d.value_text === '1500(870)');
+      s.dualOk = !!dual && dual.value_mm === 1500 && dual.value_alt_mm === 870;
       return s;
     }
 
@@ -220,6 +241,10 @@
       ok('A: délka izolací = pravda ±3 %, kusy spojené', insOk && A.s.insul.thermal[2] === 1, Object.entries(A.s.insul).map(([k, a]) => `${k} ${(a[1] / a[0] * 100).toFixed(1)} % (${a[2]} kusů)`).join(', '));
       ok('A: osa přes 4 výřezy = 1 úsečka', A.s.lines.filter(x => x.startsWith('axis')).length === 1, A.s.lines.join(', '));
       const r = A.res.result;
+      ok('A: osy přes výřezy spojené, označení a kroužek zachovány', A.s.axesOk, A.s.axes.join(', '));
+      ok('A: označení prvků (text, rámeček) bez duplicit', A.s.marks[0] === A.s.marks[1] && A.s.marks[2] === 0, A.s.marks.join('/'));
+      ok('A: blok poznámek celý (useknutá část nahrazena)', A.s.notesOk, A.res.result.notes.map(n => n.text.replace(/\n/g, ' ⏎ ')).join(' | '));
+      ok('A: dvojí kóta 1500(870): value_mm i value_alt_mm', A.s.dualOk);
       ok('A: razítko, měřítko, název', r.title_block.project === truth.title_block.project && r.drawing.scale_denominator === 100 && !!r.title_block_bbox, r.drawing.title);
       ok('A: průběh hlášen po každé části', A.prog.length === 50 && A.prog[A.prog.length - 1][0] === 49, `${A.prog.length} hlášení, poslední: ${A.prog[A.prog.length - 1][2].replace('\n', ' | ')}`);
       ok('A: kontrola úplnosti dostala seznam nalezeného', A.sim.calls.filter(c => c.pass === 'check').every(c => /KONTROLA ÚPLNOSTI/.test(c.text) && c.text.length > 600),
@@ -273,7 +298,7 @@
       const r = await AI.analyze(sheet, { model: 'claude-opus-5-5', effort: 'high', tiles, depth: 'max' }, null, null, sim).then(x => score(x.result), e => ({ err: e.message }));
       g.push({ seed, tiles, ...r });
     }
-    const gBad = g.filter(x => x.err || x.dims[0] !== x.dims[1] || x.dims[2] || x.texts[0] !== x.texts[1] || x.texts[2] || x.levels[2] || x.walls[2] || x.openings[2]);
+    const gBad = g.filter(x => x.err || x.dims[0] !== x.dims[1] || x.dims[2] || x.texts[0] !== x.texts[1] || x.texts[2] || x.levels[2] || x.walls[2] || x.openings[2] || !x.axesOk || x.marks[0] !== x.marks[1] || x.marks[2] || !x.notesOk || !x.dualOk);
     ok('G: 30 semínek × (9|16 výřezů), vynechávky 20 % → vše úplné, bez duplicit', !gBad.length,
       gBad.length ? gBad.map(x => `semínko ${x.seed}/${x.tiles}: ${x.err || `kóty ${x.dims.slice(0, 3).join('/')}, texty ${x.texts.join('/')}, zdi ${x.walls.join('/')}, otvory ${x.openings.join('/')}`}`).join('; ') : `${g.length} běhů`);
 

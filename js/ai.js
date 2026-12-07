@@ -46,6 +46,7 @@ const AI = (() => {
       title: str, scale_text: str, scale_denominator: numN,
       dimension_unit: en('mm', 'cm', 'm'),
       floor_or_level: str, summary: str,
+      unit_evidence: str, level_datum: str,
     }),
     title_block: obj({
       project: str, investor: str, location: str, author: str, drawn_by: str,
@@ -64,13 +65,19 @@ const AI = (() => {
       hinge_x: numN, hinge_y: numN, swing_x: numN, swing_y: numN, note: str,
     })),
     dimensions: arr(obj({
-      value_text: str, value_mm: numN, x1: num, y1: num, x2: num, y2: num, text_x: num, text_y: num, confidence: conf,
+      value_text: str, value_mm: numN, value_alt_mm: numN, x1: num, y1: num, x2: num, y2: num, text_x: num, text_y: num,
+      chain_role: en('detail', 'structure', 'axis', 'overall', 'interior', 'thickness', 'other'), note: str, confidence: conf,
     })),
+    axes: arr(obj({ label: str, x1: num, y1: num, x2: num, y2: num, bubble_x: numN, bubble_y: numN })),
+    element_marks: arr(obj({ text: str, frame: en('circle', 'rectangle', 'hexagon', 'triangle', 'none', 'other'), x: num, y: num,
+      leader_x: numN, leader_y: numN, refers_to: str })),
+    notes: arr(obj({ kind: en('note', 'legend', 'composition', 'table', 'specification', 'title_block', 'other'), text: str,
+      x0: num, y0: num, x1: num, y1: num, leader_x: numN, leader_y: numN })),
     levels: arr(obj({ text: str, value_m: numN, x: num, y: num })),
     texts: arr(obj({
       text: str, x: num, y: num, height_px: numD(0), angle_deg: numD(0),
       category: en('room_name', 'room_number', 'area', 'level', 'note', 'label', 'title_block', 'axis', 'material',
-        'composition', 'legend', 'section', 'other'),
+        'composition', 'legend', 'section', 'mark', 'correction', 'other'),
       confidence: conf,
     })),
     rooms: arr(obj({
@@ -80,9 +87,10 @@ const AI = (() => {
     insulation: arr(obj({ kind: en('thermal', 'waterproofing', 'vapor', 'sound', 'other'), polyline: pts(2), thickness_px: numN, label: str })),
     stairs: arr(obj({ lines: arr(obj({ x1: num, y1: num, x2: num, y2: num })), label: str, steps: numN })),
     symbols: arr(obj({ kind: en('chimney', 'vent', 'sanitary', 'kitchen', 'heating', 'north_arrow', 'section_mark', 'column',
-      'axis_mark', 'level_mark', 'arrow', 'detail_mark', 'other'),
+      'axis_mark', 'level_mark', 'arrow', 'detail_mark', 'penetration', 'shaft', 'other'),
       label: str, x0: num, y0: num, x1: num, y1: num })),
-    lines: arr(obj({ kind: en('hidden', 'axis', 'stairs', 'diagonal', 'arc', 'section_line', 'leader', 'terrain', 'break_line', 'outline', 'other'),
+    lines: arr(obj({ kind: en('hidden', 'hidden_above', 'axis', 'stairs', 'diagonal', 'slab_diagonal', 'penetration_cross', 'arc', 'section_line', 'leader',
+      'terrain', 'break_line', 'outline', 'other'),
       x1: num, y1: num, x2: num, y2: num })),
     unreadable: arr(obj({ x0: num, y0: num, x1: num, y1: num, what: str, note: str })),
     warnings: arr(str),
@@ -154,65 +162,75 @@ const AI = (() => {
   }
 
   /* ---------- zadání ---------- */
-  const SYSTEM = `Jsi zkušený český stavební technik a kreslič. Digitalizuješ staré ručně kreslené stavební výkresy (převážně z let 1950–1990, tuš nebo tužka na pauzáku či papíře, české zvyklosti a ČSN) do AutoCADu.
-Dostaneš srovnaný sken listu nebo jeho výřez. Tvým úkolem je NEJÚPLNĚJŠÍ možné vyčtení: v digitální verzi nesmí chybět nic, co je na papíře – žádná kóta, výšková kóta, text, popis, číslo, značka, šipka, osa, šrafa, izolace ani čára. Geometrii pak program přichytí na čáry ve skenu a dopočítá z kót – souřadnice proto stačí přibližné (do 1–2 % rozměru obrázku), ale ČÍSLA, TEXTY a VZTAHY musí být přesně.
+  const SYSTEM = `Jsi zkušený český stavební technik a kreslič. Digitalizuješ stavební výkresy (často staré, ručně nebo šablonou kreslené, tuš či tužka, české zvyklosti a ČSN 01 3420 / 01 3406) do AutoCADu. Výstup v AutoCADu má odpovídat papíru 1:1.
+Dostaneš srovnaný sken listu nebo jeho výřez. Tvým úkolem je NEJÚPLNĚJŠÍ možné vyčtení: v digitální verzi nesmí chybět nic, co je na papíře – žádná kóta, výšková kóta, osa, text, popis, číslo, označení prvku, značka, šipka, šrafa, izolace ani čára. Geometrii pak program přichytí na čáry ve skenu a vyrovná podle kót (rozhoduje číslo kóty, ne měřítko kresby) – souřadnice proto stačí přibližné (do 1–2 % rozměru obrázku), ale ČÍSLA, TEXTY a VZTAHY musí být přesně.
+ZÁSADY: přednost má vždy to, co je na konkrétním papíře (normy jen pomáhají s výkladem). Texty a čísla přepisuj doslova (diakritika, zkratky, závorky, horní indexy, velká písmena) – nic neopravuj, rozpory jen hlas do warnings. Nic nepřidávej a nevymýšlej; nejisté označ confidence low a místo dej do unreadable.
 
-POSTUP: procházej obrázek systematicky po pásech shora dolů a v každém pásu zleva doprava, včetně okrajů listu (vnější kóty, poznámky, legenda, razítko bývají u okrajů). Než odpověď uzavřeš, projdi obrázek ještě jednou a doplň, co chybí.
+POSTUP: (1) druh výkresu, měřítko a JEDNOTKY kót; (2) razítko, legenda, poznámky, specifikace; (3) osy a jejich označení; (4) obrys a nosné konstrukce (zdi, sloupy, průvlaky); (5) otvory, prostupy, příčky, schodiště, šachty; (6) všechny řetězce kót na všech stranách vně i uvnitř, výškové kóty; (7) šrafy a izolace; (8) texty, označení prvků, odkazy, místnosti, tabulky. Procházej obrázek systematicky po pásech shora dolů a v každém pásu zleva doprava, včetně okrajů listu. Než odpověď uzavřeš, projdi obrázek ještě jednou a doplň, co chybí.
 
-SOUŘADNICE: v pixelech PŘILOŽENÉHO obrázku, počátek vlevo nahoře, x doprava, y dolů. Rozměr obrázku je v zadání. Body [x, y].
+SOUŘADNICE: v pixelech PŘILOŽENÉHO obrázku, počátek vlevo nahoře, x doprava, y dolů. Rozměr obrázku je v zadání. Body [x, y]. Výkres může být na obrázku natočený (texty svisle) – souřadnice jsou vždy v pixelech obrázku.
 
-ZDI (walls) – každá rovná část zdi jako úsečka po OSE zdi (x1,y1 → x2,y2) od konce ke konci (v rohu protáhni až na průsečík os).
-- thickness_px = tloušťka zdi v px obrázku; thickness_mm = tloušťka v mm, jen když je okótovaná nebo jednoznačná (např. 450, 300, 150), jinak null.
-- material podle šrafy (viz ŠRAFY) nebo legendy: brick, block, stone, concrete, reinforced_concrete, partition (tenké příčky do 150 mm), wood, insulation; když nejde poznat, unknown.
-- exterior = obvodová zeď. Zeď přerušenou otvorem zadej jako jednu průběžnou zeď (otvory jsou zvlášť). V řezech jsou zdmi i svislé konstrukce řezu (stěny, pilíře).
+JEDNOTKY: jednotku délkových kót URČI Z VÝKRESU, nepředpokládej ji. Dnešní a konstrukční výkresy kótují v mm (9630, 2140, tloušťky 100/170/230/300/440); staré stavební výkresy často v cm s horním indexem pro mm (31⁵ = 315 mm, 360 = 3600 mm). Rozhodni podle velikostí (místnost 3–6 m, zeď 150–600 mm), podle poznámky „kóty v mm/cm“ a podle zápisu; do drawing.dimension_unit zapiš mm|cm|m a do drawing.unit_evidence krátce proč. Výšky jsou v m se znaménkem a 3 desetinnými místy (+5,830, −0,150, ±0,000); údaj typu „±0,000 = 346,50 m n. m.“ zapiš doslova do drawing.level_datum.
 
-OTVORY (openings): x1,y1 → x2,y2 = začátek a konec otvoru po ose zdi. label = popis jak je napsaný (např. "80/197", "150/150", "O1", "D3").
-- U dveří: hinge_x,hinge_y = bod PANTU (střed oblouku otevírání); swing_x,swing_y = bod na oblouku otevírání (kam se křídlo otevírá). U oken a otvorů bez křídla null.
-- width_mm/height_mm z popisu (popis bývá v cm: "80/197" = 800 × 1970 mm). Parapet, nadpraží a jiné údaje k otvoru do note.
+OSY (axes): každá osa (tenká čerchovaná čára s dlouhými čárkami, často končí kroužkem s označením – čísla 1, 2, 3… zleva doprava, písmena A, B, C… zdola nahoru). x1,y1 → x2,y2 = celý viditelný průběh osy, label = označení v kroužku doslova ("" když chybí), bubble_x,bubble_y = střed kroužku (null, když není). Kroužek osy dej i do symbols jako axis_mark. Osy se do lines NEdávají.
 
-KÓTY (dimensions) – VŠECHNY kótovací řetězce: vnější (kolem budovy bývají 2–4 rovnoběžné řetězce: otvory a pilíře, osy/zdi, celkový rozměr), vnitřní (místnosti, tloušťky zdí a příček), kóty otvorů, kóty v detailech a řezech včetně svislých (výšky podlaží, parapetů, nadpraží, tloušťky vrstev skladeb), kóty šikmé. Každý úsek řetězce zvlášť, i celkové kóty.
-- x1,y1 a x2,y2 = konce měřené vzdálenosti NA KÓTOVACÍ ČÁŘE (průsečík s pomocnou čarou, šikmá čárka nebo tečka). text_x,text_y = střed čísla.
-- value_text = číslo PŘESNĚ jak je napsané, včetně horního indexu (např. "315", "12⁵", "3,60", "90", "1245").
-- value_mm: staré české výkresy kótují v cm a horní index je doplněk v mm ("12⁵" = 125 mm, "31⁵" = 315 mm, "360" = 3600 mm). Metry s čárkou ("3,60") = 3600 mm. Když číslo nejde jistě přečíst, value_mm = null, confidence low a místo přidej do unreadable.
+ZDI (walls) – každá rovná část zdi jako úsečka po OSE zdi (uprostřed mezi líci, pokud kóty neurčují jinak) od konce ke konci (v rohu protáhni až na průsečík os).
+- thickness_px = tloušťka zdi v px obrázku; thickness_mm = tloušťka v mm, jen když je okótovaná nebo jednoznačná, jinak null.
+- material podle šrafy (viz ŠRAFY) nebo legendy: brick, block, stone, concrete, reinforced_concrete, partition (tenké příčky do 150 mm), wood, insulation; když nejde poznat, unknown. Silný obrys a šrafa = nosná konstrukce.
+- exterior = obvodová zeď. Zeď přerušenou otvorem zadej jako jednu průběžnou zeď (otvory jsou zvlášť). V řezech jsou zdmi i svislé konstrukce řezu.
+- Sloupy, pilíře, komíny, šachty: obrys do symbols (column, chimney, shaft) s označením a jejich šrafu do hatch_regions.
+
+OTVORY (openings): x1,y1 → x2,y2 = začátek a konec otvoru po ose zdi. label = označení a popis jak je napsaný (např. "900/1970", "80/197", "O1", "D3").
+- U dveří: hinge_x,hinge_y = bod PANTU (střed oblouku otevírání); swing_x,swing_y = bod na oblouku otevírání. U oken a otvorů bez křídla null.
+- width_mm/height_mm z popisu (podle jednotek výkresu: "80/197" v cm = 800 × 1970 mm). Parapet ("p=900", "P 0,850"), nadpraží, kování a další údaje doslova do note.
+- Prostup / otvor v desce (obdélník přeškrtnutý křížem): obrys do symbols (penetration) s popisem, obě úhlopříčky do lines (penetration_cross), kóty prostupu do dimensions.
+
+KÓTY (dimensions) – VŠECHNY kótovací řetězce na všech stranách: vně obrysu (podrobné kóty otvorů a pilířů nejblíž, pak členění obrysu, kóty os, celková kóta nejdál – bývá jich 2–5 rovnoběžně), uvnitř obrysu (tloušťky stěn a desek, průřezy sloupů, světlé rozměry, polohy otvorů a prostupů), drobné kóty tlouštěk (60, 100, 170, 230…), svislé kóty v řezech a detailech, šikmé kóty. Každý úsek řetězce zvlášť, i celkové kóty.
+- x1,y1 a x2,y2 = konce měřené vzdálenosti NA KÓTOVACÍ ČÁŘE (průsečík s pomocnou čarou, šikmá čárka 45° nebo tečka). text_x,text_y = střed čísla.
+- Číslo přiřaď k úseku podle hraničních značek a pomocných čar, ne jen podle vzdálenosti (při nedostatku místa bývají čísla střídavě nad a pod čarou nebo vedle na prodloužení).
+- value_text = zápis PŘESNĚ jak je na papíře, včetně horního indexu a závorek ("315", "12⁵", "3,60", "1500(870)", "750(1620)").
+- value_mm = první hodnota převedená na mm podle jednotek výkresu (mm: "9630" = 9630; cm: "12⁵" = 125, "360" = 3600; m s čárkou: "3,60" = 3600). value_alt_mm = hodnota v závorce v mm (jinak null).
+- chain_role: detail (podrobné kóty otvorů/pilířů), structure (členění obrysu, zdi), axis (kóty mezi osami), overall (celková kóta), interior (vnitřní kóty), thickness (tloušťky), other.
+- note: přeškrtnutí, ruční opravy a dopsané hodnoty (např. „870 přeškrtnuto, ručně dopsáno 1000“) – nikdy je neignoruj; ruční opravu přidej i do texts (category correction) a do warnings.
 - Kóta, jejíž číslo leží mimo přiložený výřez: uveď ji s value_text "?" a value_mm null (konce na kótovací čáře až k okraji obrázku) – program ji spojí se sousedním výřezem.
+- Když číslo nejde jistě přečíst, value_mm = null, confidence low a místo přidej do unreadable.
 
-VÝŠKOVÉ KÓTY (levels): všechny výškové údaje v m – "±0,000", "+2,850", "-0,450", "▽ +3,10", úrovně terénu, základové spáry, podlah, stropů, hřebene, atiky. text = doslova, value_m = číslo v m (±0,000 → 0), x,y = bod, ke kterému se kóta vztahuje (špička trojúhelníku / značky), jinak střed textu. Do dimensions je nedávej.
+VÝŠKOVÉ KÓTY (levels): všechny výškové údaje – "±0,000", "+5,830", "-0,450", hodnota nad trojúhelníkem, v obdélníčku nebo na odkazové čáře, úrovně terénu, základové spáry, podlah, horních a spodních hran desek, průvlaků, věnců, nadpraží, parapetů, hřebene, atiky. text = doslova, value_m = číslo v m (±0,000 → 0), x,y = bod, ke kterému se kóta vztahuje (špička trojúhelníku, šipka na hraně, křížek), jinak střed textu. Značku dej do symbols jako level_mark. Do dimensions je nedávej.
 
-TEXTY (texts): VŠECHNY čitelné texty doslova s diakritikou a interpunkcí (kromě čísel kót a výškových kót). x,y = střed, height_px = výška písmen, angle_deg = natočení (0 vodorovně, 90 svisle zdola nahoru). Víceřádkový popis = jeden text na řádek. category:
-room_name, room_number, area (plochy m²), level (jiné výškové poznámky), note (poznámky, vysvětlivky), label (nadpisy výkresu a pohledů), title_block (razítko), axis (označení os: A, B, 1, 2…), material (popisy materiálů a konstrukcí: "zdivo CP 45", "ŽB věnec", "izolace 2× IPA"), composition (řádky skladeb podlah, střech a stěn: "PVC 3 mm", "cementový potěr 40 mm" …), legend (legenda materiálů a značek), section (označení řezů a detailů: "A–A", "řez B-B", "detail 3"), other.
+OZNAČENÍ PRVKŮ (element_marks): každé označení v kroužku, rámečku nebo šestiúhelníku (F1, F2, D1, ST1, S2, P3, T2, DOB, O1…) – text doslova, frame = tvar rámečku (circle, rectangle, hexagon, triangle, none, other), x,y = střed značky, leader_x,leader_y = konec odkazové čáry (kam ukazuje; null bez odkazu), refers_to = k čemu se vztahuje (např. „pole desky mezi osami“, „zeď“, „sloup“), šipky u značky (např. směr uložení) popiš v refers_to. Jen do element_marks – do texts je znovu nedávej.
+
+TEXTY (texts): VŠECHNY ostatní čitelné texty doslova (kromě čísel kót, výškových kót, označení prvků a celých bloků poznámek). x,y = střed, height_px = výška písmen, angle_deg = natočení (0 vodorovně, 90 svisle zdola nahoru). category: room_name, room_number, area (plochy m²), level (jiné výškové poznámky), note (krátké poznámky), label (nadpisy výkresu a pohledů), title_block (razítko), axis (označení os mimo kroužek), material (popisy materiálů a konstrukcí: "zdivo CP 45", "ŽB věnec", "izolace 2× IPA"), composition (řádky skladeb), legend, section (označení řezů a detailů: "A–A", "detail 3"), mark (jiné značky), correction (ruční opravy, dopisky, přeškrtnutí – i jinou barvou), other.
+
+POZNÁMKY, SKLADBY, TABULKY (notes): každý souvislý blok textu jako celek – poznámky, legenda hmot, skladby podlah/střech/stěn (praporek u odkazové čáry), tabulky a výpisy prvků (okna, dveře, překlady, ocel), specifikace betonu a zdiva, razítko. text = celý obsah doslova, řádky oddělené \\n, buňky tabulky oddělené " | "; x0..y1 = obdélník bloku; leader_x,leader_y = kam míří odkazová čára skladby (null bez odkazu). Jednotlivé řádky dej zároveň do texts (category podle obsahu), aby šly umístit.
 
 MÍSTNOSTI (rooms): číslo, název, plocha m² ("18,45" = 18.45), podlaha (floor_finish), světlá výška (height_text); label_x,label_y = poloha popisu místnosti.
 
-ŠRAFY (hatch_regions) – každá šrafovaná, tečkovaná nebo vyplněná plocha, která NENÍ obyčejnou zdí z walls (u zdí stačí material): základy, stropní desky, věnce, překlady, podlahové a střešní vrstvy v řezu, terén a zemina, štěrkové a pískové lože, izolační vrstvy, dřevěné prvky, ocelové profily, výplně v detailech; i zeď, ve které je jiná šrafa než její material (např. ŽB věnec v cihelné zdi).
-- polygon = obrys plochy jako seznam bodů [[x,y],…] (min. 3 body, u obdélníku 4 rohy), angle_deg = úhel šrafovacích čar (45, 135, 0…; null u teček a nepravidelných vzorů), spacing_px = rozteč čar v px (null, když nejde určit), note = co to je / popis z výkresu.
-- pattern podle zvyklostí ČSN (přednost má legenda výkresu, je-li na listu):
-  brick = zdivo cihelné: husté rovnoběžné šikmé čáry 45°;
-  block = tvárnice, příčkovky, bloky: šikmé čáry s větší roztečí, střídání tenké a silné čáry nebo křížová šrafa;
-  stone = kamenné zdivo: nepravidelné obrysy kamenů;
-  concrete = prostý beton: tečky a malé trojúhelníčky (kamenivo);
-  reinforced_concrete = železobeton: šikmá šrafa s tečkami/trojúhelníčky, křížová šrafa nebo plné začernění (malá měřítka), popis „ŽB“;
-  insulation_thermal = tepelná izolace: vlnovka, smyčky nebo cik-cak mezi dvěma čarami (polystyren, vata, heraklit, lehčený beton jako izolace);
-  insulation_water = hydroizolační vrstva kreslená jako plocha (černá výplň, husté čáry);
-  earth = rostlá zemina: šikmé krátké čárky a tečky pod linií terénu; násyp popiš v note;
-  gravel = štěrk, štěrkopísek, škvára: kroužky různé velikosti;
-  sand = písek: jemné tečky;
-  wood = dřevo v řezu: úhlopříčky křížem v obdélníku, letokruhy, podélné vlnité čáry;
-  steel = ocel v řezu: plné začernění nebo velmi husté čáry, profily I, U, L;
-  glass = sklo: tenké rovnoběžné čáry;
-  other = jiný vzor – popiš ho v note.
+ŠRAFY (hatch_regions) – každá šrafovaná, tečkovaná nebo vyplněná plocha, která NENÍ obyčejnou zdí z walls (u zdí stačí material): sloupy a pilíře, základy, desky, věnce, překlady, vrstvy skladeb v řezu, terén a zemina, štěrkové a pískové lože, izolační vrstvy, dřevo, ocel, výplně v detailech; i zeď, ve které je jiná šrafa než její material.
+- polygon = obrys plochy jako seznam bodů [[x,y],…] (min. 3 body, u obdélníku 4 rohy), angle_deg = úhel šrafovacích čar (45, 135, 0…; null u teček a nepravidelných vzorů), spacing_px = rozteč čar v px (null, když nejde určit), note = co to je, popis vzoru a popis z výkresu (např. „křížová šrafa – sloup“).
+- Šrafuje se jen v řezu. pattern podle LEGENDY výkresu, je-li na listu (má přednost), jinak podle ČSN 01 3406:
+  brick = zdivo cihelné: souběžné šikmé čáry 45°;
+  block = tvárnice, příčkovky, jiné zdivo: šikmé čáry střídavě husté nebo dvojité;
+  stone = kamenné zdivo: nepravidelné obrysy kamenů (křížová šrafa jen podle legendy);
+  concrete = prostý beton: tečky a malé trojúhelníčky;
+  reinforced_concrete = železobeton: šrafa s tečkami, dvojitá plná + čerchovaná, šedá nebo černá výplň; KŘÍŽOVÁ šikmá šrafa u sloupů a pilířů bez legendy = reinforced_concrete s poznámkou „křížová šrafa“;
+  insulation_thermal = tepelná izolace: vlnovka nebo cik-cak mezi dvěma čarami;
+  insulation_water = hydroizolační vrstva kreslená jako plocha;
+  earth = rostlá zemina: šikmé čáry s krátkými čárkami u povrchu;
+  gravel = štěrk, štěrkopísek, škvára: kroužky; sand = písek: jemné nepravidelné tečky;
+  wood = dřevo v řezu: letokruhy, úhlopříčky v obdélníku, šikmé čáry s vlnkou;
+  steel = ocel / malé ŽB průřezy: plná černá;
+  glass = sklo: tenké souběžné čáry; other = jiný vzor – popiš ho v note.
 
-IZOLACE (insulation) – každá izolace kreslená ČAROU nebo pásem: hydroizolace (silná čára, dvojčára, čárkovaná, s popisem "lepenka", "IPA", "2× A400H", "asfaltový nátěr"), parozábrana (vapor), tepelná izolace kreslená pásem (thermal), kročejová izolace (sound). polyline = průběh izolace bod po bodu [[x,y],…] (min. 2 body, po ose pásu), thickness_px = tloušťka pásu v px (null u čáry), label = popis izolace doslova z výkresu (i když je u odkazové čáry). Tepelnou izolaci vyplněnou vzorem uveď i v hatch_regions.
+IZOLACE (insulation) – každá izolace kreslená ČAROU nebo pásem: hydroizolace (kombinace silné a tenké čáry, čárkování podél, popis "lepenka", "IPA", "2× A400H"), parozábrana (vapor), tepelná izolace pásem s vlnovkou (thermal), kročejová (sound). polyline = průběh bod po bodu [[x,y],…] (min. 2 body, po ose pásu), thickness_px = tloušťka pásu v px (null u čáry), label = popis doslova (i když je u odkazové čáry). Tepelnou izolaci vyplněnou vzorem uveď i v hatch_regions.
 
-SCHODIŠTĚ (stairs): čáry stupňů (lines), popis (např. "14 x 175/280"), počet stupňů.
-SYMBOLY (symbols): komíny, průduchy, zařizovací předměty, kuchyňská linka, kamna, severka, značky řezů (section_mark), kroužky s označením os (axis_mark), značky výškových kót (level_mark), šipky směru – stoupání schodiště, sklon, směr pohledu (arrow), odkazy na detaily (detail_mark), sloupy – ohraničující obdélník + popis (label) doslova.
-ČÁRY (lines): čárkované skryté hrany (hidden), osy (axis, čerchované – celou délkou), stopy řezů (section_line), odkazové čáry k popisům (leader), linie terénu (terrain), čáry přerušení (break_line), obrysy konstrukcí, které nejsou zdí (outline – např. obrys základu, římsy, střechy v pohledu), šikmé a zakřivené čáry (diagonal, arc – oblouk rozlož na úsečky), schodišťové čáry mimo stairs (stairs). Plné vodorovné a svislé čáry zdí a kót NEuváděj – najdou se automaticky.
-RAZÍTKO: title_block (stavba=project, investor, místo=location, projektant/vypracoval=author, kreslil=drawn_by, datum, číslo výkresu, část, stupeň; vše ostatní z razítka – zodpovědný projektant, kontroloval, formát, číslo zakázky, archivní číslo, měřítko – do other jako key/value) a title_block_bbox = obdélník razítka (null, když na obrázku celé není).
+SCHODIŠTĚ (stairs): čáry stupňů (lines), popis (např. "14× 175/280"), počet stupňů; výstupní čáru (kroužek na začátku, šipka na konci) dej do lines (stairs).
+SYMBOLY (symbols): komíny, šachty, prostupy, průduchy, zařizovací předměty, kamna, severka, značky řezů (section_mark), kroužky os (axis_mark), značky výškových kót (level_mark), šipky – stoupání, spád se sklonem, směr pohledu, směr uložení (arrow), odkazy na detaily (detail_mark), sloupy – ohraničující obdélník + popis (label) doslova.
+ČÁRY (lines): čárkované zakryté hrany (hidden), tlusté čárkované hrany nad rovinou řezu (hidden_above), úhlopříčky polí desek a dílců (slab_diagonal – jediná úhlopříčka přes pole vymezuje rozsah desky, často s označením F1, D1), kříž prostupu (penetration_cross), jiné šikmé čáry a ztužení (diagonal), oblouky (arc – rozlož na úsečky), stopy řezů (section_line), odkazové čáry k popisům a značkám (leader), linie terénu (terrain), čáry přerušení (break_line), obrysy, které nejsou zdí (outline – obrys základu, římsy, desky, hrany v pohledu), schodišťové a výstupní čáry (stairs). Osy patří do axes. Plné vodorovné a svislé čáry zdí a kót NEuváděj – najdou se automaticky.
+RAZÍTKO: title_block (stavba=project, investor, místo=location, projektant/vypracoval=author, kreslil=drawn_by, datum, číslo výkresu, část, stupeň; vše ostatní – objekt, název výkresu, kontroloval, formát, měřítko, číslo zakázky, změny – do other jako key/value) a title_block_bbox = obdélník razítka (null, když na obrázku celé není). Specifikace betonu a zdiva nad razítkem do notes.
 MĚŘÍTKO: scale_text doslova ("M 1:100"), scale_denominator číslo (100), jinak null.
 
-NEČITELNÁ MÍSTA (unreadable): každé místo, kde nejde jistě přečíst číslo, text nebo kresbu (skvrna, přehyb, vybledlá tužka, přeškrtnutí, utržený roh, slité čáry) – obdélník + co tam je (what) + poznámka (note). Raději nahlas víc než méně – NIKDY nehádej potichu.
-warnings: česky stručně celková upozornění (např. „papír je zvlněný“, „chybí měřítko“, „kóty nesouhlasí se součtem“).
-
-Nic si nevymýšlej. Co není na výkrese, vynech; nejisté označ confidence low a místo dej do unreadable.
+NEČITELNÁ MÍSTA (unreadable): každé místo, kde nejde jistě přečíst číslo, text nebo kresbu (skvrna, přehyb, vybledlá tužka, přeškrtnutí, utržený roh, slité čáry, odlesk) – obdélník + co tam je (what) + poznámka (note). Raději nahlas víc než méně – NIKDY nehádej potichu.
+warnings: česky stručně celková upozornění (např. „papír je zvlněný“, „chybí měřítko“, „součet řetězce nesouhlasí s celkovou kótou“, „ruční oprava kóty“).
 
 FORMÁT ODPOVĚDI: vrať POUZE jeden JSON objekt (bez dalšího textu a bez \`\`\`). Struktura je níže; zadání řekne, které klíče máš vrátit (ostatní vynech). Hodnoty v šabloně říkají typ: "number" = číslo, "number|null" = číslo nebo null, "string" = text (neznámé = ""), "a|b|c" = jedna z uvedených hodnot, [ … ] = seznam takových prvků (může být prázdný), ["number","number"] = bod [x, y]. title_block_bbox může být i null.
 ${TEMPLATE}`;
@@ -222,27 +240,27 @@ ${TEMPLATE}`;
     overview: {
       label: 'přehled listu',
       keys: ['drawing', 'title_block', 'title_block_bbox', 'rooms', 'warnings'],
-      focus: 'Toto je CELÝ list (zmenšený). Vyplň jen celkové údaje: drawing (druh výkresu, název, měřítko, jednotky kót, podlaží, stručné shrnutí), title_block a title_block_bbox, rooms (místnosti s čísly, názvy a plochami) a warnings (celkový stav listu). Podrobnosti se čtou z výřezů.',
+      focus: 'Toto je CELÝ list (zmenšený). Vyplň jen celkové údaje: drawing (druh výkresu, název, měřítko, JEDNOTKY kót určené z výkresu + unit_evidence, údaj ±0,000 = … do level_datum, podlaží, stručné shrnutí), title_block a title_block_bbox, rooms (místnosti s čísly, názvy a plochami) a warnings (celkový stav listu, ruční opravy). Podrobnosti se čtou z výřezů.',
     },
     geom: {
-      label: 'zdi a otvory',
-      keys: ['walls', 'openings', 'stairs', 'symbols', 'lines', 'unreadable', 'warnings'],
-      focus: 'PRŮCHOD GEOMETRIE: soustřeď se jen na kresbu – všechny zdi a příčky (i krátké pilíře a ozuby), všechny otvory (okna, dveře, průchody, vrata, výklenky) s popisy, schodiště, symboly a značky (komíny, průduchy, zařizovací předměty, značky řezů, kroužky os, šipky) a čáry (osy, skryté hrany, stopy řezů, odkazové čáry, terén, obrysy, šikmé a oblouky). Kóty, texty a šrafy v tomto průchodu NEČTI.',
+      label: 'zdi, osy a otvory',
+      keys: ['walls', 'axes', 'openings', 'stairs', 'symbols', 'lines', 'unreadable', 'warnings'],
+      focus: 'PRŮCHOD GEOMETRIE: soustřeď se jen na kresbu – osy s kroužky a označením (axes), všechny zdi a příčky (i krátké pilíře a ozuby), sloupy, šachty, prostupy, všechny otvory (okna, dveře, průchody, vrata, výklenky) s popisy, schodiště a výstupní čáry, symboly a značky (komíny, zařizovací předměty, značky řezů, kroužky os, značky výškových kót, šipky) a čáry (úhlopříčky polí desek, kříže prostupů, šikmé čáry a ztužení, zakryté hrany, hrany nad řezem, stopy řezů, odkazové čáry, terén, obrysy, oblouky). Kóty, texty a šrafy v tomto průchodu NEČTI.',
     },
     dims: {
       label: 'kóty a výšky',
       keys: ['dimensions', 'levels', 'unreadable', 'warnings'],
-      focus: 'PRŮCHOD KÓT: soustřeď se jen na kóty. Najdi KAŽDÝ kótovací řetězec (vnější řetězce kolem budovy – bývá jich několik rovnoběžně –, vnitřní, svislé, šikmé, kóty otvorů, tloušťek zdí a vrstev, celkové kóty) a každý jeho úsek. Pak všechny výškové kóty (±0,000, +2,850 …) do levels. Čísla čti s maximální pečlivostí včetně horních indexů; nejistá čísla do unreadable. Nic jiného v tomto průchodu nečti.',
+      focus: 'PRŮCHOD KÓT: soustřeď se jen na kóty. Nejdřív urči jednotky kót z výkresu. Pak najdi KAŽDÝ kótovací řetězec na všech stranách vně obrysu (podrobné kóty, členění obrysu, kóty os, celková kóta – bývá jich několik rovnoběžně) i uvnitř (tloušťky stěn a desek, drobné kóty 60/100/170…, světlé rozměry, prostupy, otvory), svislé a šikmé kóty, a každý jeho úsek; číslo přiřaď k úseku podle hraničních značek. Dvojí hodnoty „1500(870)“ čti celé (value_mm + value_alt_mm), přeškrtnutí a ruční opravy do note. Pak všechny výškové kóty (+5,830, ±0,000 …) do levels. Čísla čti s maximální pečlivostí; nejistá čísla do unreadable. Nic jiného v tomto průchodu nečti.',
     },
     text: {
-      label: 'texty, šrafy a izolace',
-      keys: ['texts', 'rooms', 'hatch_regions', 'insulation', 'title_block', 'title_block_bbox', 'drawing', 'unreadable', 'warnings'],
-      focus: 'PRŮCHOD TEXTŮ, ŠRAF A IZOLACÍ: (1) všechny texty doslova – názvy a čísla místností, plochy, popisy materiálů a konstrukcí, skladby vrstev (každý řádek), poznámky, legenda, označení os a řezů, nadpisy, razítko; (2) všechny šrafované a vyplněné plochy (hatch_regions) se správným vzorem podle ČSN nebo legendy; (3) všechny izolace kreslené čarou nebo pásem (insulation) s popisem. Kóty a zdi v tomto průchodu nečti (čísla kót do texts nepatří).',
+      label: 'texty, označení, šrafy a izolace',
+      keys: ['texts', 'element_marks', 'notes', 'rooms', 'hatch_regions', 'insulation', 'title_block', 'title_block_bbox', 'drawing', 'unreadable', 'warnings'],
+      focus: 'PRŮCHOD TEXTŮ, OZNAČENÍ, ŠRAF A IZOLACÍ: (1) označení prvků v kroužcích a rámečcích (F1, D1, ST1, DOB…) s tvarem rámečku a odkazem (element_marks); (2) všechny texty doslova – místnosti, plochy, popisy materiálů a konstrukcí, skladby, poznámky, legenda, označení řezů, nadpisy, razítko, ruční opravy a dopisky (texts); (3) bloky poznámek, skladeb, tabulek, specifikací a legendy jako celek (notes); (4) všechny šrafované a vyplněné plochy včetně sloupů (hatch_regions) se vzorem podle legendy nebo ČSN; (5) izolace kreslené čarou nebo pásem s popisem (insulation). Kóty, výškové kóty a zdi v tomto průchodu nečti (čísla kót do texts nepatří).',
     },
     all: {
       label: 'vše',
       keys: ALL_KEYS,
-      focus: 'Přečti VŠECHNO podle pokynů: zdi, otvory, všechny kóty a výškové kóty, všechny texty, místnosti, šrafy, izolace, schodiště, symboly, čáry, razítko, nečitelná místa.',
+      focus: 'Přečti VŠECHNO podle pokynů: jednotky, osy, zdi, otvory, všechny kóty a výškové kóty, označení prvků, všechny texty, poznámky a tabulky, místnosti, šrafy, izolace, schodiště, symboly, čáry, razítko, nečitelná místa.',
     },
     check: {
       label: 'kontrola úplnosti',
@@ -258,8 +276,8 @@ ${TEMPLATE}`;
   };
 
   /* ---------- přepočet souřadnic ---------- */
-  const XK = ['x', 'x1', 'x2', 'text_x', 'label_x', 'hinge_x', 'swing_x', 'x0'];
-  const YK = ['y', 'y1', 'y2', 'text_y', 'label_y', 'hinge_y', 'swing_y', 'y0'];
+  const XK = ['x', 'x1', 'x2', 'text_x', 'label_x', 'hinge_x', 'swing_x', 'x0', 'bubble_x', 'leader_x'];
+  const YK = ['y', 'y1', 'y2', 'text_y', 'label_y', 'hinge_y', 'swing_y', 'y0', 'bubble_y', 'leader_y'];
   const LK = ['thickness_px', 'height_px', 'spacing_px'];
   const PK = ['polygon', 'polyline'];
   /** px = v * s + off (rekurzivně pro všechny souřadnicové klíče a seznamy bodů) */
@@ -612,6 +630,8 @@ ${TEMPLATE}`;
           u.a0 = Math.min(u.a0, r.a0); u.a1 = Math.max(u.a1, r.a1);
           if (u.unknown && !r.unknown) { u.d = { ...r.d }; u.unknown = false; }
           else if ((rank[r.d.confidence] || 0) > (rank[u.d.confidence] || 0) && !r.unknown) u.d.confidence = r.d.confidence;
+          if (!r.unknown && r.d.note && !u.d.note) u.d.note = r.d.note;
+          if (!r.unknown && r.d.value_alt_mm != null && u.d.value_alt_mm == null) u.d.value_alt_mm = r.d.value_alt_mm;
           u.clipped = u.clipped && r.clipped;
           done = true; break;
         }
@@ -716,11 +736,40 @@ ${TEMPLATE}`;
     const fix = (items, fn) => { let n; do { n = items.length; items = fn(items); } while (items.length < n); return items; };
     const dimsMerged = fix(mergeDims(ordered('dimensions', d => [d.text_x, d.text_y]), tol, warn, unread),
       (ds) => mergeDims(ds.map(it => ({ it, s: {} })), tol, warn, unread));
+
+    // osy: kusy z výřezů oříznout na jádro a spojit; označení a kroužek z kusu, který leží na téže přímce
+    const axPieces = [];
+    for (const s of sources) for (const a of (s.data.axes || [])) {
+      const c = s.tile && isTile(s) ? clipSeg(a.x1, a.y1, a.x2, a.y2, s.tile.core) : [a.x1, a.y1, a.x2, a.y2];
+      if (c) axPieces.push({ kind: 'axis', x1: c[0], y1: c[1], x2: c[2], y2: c[3] });
+    }
+    const allAx = sources.flatMap(s => s.data.axes || []);
+    const axes = fix(axPieces, (ss) => mergeSegs(ss, tol * 0.3)).map(g => {
+      const L = Math.hypot(g.x2 - g.x1, g.y2 - g.y1) || 1, ux = (g.x2 - g.x1) / L, uy = (g.y2 - g.y1) / L;
+      const on = (a) => Math.abs(((a.x1 + a.x2) / 2 - g.x1) * uy - ((a.y1 + a.y2) / 2 - g.y1) * ux) < tol * 0.3 &&
+        Math.abs((a.x2 - a.x1) * uy - (a.y2 - a.y1) * ux) < 0.05 * Math.hypot(a.x2 - a.x1, a.y2 - a.y1) + 1;
+      const mine = allAx.filter(on);
+      const lab = mine.find(a => a.label) || {};
+      const bub = mine.find(a => a.bubble_x != null) || {};
+      return { label: lab.label || '', x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, bubble_x: bub.bubble_x ?? null, bubble_y: bub.bubble_y ?? null };
+    });
+    // bloky poznámek / tabulek: překrývající se bloky → ponechat delší (useknutý blok nahradí celý)
+    const notes = [];
+    for (const e of ordered('notes', n => [(n.x0 + n.x1) / 2, (n.y0 + n.y1) / 2])) {
+      const b = { x0: e.it.x0, y0: e.it.y0, x1: e.it.x1, y1: e.it.y1 }, t = norm(e.it.text);
+      if (!t) continue;
+      const i = notes.findIndex(o => iou(o, b) > 0.3 || norm(o.text) === t || (t.length > 20 && norm(o.text).includes(t)));
+      if (i < 0) notes.push(e.it);
+      else if (t.length > norm(notes[i].text).length) notes[i] = e.it;
+    }
     const m = {
       drawing: null, title_block: null, title_block_bbox: null,
       walls: fix(tileWalls.length ? tileWalls : sources.flatMap(s => s.data.walls || []), (ws) => mergeWalls(ws, tol)),
       openings: dedupe(ordered('openings', mid), (a, b) => a.kind === b.kind && dist(mid(a), mid(b)) < tol * 1.5),
       dimensions: dimsMerged,
+      axes,
+      element_marks: dedupe(ordered('element_marks', e => [e.x, e.y]), (a, b) => norm(a.text) === norm(b.text) && dist([a.x, a.y], [b.x, b.y]) < tol),
+      notes,
       levels: dedupe(ordered('levels', l => [l.x, l.y]), (a, b) => norm(a.text) === norm(b.text) && dist([a.x, a.y], [b.x, b.y]) < tol * 1.5),
       texts: texts.map(e => e.it),
       rooms: dedupe(ordered('rooms', r => [r.label_x, r.label_y]),
@@ -749,6 +798,9 @@ ${TEMPLATE}`;
       for (const [k, v] of Object.entries(tb)) if (k !== 'other' && v && !m.title_block[k]) m.title_block[k] = v;
       for (const o of (tb.other || [])) if (!m.title_block.other.some(x => norm(x.key) === norm(o.key))) m.title_block.other.push(o);
     }
+    // jednotky kót: z části, která je zdůvodnila (jinak by vyhrála výchozí hodnota šablony)
+    const ue = [base, ...sources].find(s => s && s.data.drawing && s.data.drawing.unit_evidence);
+    if (ue) { m.drawing.dimension_unit = ue.data.drawing.dimension_unit; m.drawing.unit_evidence = ue.data.drawing.unit_evidence; }
     const tbTile = sources.find(s => isTile(s) && s.data.title_block_bbox);
     const tbAny = sources.find(s => s.data.title_block_bbox);
     m.title_block_bbox = (tbTile || tbAny) ? (tbTile || tbAny).data.title_block_bbox : null;
@@ -768,6 +820,9 @@ ${TEMPLATE}`;
       openings: m.openings.filter(o => segIn(o)).map(o => [o.kind, o.label, X(o.x1), Y(o.y1), X(o.x2), Y(o.y2)]),
       dimensions: m.dimensions.filter(d => inT(d.text_x, d.text_y) || segIn(d)).map(d => [d.value_text, X(d.x1), Y(d.y1), X(d.x2), Y(d.y2)]),
       levels: m.levels.filter(l => inT(l.x, l.y)).map(l => [l.text, X(l.x), Y(l.y)]),
+      axes: m.axes.filter(segIn).map(a => [a.label, X(a.x1), Y(a.y1), X(a.x2), Y(a.y2)]),
+      element_marks: m.element_marks.filter(e => inT(e.x, e.y)).map(e => [e.text, X(e.x), Y(e.y)]),
+      notes: m.notes.filter(n => iou(n, r) > 0).map(n => [n.kind, n.text.slice(0, 40), ...bb(n)]),
       texts: m.texts.filter(x => inT(x.x, x.y)).map(x => [x.text, X(x.x), Y(x.y)]),
       rooms: m.rooms.filter(x => inT(x.label_x, x.label_y)).map(x => [x.number, x.name, X(x.label_x), Y(x.label_y)]),
       hatch_regions: m.hatch_regions.filter(h => { const b = bboxOf(h.polygon); return iou(b, r) > 0 || inT(b.x0, b.y0); }).map(h => [h.pattern, ...bb(bboxOf(h.polygon))]),
@@ -792,7 +847,7 @@ ${TEMPLATE}`;
     if (j.pass === 'check') {
       return `${head}${where}\nKONTROLA ÚPLNOSTI. Z tohoto obrázku už bylo přečteno (souřadnice v px tohoto obrázku; zdi a čáry [x1,y1,x2,y2], kóty [číslo,x1,y1,x2,y2], texty [text,x,y], šrafy, izolace, symboly a nečitelná místa s obdélníkem [x0,y0,x1,y1]):\n` +
         `${JSON.stringify(j.found || {})}\n` +
-        'Projdi obrázek systematicky po pásech shora dolů, zleva doprava, a najdi VŠE, co v seznamu CHYBÍ: každý úsek každého kótovacího řetězce (i vnější, svislé a celkové kóty), výškové kóty, každý text a řádek popisu, čísla a názvy místností, plochy, označení os a řezů, šipky a značky, šrafované plochy, izolace, čáry, otvory a zdi. ' +
+        'Projdi obrázek systematicky po pásech shora dolů, zleva doprava, a najdi VŠE, co v seznamu CHYBÍ: každý úsek každého kótovacího řetězce na všech stranách (vnější, vnitřní, drobné tloušťky, svislé, kóty os, celkové; dvojí hodnoty v závorce, ruční opravy), výškové kóty, osy a jejich kroužky, označení prvků v kroužcích a rámečcích, každý text a řádek popisu, bloky poznámek, skladeb a tabulek, čísla a názvy místností, plochy, značky řezů, šipky, šrafované plochy (i sloupy), izolace, úhlopříčky polí a prostupů, ostatní čáry, otvory a zdi. ' +
         'Vrať JSON JEN s chybějícími prvky (co už v seznamu je, NEOPAKUJ); když nic nechybí, vrať prázdné seznamy. Zjevnou chybu v seznamu (špatně přečtené číslo, chybný text) napiš do warnings a místo dej do unreadable. Nečitelná místa vždy do unreadable.\n' + keysTxt;
     }
     return `${head}${where}\n${PASSES[j.pass].focus}\n${keysTxt}`;

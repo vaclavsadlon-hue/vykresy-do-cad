@@ -83,3 +83,26 @@ Effort medium u nejdetailnějšího: ≈ 228 tis. výstupních tokenů, 17–31 
 - Ladit prompt podle prvního skutečného výkresu (`testovaci-vykresy/`): uložit surové odpovědi (rozšířit `analyze` o volitelný záznam `r.text` do projektu) a porovnat s papírem.
 - Upravit `OUT_TOK` / rychlost v odhadu podle naměřených hodnot.
 - Případně průběžné ukládání výsledků částí do IndexedDB a pokračování po přerušení.
+
+## Doplněk: pravidla výkresu a skutečný výkres
+Podklad: `docs/pravidla-vykresu.md` (main, 61c8a7e) – body 2–7 a 10 – a fotky skutečného výkresu v `testovaci-vykresy/` (mimo git; výkres tvaru stropu: kóty v mm, osy 3/4 s kroužky, značky F1–F3, D1, ST1, DOB, výškové kóty +5,600/+5,830/+5,960 v rámečcích, úhlopříčky polí, prostup s křížem, křížově šrafované sloupy, dvojí kóty 1500(870), 750(1620), ruční oprava „1000“ a přeškrtnutí).
+
+### Nová volitelná pole výstupu AI (px listu; Python je může zpracovat, zatím je ignoruje)
+- `drawing.unit_evidence: str` – proč byla zvolena jednotka kót; `drawing.level_datum: str` – doslova „±0,000 = … m n. m.“. `drawing.dimension_unit` se v merge bere z části, která jednotku zdůvodnila (jinak by vyhrála výchozí hodnota šablony „cm“).
+- `dimensions[].value_alt_mm: number|null` – hodnota v závorce („1500(870)“ → 1500 / 870; `value_text` zůstává doslova); `dimensions[].chain_role: detail|structure|axis|overall|interior|thickness|other` – role řetězce (pro kontroly součtů podle pravidel 4.2/4.4); `dimensions[].note: str` – přeškrtnutí, ruční opravy.
+- `axes: [{label, x1, y1, x2, y2, bubble_x|null, bubble_y|null}]` – osy s označením a středem kroužku; v merge kusy oříznuty na jádra výřezů, spojeny a označení převzato z kusu s kroužkem. Osy už nejsou v `lines`.
+- `element_marks: [{text, frame: circle|rectangle|hexagon|triangle|none|other, x, y, leader_x|null, leader_y|null, refers_to}]` – označení prvků (F1, D1, ST1, DOB…).
+- `notes: [{kind: note|legend|composition|table|specification|title_block|other, text (řádky „\n“, buňky tabulky „ | “), x0, y0, x1, y1, leader_x|null, leader_y|null}]` – celé bloky poznámek, legendy, skladeb, tabulek, specifikací; v merge překrývající se bloky → ponechán delší (useknutý blok z okraje výřezu nahradí celý).
+- nové výčty: `texts.category` + `mark|correction`; `symbols.kind` + `penetration|shaft`; `lines.kind` + `hidden_above|slab_diagonal|penetration_cross`.
+
+### Prompt
+- Zásady z bodu 1 (přednost papíru, doslovný přepis, nic nepřidávat), postup čtení z bodu 10, jednotky určovat z výkresu (mm vs cm s horním indexem, výšky v m se znaménkem, ±0,000 = … m n. m.), osa zdi uprostřed líců, číslo kóty přiřadit k úseku podle hraničních značek, role řetězců, dvojí hodnoty, ruční opravy (do `note`, `texts` category correction a `warnings`), výškové kóty v trojúhelníku/obdélníčku/na odkazové čáře, úhlopříčka pole = rozsah desky, kříž = prostup, šrafy podle legendy a ČSN 01 3406 (křížová šrafa u sloupů bez legendy = reinforced_concrete s poznámkou), označení prvků s tvarem rámečku a odkazem, odkazové čáry, skladby a tabulky doslova, výstupní čáry schodů, specifikace nad razítkem. System prompt ≈ 16,5 tis. znaků (≈ 5,5 tis. tokenů, v cache).
+- Průchody: `geom` nově i `axes`; `text` nově `element_marks` a `notes`; `dims` začíná určením jednotek; kontrola úplnosti vyjmenovává osy, označení, bloky poznámek a tabulek, úhlopříčky.
+
+### Testy
+`nastroje/test_cteni_pravda.json` navíc: 2 osy přes několik výřezů (kroužek jen v jednom), 2 označení prvků (kroužek, obdélník s odkazem), blok legendy (useknutý v sousedním výřezu), dvojí kóta „1500(870)“. `nastroje/test_cteni.html`: 41 kontrol, vše prošlo – osy spojené na plnou délku s označením a kroužkem, označení 2/2 bez duplicit, legenda celá, `value_mm` 1500 + `value_alt_mm` 870; test G (30 semínek, 20 % vynechávek) zahrnuje i nová pole. Konzole appky bez chyb. Odhad A3 nejdetailnější: 49 požadavků, ≈ 449 tis. vstupních (delší prompt, z větší části z cache) a 351 tis. výstupních tokenů, ≈ $7,8 (Opus 5.5).
+Verze: `js/ai.js?v=4`, `sw.js` `v4-2026-12-07e`.
+
+### Otevřené
+- Skutečné fotky jsem si prohlédl, ale Clauda na nich spustit nejde (není klíč) – první ostrý test v telefonu na IMG_3255.
+- Fotka je pořízená šikmo a natočená o 90°; texty se čtou svisle – prompt na to upozorňuje, souřadnice zůstávají v px obrázku.

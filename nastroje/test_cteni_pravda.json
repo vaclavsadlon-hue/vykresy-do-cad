@@ -462,6 +462,20 @@
    "text_x": 2718.681221219532,
    "text_y": 1882.719308323305,
    "confidence": "high"
+  },
+  {
+   "value_text": "1500(870)",
+   "value_mm": 1500.0,
+   "value_alt_mm": 870.0,
+   "x1": 1175.2,
+   "y1": 1476.4,
+   "x2": 1352.4,
+   "y2": 1476.4,
+   "text_x": 1263.8,
+   "text_y": 1452.8,
+   "chain_role": "interior",
+   "note": "",
+   "confidence": "high"
   }
  ],
  "rooms": [
@@ -737,6 +751,58 @@
    "value_m": -0.15,
    "x": 2663.4,
    "y": 1443.9
+  }
+ ],
+ "axes": [
+  {
+   "label": "3",
+   "x1": 1830.7,
+   "y1": 590.6,
+   "x2": 1830.7,
+   "y2": 2297.2,
+   "bubble_x": 1830.7,
+   "bubble_y": 543.3
+  },
+  {
+   "label": "B",
+   "x1": 826.8,
+   "y1": 1417.3,
+   "x2": 2887.8,
+   "y2": 1417.3,
+   "bubble_x": 779.5,
+   "bubble_y": 1417.3
+  }
+ ],
+ "element_marks": [
+  {
+   "text": "F1",
+   "frame": "circle",
+   "x": 1476.4,
+   "y": 1240.2,
+   "leader_x": null,
+   "leader_y": null,
+   "refers_to": "pole desky"
+  },
+  {
+   "text": "ST1",
+   "frame": "rectangle",
+   "x": 2185.0,
+   "y": 1712.6,
+   "leader_x": 2255.9,
+   "leader_y": 1783.5,
+   "refers_to": "zeď"
+  }
+ ],
+ "notes": [
+  {
+   "kind": "legend",
+   "text": "LEGENDA:\nzdivo CP 45\nŽB sloupy – křížová šrafa\nkóty v mm",
+   "x0": 236.2,
+   "y0": 2834.6,
+   "x1": 1063.0,
+   "y1": 3307.1,
+   "leader_x": null,
+   "leader_y": null
   }
  ],
  "_test": {
