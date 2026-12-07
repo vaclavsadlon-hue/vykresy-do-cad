@@ -161,8 +161,12 @@
         <select id="setEffort"><option value="medium">střední</option><option value="high" selected>vysoká (doporučeno)</option><option value="xhigh">velmi vysoká</option></select>
       </label>
       <label class="field">Dělení listu na výřezy
-        <select id="setTiles"><option value="auto" selected>automaticky (A3 ≈ 6 výřezů)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option></select>
+        <select id="setTiles"><option value="auto" selected>automaticky (A3 = 12 výřezů, A4 = 6)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option><option value="12">12</option><option value="16">16</option></select>
       </label>
+      <label class="field">Způsob čtení
+        <select id="setDepth"><option value="max" selected>nejdetailnější – 3 zaměřené průchody + kontrola úplnosti</option><option value="check">důkladné – 1 průchod + kontrola úplnosti</option><option value="fast">rychlé – 1 průchod</option></select>
+      </label>
+      <p id="estInfo" class="muted small"></p>
     </div>
     <div class="card">
       <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
@@ -196,10 +200,10 @@
 <script src="js/pyrt.js"></script>
 <script src="js/img.js"></script>
 <script src="js/store.js"></script>
-<script src="js/ai.js?v=2"></script>
+<script src="js/ai.js?v=3"></script>
 <script src="js/corners.js"></script>
 <script src="js/sweep.js"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=2"></script>
+<script src="js/app.js?v=3"></script>
 </body>
 </html>
