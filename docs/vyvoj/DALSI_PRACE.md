@@ -17,6 +17,11 @@
 | Ověření v AutoCADu | čeká, na tomto PC AutoCAD není | — |
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
+## Zpětná vazba z prvního reálného testu (2026-12-07)
+- Čtení vynechává čáry, izolace, druhy šraf a vnější kóty. Uživatel požaduje „výstup v AutoCADu 1:1 s fotkou“, se vším, co je na papíře.
+- Průjezd telefonem nedává pokyny a nechytá se výkresu, výsledný sken je rozmazaný se zdvojenými čarami.
+- Řeší sessions *vektorizace-1-1*, *detailni-cteni-ai* a *skenovani-presnost* podle [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
+
 ## Otevřené problémy
 1. Robustnost pro σ 1,0 % (dveře) nedokončena, viz [03](2026-12-07_03_presnost-jadra.md).
 2. Skvrny jasu ve složeném skenu.

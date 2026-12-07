@@ -15,6 +15,9 @@ Každý řádek: datum · rozhodnutí · důvod · kdo rozhodl · odkaz na zápi
 | 2026-12-07 | Další části běží v samostatných sessions | přání uživatele | uživatel | [README](README.md) |
 | 2026-12-07 | Vývojové zápisy se vedou automaticky v `docs/vyvoj/` | přání uživatele | uživatel | [README](README.md) |
 | 2026-12-07 | Zápisy jen jako věcný changelog (bez popisu úvah modelu) | pokyn „co jsi zkoušel a proč“ zastavil obě sessions filtrem API `reasoning_extraction` | Claude | [README](README.md) |
+| 2026-12-07 | Závazná pravidla čtení, kótování a výstupu v `docs/pravidla-vykresu.md` (ČSN 01 3420, 01 3406, ISO 129-1, 128, 8560; osa zdi uprostřed, ARCHTICK, řetězce musí sedět, nic nevynechat ani nepřidat) | požadavek uživatele na smysluplný a přesný výstup | uživatel / Claude | [pravidla](../pravidla-vykresu.md) |
+| 2026-12-07 | Skutečné výkresy uživatele v `testovaci-vykresy/`, mimo git | repozitář je veřejný | Claude | — |
+| 2026-12-07 | Detailní čtení, vektorizace 1:1 a skenování ve třech sessions v git worktree | rozsah práce, přání uživatele | uživatel | [README](README.md) |
 | 2026-12-07 | Čtení Claudem bez structured outputs: šablona JSON v promptu + kontrola a doplnění v kódu | API odmítlo schéma („compiled grammar is too large“) | Claude | [06](2026-12-07_06_oprava-schematu-ai.md) |
 | 2026-12-07 | Nasazení na **GitHub Pages**, veřejné repo `vaclavsadlon-hue/vykresy-do-cad`, e-mail v commitech nahrazen adresou noreply | HTTPS pro kameru v telefonu; uživatel nechtěl zveřejnit e-mail | uživatel | [05](2026-12-07_05_nasazeni-github-pages.md) |
 | 2026-12-07 | Projekt pod gitem (`main`), `tests/data/` a výstupy exportu v `.gitignore` | uživatel nainstaloval git; worktree pro paralelní sessions, historie změn | uživatel / Claude | [03](2026-12-07_03_presnost-jadra.md) |

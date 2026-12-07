@@ -20,5 +20,11 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [05](2026-12-07_05_nasazeni-github-pages.md) | 2026-12-07 | Git a nasazení na GitHub Pages | nasazeno |
 | [06](2026-12-07_06_oprava-schematu-ai.md) | 2026-12-07 | Oprava čtení Claudem (schéma příliš velké → šablona + kontrola) | nasazeno, čeká na test |
 | [07](2026-12-07_07_oprava-sdileni-exportu.md) | 2026-12-07 | Oprava sdílení exportu (e-mail bez příloh) | nasazeno, čeká na test |
+| [08](2026-12-07_08_vektorizace-1-1.md) | 2026-12-07 | Vektorizace 1:1 – všechny čáry, šrafy, izolace (session *vektorizace-1-1*, větev `vektorizace-1-1`) | probíhá |
+| [09](2026-12-07_09_detailni-cteni-ai.md) | 2026-12-07 | Detailní čtení Claudem (session *detailni-cteni-ai*, větev `detailni-cteni-ai`) | probíhá |
+| [10](2026-12-07_10_skenovani-presnost.md) | 2026-12-07 | Přesné skenování a navádění (session *skenovani-presnost*, větev `skenovani-presnost`) | probíhá |
+
+Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
+Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).
 
 > Poznámka 2026-12-07: obě sessions zastavil bezpečnostní filtr API (`reasoning_extraction`) hned poté, co dostaly pokyn psát „co zkoušely a proč“. Zápisy se proto zadávají jen jako věcný changelog (soubory, výsledky, otevřené problémy).
