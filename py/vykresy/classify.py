@@ -48,6 +48,9 @@ OUT_LAYER = {
     "KRESBA_OSY": "OSY",
     "KRESBA_OSY_Z": "OSY_ZNACKY",
     "KRESBA_SKRYTE": "HRANY_SKRYTE",
+    "KRESBA_HRANY_NAD": "HRANY_NAD",
+    "KRESBA_POHLED": "HRANY_POHLED",
+    "KRESBA_PROSTUPY": "OTVORY_PROSTUPY",
     "KRESBA_VYSKY": "KOTY_VYSKOVE",
     "KRESBA_RAZITKO": "RAZITKO",
     "KRESBA_PLOCHY": "KRESBA_PLOCHY",
@@ -715,9 +718,9 @@ class Classifier:
                     self.set(dot_ids, layer)
                     self.axes = getattr(self, "axes", []) + [(mid[a] + d * (lo - mid[a] @ d), mid[a] + d * (hi - mid[a] @ d))]
                 elif w >= self.thick_min:
-                    layer = "KRESBA_IZOLACE_H"
-                    self.hatches.append({"pattern": "insulation_water", "line_px": (mid[a] + d * (lo - mid[a] @ d), mid[a] + d * (hi - mid[a] @ d)),
-                                         "w_mm": w, "members": strokes, "source": "kresba"})
+                    # tlustá čárkovaná = hrany nosné konstrukce nad rovinou řezu (pravidla bod 5);
+                    # hydroizolace jen podle AI (ai_insulation), samotná tlustá čárkovaná ji neznamená
+                    layer = "KRESBA_HRANY_NAD"
                 else:
                     layer = "KRESBA_SKRYTE"
                 self.set(strokes, layer, force=True)
@@ -1005,7 +1008,7 @@ class Classifier:
             segs = self._segments()
             for row in segs:
                 i = int(row[0])
-                if self.layer[i] not in (None, "KRESBA_SKRYTE", "KRESBA_OSTATNI", "KRESBA_IZOLACE_H"):
+                if self.layer[i] not in (None, "KRESBA_SKRYTE", "KRESBA_OSTATNI", "KRESBA_IZOLACE_H", "KRESBA_HRANY_NAD"):
                     continue
                 P = self.P[i][::2]
                 if len(P) == 0 or (_seg_dist(P, A, B).min(1) < tol).mean() < 0.9:
@@ -1140,10 +1143,114 @@ class Classifier:
         self.ai_levels()
         self.texts()
         self.openings()
+        self.crossed_boxes()
+        self.by_thickness()
         for i, s in enumerate(self.st):
             if self.layer[i] is None:
                 self.layer[i] = "KRESBA_OSTATNI"
         return self.export()
+
+    # ---------------------------------------------------------- otvory / prostupy a čáry podle tloušťky (pravidla bod 5)
+    def crossed_boxes(self):
+        """obdélník přeškrtnutý křížem = otvor nebo prostup: dvě úhlopříčky se společným středem + hrany obdélníku"""
+        segs = self._segments()
+        if len(segs) < 2:
+            self.prostupy = []
+            return
+        # úhlopříčky: přímé tahy s tolerancí 0,5 mm (ruční / rozmazané čáry)
+        sl = self._straight_long(min_len_mm=1.0, max_w_mm=10.0, tol_mm=0.5)
+        S0 = np.array([(i, a[0], a[1], b[0], b[1], L, math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180, self.st[i]["w"])
+                       for i, a, b, L, d in sl], float).reshape(-1, 8)
+        ang = S0[:, 6]
+        diag = np.minimum(ang % 90, 90 - ang % 90) > 12
+        D0 = S0[diag]
+        # kolineární kusy jedné úhlopříčky (přerušené křížením jiné čáry) → spojit; groups[k] = id tahů
+        rows, groups = [list(r) for r in D0], [{int(r[0])} for r in D0]
+        for a_ in range(len(D0)):
+            for b_ in range(a_ + 1, len(D0)):
+                ra, rb = D0[a_], D0[b_]
+                if abs(((ra[6] - rb[6]) + 90) % 180 - 90) > 3:
+                    continue
+                pa = [ra[1:3], ra[3:5]]
+                pb = [rb[1:3], rb[3:5]]
+                gap, ia, ib = min((np.hypot(*(p - q)), i, j) for i, p in enumerate(pa) for j, q in enumerate(pb))
+                if gap > self.px(2.5):
+                    continue
+                d_ = (ra[3:5] - ra[1:3]) / ra[5]
+                if abs((pb[0] - pa[0]) @ np.array([-d_[1], d_[0]])) > self.px(0.5):
+                    continue
+                p0, p1 = pa[1 - ia], pb[1 - ib]
+                L_ = float(np.hypot(*(p1 - p0)))
+                rows.append([-1, p0[0], p0[1], p1[0], p1[1], L_, math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0])) % 180, (ra[7] + rb[7]) / 2])
+                groups.append({int(ra[0]), int(rb[0])})
+        D = np.array(rows, float).reshape(-1, 8)
+        mid = (D[:, 1:3] + D[:, 3:5]) / 2
+        found, used = [], set()
+        for k in range(len(D)):
+            if k in used:
+                continue
+            dm = np.hypot(*(mid - mid[k]).T)
+            ratio = np.maximum(D[:, 5], D[k, 5]) / np.maximum(1e-9, np.minimum(D[:, 5], D[k, 5]))
+            mirror = np.abs(((D[:, 6] + D[k, 6]) % 180 + 90) % 180 - 90)          # θ a 180−θ
+            ok = (dm < max(self.px(0.8), 0.06 * D[k, 5])) & (ratio < 1.3) & (mirror < 10) & (np.arange(len(D)) != k) & (D[k, 5] >= self.px(1.5))
+            ok &= np.abs(D[:, 6] - D[k, 6]) > 15
+            js = [j for j in np.flatnonzero(ok) if j not in used]
+            if not js:
+                continue
+            j = js[0]
+            pts = np.vstack([D[k, 1:3], D[k, 3:5], D[j, 1:3], D[j, 3:5]])
+            x0, y0 = pts.min(0)
+            x1, y1 = pts.max(0)
+            ids = set(groups[k]) | set(groups[j])
+            # hrany obdélníku (vodorovné/svislé úsečky po obvodu, uvnitř rozsahu obdélníku)
+            tol = self.px(0.7)
+            sides = {"t": 0.0, "b": 0.0, "l": 0.0, "r": 0.0}
+            edge_ids = set()
+            for row in segs:
+                i = int(row[0])
+                if i in ids:
+                    continue
+                xa, ya, xb, yb = row[1:5]
+                on_h = abs(ya - yb) < tol and min(abs(ya - y0), abs(ya - y1)) < tol and min(xa, xb) > x0 - tol and max(xa, xb) < x1 + tol
+                on_v = abs(xa - xb) < tol and min(abs(xa - x0), abs(xa - x1)) < tol and min(ya, yb) > y0 - tol and max(ya, yb) < y1 + tol
+                if on_h:
+                    sides["t" if abs(ya - y0) < abs(ya - y1) else "b"] += abs(xb - xa)
+                    edge_ids.add(i)
+                elif on_v:
+                    sides["l" if abs(xa - x0) < abs(xa - x1) else "r"] += abs(yb - ya)
+                    edge_ids.add(i)
+            # obvod nakreslený jedním tahem (uzavřená lomená čára s obrysem ≈ obdélník)
+            for i, s_ in enumerate(self.st):
+                if s_["kind"] != "poly" or i in ids:
+                    continue
+                bb = self.bb[i]
+                if abs(bb[0] - x0) < tol and abs(bb[1] - y0) < tol and abs(bb[2] - x1) < tol and abs(bb[3] - y1) < tol:
+                    edge_ids.add(i)
+                    sides = {k_: 1e9 for k_ in sides}
+            # aspoň 3 strany obdélníku nakreslené (≥ 60 % délky) – jinak jde o křížovou šrafu apod.
+            n_sides = sum(1 for k_, v in sides.items() if v >= 0.6 * ((x1 - x0) if k_ in "tb" else (y1 - y0)))
+            if n_sides < 3:
+                continue
+            used.update((k, j))
+            ids |= edge_ids
+            for i in ids:
+                if self.layer[i] in (None, "KRESBA_OSTATNI", "KRESBA_KOTY", "KRESBA_ZDI", "KRESBA_OTVORY"):
+                    self.layer[i] = "KRESBA_PROSTUPY"
+            found.append((x0, y0, x1, y1))
+        self.prostupy = found
+        self.info["prostupy"] = len(found)
+
+    def by_thickness(self):
+        """zbylé přímé čáry podle tloušťky: silné = obrysy konstrukcí v řezu, tenké = hrany v pohledu"""
+        thick = max(self.thick_min, 1.6 * self.w_thin)
+        for i, a, b, L, d in self._straight_long(min_len_mm=3.0, max_w_mm=10.0, tol_mm=0.5):
+            if self.layer[i] is not None:
+                continue
+            w = self.st[i]["w"] * self.mmp
+            if w >= thick and L >= self.px(4.0):
+                self.layer[i] = "KRESBA_ZDI"
+            elif w <= self.thin_max:
+                self.layer[i] = "KRESBA_POHLED"
 
     # ---------------------------------------------------------- převod do mm (entity pro dxfout)
     def export(self):
@@ -1276,6 +1383,11 @@ def attach(model, recon, ink, dpi, ai, vec=None, progress=None):
     res = run(vec, dpi, ai, model, recon, ink.shape, ink)
     model["vector"] = res
     model.setdefault("warnings", []).extend(res["warnings"])
+    # kontroly konzistence kót a výšek (pravidla bod 4.4)
+    from . import kontrola
+    kk = kontrola.check(model, ai)
+    model["warnings"].extend(kk)
+    res["stats"]["checks"] = len(kk)
     st = model.setdefault("stats", {})
     st["vector_entities"] = res["stats"].get("entities", 0)
     st["vector_hatches"] = res["stats"].get("hatches", 0)

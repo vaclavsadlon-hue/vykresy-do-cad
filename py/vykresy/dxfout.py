@@ -47,6 +47,9 @@ LAYERS = [
     ("KOTY_KRESBA", 2, "Continuous", 18, True),
     ("OSY_ZNACKY", 1, "Continuous", 25, True),
     ("HRANY_SKRYTE", 8, "DASHED", 18, True),
+    ("HRANY_NAD", 7, "DASHED", 35, True),
+    ("HRANY_POHLED", 3, "Continuous", 18, True),
+    ("OTVORY_PROSTUPY", 4, "Continuous", 18, True),
     ("KOTY_VYSKOVE", 7, "Continuous", 18, True),
     ("KRESBA_PLOCHY", 7, "Continuous", 25, True),
     ("KRESBA_NEZARAZENO", 3, "Continuous", 18, True),
@@ -101,9 +104,9 @@ def _setup(doc, S):
         ds.dxf.dimtxt = 2.5
         ds.dxf.dimasz = 1.5
         ds.dxf.dimblk = "ARCHTICK"
-        ds.dxf.dimexe = 1.5
-        ds.dxf.dimexo = 1.0
-        ds.dxf.dimgap = 0.8
+        ds.dxf.dimexe = 2.5          # přesah pomocné čáry (pravidla bod 9)
+        ds.dxf.dimexo = 1.5          # odsazení pomocné čáry od obrysu
+        ds.dxf.dimgap = 1.0          # text 1 mm nad kótovací čarou
         ds.dxf.dimtad = 1
         ds.dxf.dimjust = 0
         ds.dxf.dimtih = 0
@@ -141,6 +144,18 @@ def _user_hatch(h, angle, spacing, double=False):
 
 
 APP_SKEN = "VYKRESY_SKEN"      # XDATA: entita je kresba převzatá ze skenu (ne geometrie od AI)
+
+
+def _level_block(doc, S):
+    """blok výškové kóty v jednotkách modelu pro měřítko S: hrot v bodě (0, 0), vodorovná čárka, atribut nad ní"""
+    if "VYSKOVA_KOTA" in doc.blocks:
+        return
+    b = doc.blocks.new("VYSKOVA_KOTA")
+    hw, hh = 1.4 * S, 2.4 * S
+    b.add_lwpolyline([(-hw, hh), (0, 0), (hw, hh), (-hw, hh)], dxfattribs={"layer": "0"})
+    b.add_line((hw, hh), (11 * S, hh), dxfattribs={"layer": "0"})
+    a = b.add_attdef("VYSKA", insert=(5.5 * S, hh + 0.8 * S), text="±0,000", height=2.5 * S, dxfattribs={"layer": "0", "style": "CZ"})
+    a.set_placement((5.5 * S, hh + 0.8 * S), align=TextEntityAlignment.BOTTOM_CENTER)
 
 
 def _vector(msp, model, S):
@@ -221,12 +236,12 @@ def _vector(msp, model, S):
             if rot > 90 or rot < -90:
                 rot += 180
             _text(msp, ins["label"], ((x0 + x1) / 2, (y0 + y1) / 2), 1.8 * S, "IZOLACE_HYDRO" if kind in ("waterproofing", "vapor") else "IZOLACE_TEPELNA", rot % 360)
-    # výškové kóty: trojúhelník hrotem na čáře + text
+    # výškové kóty: blok VYSKOVA_KOTA (trojúhelník hrotem na čáře) s atributem VYSKA (pravidla bod 4.3 a 9)
+    if vec.get("levels"):
+        _level_block(doc, S)
     for lv in vec.get("levels", []):
-        x, y = lv["p"]
-        hw, hh_ = 1.4 * S, 2.4 * S
-        msp.add_lwpolyline([(x - hw, y + hh_), (x, y), (x + hw, y + hh_), (x - hw, y + hh_), (x + 11 * S, y + hh_)], dxfattribs={"layer": "KOTY_VYSKOVE"})
-        _text(msp, lv["text"], (x + 5.5 * S, y + hh_ + 1.6 * S), 2.3 * S, "KOTY_VYSKOVE")
+        ref = msp.add_blockref("VYSKOVA_KOTA", lv["p"], dxfattribs={"layer": "KOTY_VYSKOVE"})
+        ref.add_auto_attribs({"VYSKA": lv["text"]})
     # kóty, které jsou v kresbě, ale AI je nepřečetla – změřená délka s otazníkem
     for d in vec.get("extra_dims", []):
         try:
