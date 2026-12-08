@@ -472,6 +472,7 @@ const App = (() => {
       else fromPhotoFile(f);
     });
     const sweep = async (sim) => {
+      Sweep.prime();                       // iOS: povolení senzorů musí být přímo v klepnutí
       try {
         await ensureCore(); idle();
         show('sweep');
@@ -483,6 +484,17 @@ const App = (() => {
     };
     $('btnSweep').addEventListener('click', () => sweep(false));
     $('btnSimSweep').addEventListener('click', () => sweep(true));
+    const multi = async (simulate) => {
+      try {
+        await ensureCore(); idle();
+        await Multi.begin({ simulate, finish: async (r) => {
+          toast(`Složeno ${r.used} z ${r.keyframes} detailních fotek, ${Math.round(r.dpi)} DPI, detail pokrývá ${Math.round(r.coverage * 100)} % listu.`, 6000);
+          await onSheet(r, 'Detailní sken');
+        } });
+      } catch (e) { show('home'); error(e); }
+    };
+    $('btnMulti').addEventListener('click', () => multi(false));
+    $('btnSimMulti').addEventListener('click', () => multi(true));
     $('btnSimPhoto').addEventListener('click', async () => {
       try { const r = await fetch('tests/data/foto.jpg'); const b = await r.blob(); fromPhotoFile(new File([b], 'foto.jpg', { type: 'image/jpeg' }), 'Testovací fotka'); }
       catch (e) { error(e); }
@@ -526,7 +538,7 @@ const App = (() => {
 
   function init() {
     loadSettings();
-    Corners.bind(); Sweep.bind(); Review.init();
+    Corners.bind(); Sweep.bind(); Multi.bind(); Review.init();
     bind();
     show('home');
     startCore();

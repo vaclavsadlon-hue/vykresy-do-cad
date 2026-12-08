@@ -2,7 +2,7 @@
 'use strict';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.28.3/full/';
 const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'api.py'];
-const PY_VERSION = '2026-12-07b';   // zvýšit při změně .py (obchází cache)
+const PY_VERSION = '2026-12-07-sken1';   // zvýšit při změně .py (obchází cache)
 
 let pyodide = null, api = null, ezdxfReady = null;
 

@@ -1,11 +1,11 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v4-2026-12-07e';
+const VERSION = 'v5-2026-12-08-slouceni';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 const CDN_CACHE = 'vykresy-cdn-v1';        // Pyodide, balíčky, SDK – neměnné verze, drží se přes aktualizace
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/ai.js', 'js/corners.js', 'js/sweep.js', 'js/review.js', 'js/app.js',
+  'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/ai.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/app.js',
   'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py',
   'ikony/ikona.svg', 'ikony/ikona-180.png', 'ikony/ikona-192.png', 'ikony/ikona-512.png',
 ];
