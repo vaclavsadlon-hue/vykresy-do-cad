@@ -46,6 +46,11 @@ LAYERS = [
     ("IZOLACE_HYDRO", 150, "Continuous", 35, True),
     ("KOTY_KRESBA", 2, "Continuous", 18, True),
     ("OSY_ZNACKY", 1, "Continuous", 25, True),
+    ("OSY_KRESBA", 1, "Continuous", 18, True),
+    ("OZNACENI", 6, "Continuous", 25, True),
+    ("ZDIVO_NOSNE", 7, "Continuous", 70, True),
+    ("ZDIVO_PRICKY", 7, "Continuous", 35, True),
+    ("SLOUPY", 7, "Continuous", 70, True),
     ("HRANY_SKRYTE", 8, "DASHED", 18, True),
     ("HRANY_NAD", 7, "DASHED", 35, True),
     ("HRANY_POHLED", 3, "Continuous", 18, True),
@@ -242,6 +247,55 @@ def _vector(msp, model, S):
     for lv in vec.get("levels", []):
         ref = msp.add_blockref("VYSKOVA_KOTA", lv["p"], dxfattribs={"layer": "KOTY_VYSKOVE"})
         ref.add_auto_attribs({"VYSKA": lv["text"]})
+    # zdi, otvory, sloupy a osy rozpoznané přímo z kresby (zdi.py, pravidla body 3 a 8)
+    sc = vec.get("scan") or {}
+    for g in sc.get("walls", []):
+        for lp in g["loops"]:
+            msp.add_lwpolyline(lp, close=True, dxfattribs={"layer": g["layer"]})
+        for lb in g.get("labels", []):
+            _text(msp, lb["text"], lb["p"], 1.5 * S, "KONTROLA", lb["rot"])
+    for op in sc.get("openings", []):
+        x0, y0, x1, y1 = op["rect"]
+        horiz = op["wall_o"] == "h"
+        if op["kind"] == "window":
+            for a, b in (((x0, y0), (x1, y0)), ((x0, y1), (x1, y1))) if horiz else (((x0, y0), (x0, y1)), ((x1, y0), (x1, y1))):
+                msp.add_line(a, b, dxfattribs={"layer": "OKNA"})
+            m = (y0 + y1) / 2 if horiz else (x0 + x1) / 2
+            g_ = min(0.4 * S, 0.15 * ((y1 - y0) if horiz else (x1 - x0)))
+            for o_ in (-g_, g_):
+                if horiz:
+                    msp.add_line((x0, m + o_), (x1, m + o_), dxfattribs={"layer": "OKNA"})
+                else:
+                    msp.add_line((m + o_, y0), (m + o_, y1), dxfattribs={"layer": "OKNA"})
+        elif op["kind"] == "door" and op.get("hinge"):
+            hx, hy = op["hinge"]
+            wd = op["width"]
+            # křídlo kolmo ke zdi z pantu, oblouk od křídla k protějšímu ostění
+            if horiz:
+                ox = x1 if abs(hx - x0) < abs(hx - x1) else x0
+                side = 1 if hy >= (y0 + y1) / 2 else -1
+                leaf = (hx, hy + side * wd)
+                a_leaf, a_jamb = (90 if side > 0 else 270), (0 if ox > hx else 180)
+            else:
+                oy = y1 if abs(hy - y0) < abs(hy - y1) else y0
+                side = 1 if hx >= (x0 + x1) / 2 else -1
+                leaf = (hx + side * wd, hy)
+                a_leaf, a_jamb = (0 if side > 0 else 180), (90 if oy > hy else 270)
+            msp.add_line((hx, hy), leaf, dxfattribs={"layer": "DVERE"})
+            s_a, e_a = sorted([a_leaf, a_jamb])
+            if e_a - s_a > 180:
+                s_a, e_a = e_a, s_a + 360
+            msp.add_arc((hx, hy), wd, s_a, e_a, dxfattribs={"layer": "DVERE"})
+        else:
+            msp.add_lwpolyline(op.get("corners") or [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "OTVORY_PROSTUPY"})
+    for x0, y0, x1, y1 in sc.get("prostupy", []):
+        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "OTVORY_PROSTUPY"})
+        msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "OTVORY_PROSTUPY"})
+        msp.add_line((x0, y1), (x1, y0), dxfattribs={"layer": "OTVORY_PROSTUPY"})
+    for corners in sc.get("columns", []):
+        msp.add_lwpolyline(corners, close=True, dxfattribs={"layer": "SLOUPY"})
+    for ax in sc.get("axes", []):
+        msp.add_line(ax["p1"], ax["p2"], dxfattribs={"layer": "OSY"})
     # kóty, které jsou v kresbě, ale AI je nepřečetla – změřená délka s otazníkem
     for d in vec.get("extra_dims", []):
         try:

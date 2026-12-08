@@ -78,7 +78,36 @@ def main():
     vector_metrics.crop_pair(sheet, col, (0, 0, pw, ph), dpi, os.path.join(out, "real_srovnani_cely.png"), 0.25)
     vector_metrics.crop_pair(sheet, col, (pw * 0.55, ph * 0.08, pw * 0.92, ph * 0.55), dpi, os.path.join(out, "real_srovnani_detail.png"), 0.55)
     vector_metrics.crop_pair(sheet, col, (pw * 0.0, ph * 0.80, pw * 0.5, ph * 1.0), dpi, os.path.join(out, "real_srovnani_koty.png"), 0.55)
-    print(f"[6] obrázky: {os.path.join(out, 'real_srovnani_*.png')}  (celkem {time.time() - t0:.1f}s)")
+    # zdi, otvory, prostupy, sloupy a osy z kresby (pravidla body 3 a 8)
+    z = st.get("zdi", {})
+    print(f"[6] zdi {z.get('walls')} (kótované {z.get('walls_kotovane')}), otvory {z.get('openings')}, prostupy {st.get('prostupy')}, "
+          f"sloupy {z.get('columns')}, osy {z.get('axes')} (spárované se zdí/sloupem {z.get('axes_paired')}, odchylka od středu "
+          f"průměr {z.get('axis_dev_mean_mm') or 0:.2f} mm, max {z.get('axis_dev_max_mm') or 0:.2f} mm), "
+          f"označení {st.get('oznaceni')}, nezařazeno {st.get('nezarazeno')}")
+    n_axis_warn = sum(1 for w in res["warnings"] if w.get("kind") == "axis_offset")
+    print(f"    upozornění KONTROLA: osa mimo střed {n_axis_warn}")
+    ov = cv2.cvtColor(sheet, cv2.COLOR_GRAY2BGR) // 3 + 170
+    sc_ = res["scan"]
+
+    def px(pts):
+        return np.round(mapper.inv(np.array(pts, float)) * 4).astype(np.int32)
+    for g in sc_["walls"]:
+        for lp in g["loops"]:
+            cv2.polylines(ov, [px(lp)], True, (200, 0, 0) if g["layer"] == "ZDIVO_NOSNE" else (230, 150, 0), 6, cv2.LINE_AA, shift=2)
+    for o_ in sc_["openings"]:
+        cv2.polylines(ov, [px(o_["corners"])], True, (0, 170, 0), 6, cv2.LINE_AA, shift=2)
+    for x0, y0, x1, y1 in sc_["prostupy"]:
+        q = px([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+        cv2.polylines(ov, [q], True, (0, 190, 255), 6, cv2.LINE_AA, shift=2)
+        cv2.line(ov, tuple(q[0] // 4), tuple(q[2] // 4), (0, 190, 255), 2)
+        cv2.line(ov, tuple(q[1] // 4), tuple(q[3] // 4), (0, 190, 255), 2)
+    for cc in sc_["columns"]:
+        cv2.polylines(ov, [px(cc)], True, (0, 0, 0), 6, cv2.LINE_AA, shift=2)
+    for a_ in sc_["axes"]:
+        q = px([a_["p1"], a_["p2"]])
+        cv2.polylines(ov, [q], False, (0, 0, 230) if a_["wall"] else (120, 120, 255), 4, cv2.LINE_AA, shift=2)
+    cv2.imwrite(os.path.join(out, "real_zdi_osy.png"), cv2.resize(ov, None, fx=0.4, fy=0.4, interpolation=cv2.INTER_AREA))
+    print(f"[7] obrázky: {os.path.join(out, 'real_srovnani_*.png')}, {os.path.join(out, 'real_zdi_osy.png')}  (celkem {time.time() - t0:.1f}s)")
     return 0 if vm["coverage_pct"] >= 98 and vm["false_pct"] <= 2 and (len(aud.errors) + rep["errors"]) == 0 else 1
 
 

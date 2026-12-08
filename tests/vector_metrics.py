@@ -24,7 +24,7 @@ from vykresy.classify import VECTOR_LAYERS  # noqa: E402
 
 # barvy BGR: zdi černě, šrafy šedě, izolace fialově, kóty oranžově, osy červeně, výšky tmavě zeleně, texty modře, nezařazené zeleně
 COLORS = {"KRESBA_ZDI": (0, 0, 0), "KRESBA_OTVORY": (160, 120, 0), "SRAFA_KRESBA": (120, 120, 120), "IZOLACE_TEPELNA": (200, 0, 200),
-          "IZOLACE_HYDRO": (200, 0, 120), "KOTY_KRESBA": (0, 140, 200), "OSY": (0, 0, 220), "OSY_ZNACKY": (0, 0, 220),
+          "IZOLACE_HYDRO": (200, 0, 120), "KOTY_KRESBA": (0, 140, 200), "OSY": (0, 0, 220), "OSY_ZNACKY": (0, 0, 220), "OSY_KRESBA": (0, 0, 220), "OZNACENI": (160, 0, 160),
           "HRANY_SKRYTE": (90, 90, 90), "HRANY_NAD": (60, 60, 60), "HRANY_POHLED": (0, 110, 70), "OTVORY_PROSTUPY": (200, 160, 0), "KOTY_VYSKOVE": (0, 100, 0), "RAZITKO": (80, 80, 80), "KRESBA_PLOCHY": (0, 0, 0),
           "KRESBA_NEZARAZENO": (0, 150, 0), "TEXT_KRESBA": (200, 80, 0)}
 
