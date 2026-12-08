@@ -20,9 +20,10 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [05](2026-12-07_05_nasazeni-github-pages.md) | 2026-12-07 | Git a nasazení na GitHub Pages | nasazeno |
 | [06](2026-12-07_06_oprava-schematu-ai.md) | 2026-12-07 | Oprava čtení Claudem (schéma příliš velké → šablona + kontrola) | nasazeno, čeká na test |
 | [07](2026-12-07_07_oprava-sdileni-exportu.md) | 2026-12-07 | Oprava sdílení exportu (e-mail bez příloh) | nasazeno, čeká na test |
-| [08](2026-12-07_08_vektorizace-1-1.md) | 2026-12-07 | Vektorizace 1:1 – všechny čáry, šrafy, izolace (session *vektorizace-1-1*, větev `vektorizace-1-1`) | probíhá |
-| [09](2026-12-07_09_detailni-cteni-ai.md) | 2026-12-07 | Detailní čtení Claudem (session *detailni-cteni-ai*, větev `detailni-cteni-ai`) | probíhá |
-| [10](2026-12-07_10_skenovani-presnost.md) | 2026-12-07 | Přesné skenování a navádění (session *skenovani-presnost*, větev `skenovani-presnost`) | probíhá |
+| [08](2026-12-07_08_vektorizace-1-1.md) | 2026-12-07 | Vektorizace 1:1 – všechny čáry, šrafy, izolace (session *vektorizace-1-1*, větev `vektorizace-1-1`) | sloučeno 2026-12-08; zbývá bod 3 a 8 pro kresbu ze skenu |
+| [09](2026-12-07_09_detailni-cteni-ai.md) | 2026-12-07 | Detailní čtení Claudem (session *detailni-cteni-ai*, větev `detailni-cteni-ai`) | sloučeno 2026-12-08; čeká na test se skutečným klíčem |
+| [10](2026-12-07_10_skenovani-presnost.md) | 2026-12-07 | Přesné skenování a navádění (session *skenovani-presnost*, větev `skenovani-presnost`) | sloučeno 2026-12-08; čeká na test v telefonu |
+| [11](2026-12-08_11_slouceni-a-nasazeni.md) | 2026-12-08 | Sloučení tří větví, testy, nasazení | nasazeno |
 
 Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
 Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).
