@@ -25,6 +25,7 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [10](2026-12-07_10_skenovani-presnost.md) | 2026-12-07 | Přesné skenování a navádění (session *skenovani-presnost*, větev `skenovani-presnost`) | sloučeno 2026-12-08; čeká na test v telefonu |
 | [11](2026-12-08_11_slouceni-a-nasazeni.md) | 2026-12-08 | Sloučení tří větví, testy, nasazení | nasazeno |
 | [12](2026-12-08_12_osa-zdi-otvory-nasazeni.md) | 2026-12-08 | Osa zdi, zdi a otvory z kresby – sloučení a nasazení | nasazeno, zdi částečně |
+| [13](2026-12-08_13_oprava-cteni.md) | 2026-12-08 | Oprava padajícího čtení v telefonu (průběžné ukládání, navázání, protokol chyb, odolnost) – sloučeno a nasazeno, test odolnosti 29/29 | nasazeno, čeká na test v telefonu |
 
 Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
 Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).
