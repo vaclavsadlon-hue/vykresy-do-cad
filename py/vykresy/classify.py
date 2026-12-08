@@ -45,7 +45,8 @@ OUT_LAYER = {
     "KRESBA_IZOLACE_T": "IZOLACE_TEPELNA",
     "KRESBA_IZOLACE_H": "IZOLACE_HYDRO",
     "KRESBA_KOTY": "KOTY_KRESBA",
-    "KRESBA_OSY": "OSY",
+    "KRESBA_OSY": "OSY_KRESBA",
+    "KRESBA_OZNACENI": "OZNACENI",
     "KRESBA_OSY_Z": "OSY_ZNACKY",
     "KRESBA_SKRYTE": "HRANY_SKRYTE",
     "KRESBA_HRANY_NAD": "HRANY_NAD",
@@ -1144,7 +1145,11 @@ class Classifier:
         self.texts()
         self.openings()
         self.crossed_boxes()
+        from . import zdi
+        self.zres = zdi.run(self, self.model)
+        self.tags()
         self.by_thickness()
+        self.absorb_small()
         for i, s in enumerate(self.st):
             if self.layer[i] is None:
                 self.layer[i] = "KRESBA_OSTATNI"
@@ -1158,7 +1163,7 @@ class Classifier:
             self.prostupy = []
             return
         # úhlopříčky: přímé tahy s tolerancí 0,5 mm (ruční / rozmazané čáry)
-        sl = self._straight_long(min_len_mm=1.0, max_w_mm=10.0, tol_mm=0.5)
+        sl = self._straight_long(min_len_mm=1.0, max_w_mm=10.0, tol_mm=0.6)
         S0 = np.array([(i, a[0], a[1], b[0], b[1], L, math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180, self.st[i]["w"])
                        for i, a, b, L, d in sl], float).reshape(-1, 8)
         ang = S0[:, 6]
@@ -1224,7 +1229,7 @@ class Classifier:
                 if s_["kind"] != "poly" or i in ids:
                     continue
                 bb = self.bb[i]
-                if abs(bb[0] - x0) < tol and abs(bb[1] - y0) < tol and abs(bb[2] - x1) < tol and abs(bb[3] - y1) < tol:
+                if abs(bb[0] - x0) < 2 * tol and abs(bb[1] - y0) < 2 * tol and abs(bb[2] - x1) < 2 * tol and abs(bb[3] - y1) < 2 * tol:
                     edge_ids.add(i)
                     sides = {k_: 1e9 for k_ in sides}
             # aspoň 3 strany obdélníku nakreslené (≥ 60 % délky) – jinak jde o křížovou šrafu apod.
@@ -1233,12 +1238,75 @@ class Classifier:
                 continue
             used.update((k, j))
             ids |= edge_ids
+            # další rovnoběžné úhlopříčky uvnitř = křížová šrafa → sloup (ne prostup)
+            inside = ((D[:, 1] > x0 - tol) & (D[:, 3] > x0 - tol) & (D[:, 1] < x1 + tol) & (D[:, 3] < x1 + tol) &
+                      (D[:, 2] > y0 - tol) & (D[:, 4] > y0 - tol) & (D[:, 2] < y1 + tol) & (D[:, 4] < y1 + tol))
+            n_par = int((inside & (np.abs(((D[:, 6] - D[k, 6]) + 90) % 180 - 90) < 6)).sum()) + \
+                int((inside & (np.abs(((D[:, 6] - D[j, 6]) + 90) % 180 - 90) < 6)).sum())
+            if n_par >= 6:
+                self.columns_px = getattr(self, "columns_px", []) + [{"x0": x0, "y0": y0, "x1": x1, "y1": y1}]
+                for i in ids:
+                    if self.layer[i] in (None, "KRESBA_OSTATNI", "KRESBA_KOTY", "KRESBA_OTVORY"):
+                        self.layer[i] = "KRESBA_ZDI"
+                for row in D[inside]:
+                    for i in groups[int(np.flatnonzero((D == row).all(1))[0])]:
+                        if self.layer[i] in (None, "KRESBA_OSTATNI"):
+                            self.layer[i] = "KRESBA_SRAFY"
+                continue
             for i in ids:
                 if self.layer[i] in (None, "KRESBA_OSTATNI", "KRESBA_KOTY", "KRESBA_ZDI", "KRESBA_OTVORY"):
                     self.layer[i] = "KRESBA_PROSTUPY"
             found.append((x0, y0, x1, y1))
         self.prostupy = found
         self.info["prostupy"] = len(found)
+
+    def tags(self):
+        """označení prvků v kroužku / rámečku (F1, ST1, D1…) + odkazová čára → OZNACENI (pravidla bod 7)"""
+        txt = [i for i, l in enumerate(self.layer) if l == "TEXT_KRESBA"]
+        tc = np.array([((self.bb[i][0] + self.bb[i][2]) / 2, (self.bb[i][1] + self.bb[i][3]) / 2) for i in txt]).reshape(-1, 2)
+        frames = []
+        for i, s in enumerate(self.st):
+            if self.layer[i] not in (None, "KRESBA_OSTATNI", "KRESBA_POHLED"):
+                continue
+            b = self.bb[i]
+            w, h = b[2] - b[0], b[3] - b[1]
+            is_circle = s["kind"] == "circle" and self.px(1.8) <= s["r"] <= self.px(7)
+            is_rect = s["kind"] == "poly" and s.get("closed") and self.px(2.5) <= max(w, h) <= self.px(25) and min(w, h) >= self.px(2.0) \
+                and len(s["v"]) <= 10
+            if not (is_circle or is_rect):
+                continue
+            inside = ((tc[:, 0] > b[0]) & (tc[:, 0] < b[2]) & (tc[:, 1] > b[1]) & (tc[:, 1] < b[3])) if len(tc) else np.zeros(0, bool)
+            if inside.sum() >= 1:
+                self.layer[i] = "KRESBA_OZNACENI"
+                frames.append(b)
+        # odkazové čáry: přímý tah začínající na okraji rámečku
+        for i, a, b_, L, d in self._straight_long(min_len_mm=2.0, max_w_mm=10.0, tol_mm=0.5):
+            if self.layer[i] not in (None, "KRESBA_POHLED", "KRESBA_OSTATNI"):
+                continue
+            for f in frames:
+                for p in (a, b_):
+                    if f[0] - self.px(0.8) <= p[0] <= f[2] + self.px(0.8) and f[1] - self.px(0.8) <= p[1] <= f[3] + self.px(0.8):
+                        self.layer[i] = "KRESBA_OZNACENI"
+        self.info["oznaceni"] = len(frames)
+
+    def absorb_small(self):
+        """drobné nezařazené zbytky (< 2,5 mm) převezmou hladinu nejbližšího zařazeného tahu do 1 mm"""
+        lab = [i for i, l in enumerate(self.layer) if l is not None]
+        if not lab:
+            return
+        B = self.bb[lab]
+        for i, s in enumerate(self.st):
+            if self.layer[i] is not None:
+                continue
+            b = self.bb[i]
+            if max(b[2] - b[0], b[3] - b[1]) > self.px(2.5):
+                continue
+            dx = np.maximum(0, np.maximum(B[:, 0] - b[2], b[0] - B[:, 2]))
+            dy = np.maximum(0, np.maximum(B[:, 1] - b[3], b[1] - B[:, 3]))
+            dd = np.hypot(dx, dy)
+            k = int(np.argmin(dd))
+            if dd[k] <= self.px(1.0):
+                self.layer[i] = self.layer[lab[k]]
 
     def by_thickness(self):
         """zbylé přímé čáry podle tloušťky: silné = obrysy konstrukcí v řezu, tenké = hrany v pohledu"""
@@ -1251,6 +1319,22 @@ class Classifier:
                 self.layer[i] = "KRESBA_ZDI"
             elif w <= self.thin_max:
                 self.layer[i] = "KRESBA_POHLED"
+        # lomené čáry složené jen z vodorovných a svislých úseků (obrysy, rámečky výšek…)
+        for i, s in enumerate(self.st):
+            if self.layer[i] is not None or s["kind"] != "poly" or len(s["v"]) < 3:
+                continue
+            v = np.array([p[:2] for p in s["v"]])
+            if any(abs(p[2]) > 1e-6 for p in s["v"]):
+                continue
+            dv = np.diff(v, axis=0)
+            L = np.hypot(dv[:, 0], dv[:, 1])
+            big = L > self.px(0.8)
+            if big.sum() < 2:
+                continue
+            ang = np.degrees(np.arctan2(dv[big, 1], dv[big, 0])) % 90
+            if np.all(np.minimum(ang, 90 - ang) < 6) and L.sum() >= self.px(4):
+                w = s["w"] * self.mmp
+                self.layer[i] = "KRESBA_ZDI" if w >= thick else "KRESBA_POHLED"
 
     # ---------------------------------------------------------- převod do mm (entity pro dxfout)
     def export(self):
@@ -1297,7 +1381,33 @@ class Classifier:
         self.info["layer_names"] = "docs/pravidla-vykresu.md bod 9"
         self.info.update({"entities": len(ents), "by_layer": cnt, "hatches": len(hatches),
                           "hatch_kinds": sorted({h["pattern"] for h in hatches})})
-        return {"entities": ents, "hatches": hatches, "extra_dims": self.extra_dims, "warnings": self.warn,
+        from . import zdi
+        scan = zdi.export(self, self.zres) if getattr(self, "zres", None) else {"walls": [], "openings": [], "columns": [], "axes": [], "warnings": [], "stats": {}}
+        # stěny pokryté zdmi z rekonstrukce (AI) se nekreslí podruhé
+        if self.model.get("walls") and scan["walls"]:
+            wm, sc = self._wall_mask()
+            for g in scan["walls"]:
+                keep = []
+                for lp in g["loops"]:
+                    p = self.map.inv(np.array(lp, float)) * sc
+                    m_ = np.zeros_like(wm)
+                    cv2.fillPoly(m_, [np.round(p).astype(np.int32)], 1)
+                    a = m_.sum()
+                    if not (a and (m_ & wm).sum() / a > 0.5):
+                        keep.append(lp)
+                g["loops"] = keep
+                g["labels"] = [lb for lb in g["labels"] if not wm[min(wm.shape[0] - 1, max(0, int(self.map.inv([lb["p"]])[0][1] * sc))),
+                                                                   min(wm.shape[1] - 1, max(0, int(self.map.inv([lb["p"]])[0][0] * sc)))]]
+            scan["walls"] = [g for g in scan["walls"] if g["loops"]]
+        scan["prostupy"] = []
+        for (x0, y0, x1, y1) in getattr(self, "prostupy", []):
+            q = self.map.fwd([(x0, y0), (x1, y1)])
+            scan["prostupy"].append((float(min(q[:, 0])), float(min(q[:, 1])), float(max(q[:, 0])), float(max(q[:, 1]))))
+        self.warn.extend(scan["warnings"])
+        self.info["zdi"] = scan["stats"]
+        self.info["prostupy"] = len(scan["prostupy"])
+        self.info["nezarazeno"] = cnt.get("KRESBA_NEZARAZENO", 0)
+        return {"entities": ents, "hatches": hatches, "extra_dims": self.extra_dims, "warnings": self.warn, "scan": scan,
                 "levels": self._levels(), "insulation": self._insulation(), "stats": self.info}
 
     def _wall_mask(self):

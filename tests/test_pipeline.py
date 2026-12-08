@@ -156,6 +156,16 @@ def run(src="foto", sigma=0.3, seed=1, verbose=True, render=True, write_dxf=True
                 vector_metrics.crop_pair(sheet, col, (60, 40, 240, 190), dpi, os.path.join(OUT, f"srovnani_{src}_pudorys.png"), 0.6)
                 vector_metrics.crop_pair(sheet, col, (180, 100, 230, 140), dpi, os.path.join(OUT, f"srovnani_{src}_zoom.png"), 1.0)
             ev["dxf_kb"] = len(text) / 1024
+            # zdi, otvory, osy z kresby (pravidla body 3 a 8)
+            zs = model["vector"]["stats"].get("zdi", {})
+            ev["axis_dev_max"] = zs.get("axis_dev_max_mm")
+            ev["axes_paired"] = zs.get("axes_paired", 0)
+            ev["openings_found"] = sum((zs.get("openings") or {}).values())
+            ev["openings_gt"] = len(gt["windows"]) + len(gt["doors"])
+            ev["prostupy"] = model["vector"]["stats"].get("prostupy", 0)
+            ev["nezarazeno"] = model["vector"]["stats"].get("nezarazeno", 0)
+            log(f"[8c] zdi z kresby {zs.get('walls')}, otvory {zs.get('openings')} (v kresbě {ev['openings_gt']}), prostupy {ev['prostupy']}, "
+                f"osy spárované {ev['axes_paired']} (odchylka od středu zdi max {ev['axis_dev_max'] or 0:.3f} mm), nezařazeno {ev['nezarazeno']}")
         if render:
             from ezdxf.addons.drawing import matplotlib as ezmpl  # noqa: E402
             for lay in ("SKEN", "PODKLAD_CARY", "PODKLAD_NEZARAZENO", "MISTNOSTI_OBRYS"):

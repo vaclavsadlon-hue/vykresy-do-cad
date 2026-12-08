@@ -88,7 +88,7 @@ def main():
         return "ok " if ok else "XX "
 
     hdr = (f"{'zdroj':9} {'σ %':>4} {'seed':>4} | {'zdi mm':>7} {'otvory mm':>9} {'plochy %':>8} {'kóta345':>7} {'audit':>5} {'nezař.':>6} | "
-           f"{'pokrytí %':>9} {'falešné %':>9} {'odch.95 mm':>10} {'kóty+':>6} | výsledek")
+           f"{'pokrytí %':>9} {'falešné %':>9} {'odch.95 mm':>10} {'kóty+':>6} | {'osy mm':>6} {'otvory':>6} {'nezař.':>6} | výsledek")
     print(hdr)
     print("-" * len(hdr))
     for src, sg, seed, ev, ok, parts in rows:
@@ -96,7 +96,9 @@ def main():
               f"{mark(parts[2])}{ev['area_max']:5.2f} {mark(parts[3]):>4}{'ano' if ev['dim345'] else 'NE':>3} "
               f"{ev['audit_errors']:5d} {ev['unexplained']:6d} | "
               f"{mark(parts[5])}{ev['vm']['coverage_pct']:6.2f} {ev['vm']['false_pct']:9.2f} {ev['vm']['dev_p95_mm']:10.3f} "
-              f"{str(ev.get('dims_found', '-')) + '/' + str(ev.get('dims_omitted', '-')):>6} | {'PASS' if ok else 'FAIL'}")
+              f"{str(ev.get('dims_found', '-')) + '/' + str(ev.get('dims_omitted', '-')):>6} | "
+              f"{(ev.get('axis_dev_max') or 0):6.3f} {str(ev.get('openings_found', '-')) + '/' + str(ev.get('openings_gt', '-')):>6} {ev.get('nezarazeno', 0):6d} | "
+              f"{'PASS' if ok else 'FAIL'}")
         if not ok:
             bad_ops = [f"{n} {e:.0f}" for n, e in ev["openings"] if e > (LIM_DOOR if n.startswith("dveře") else LIM_OPEN)]
             if bad_ops:
