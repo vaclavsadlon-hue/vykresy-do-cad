@@ -3,12 +3,13 @@
 
 const App = (() => {
   const $ = (id) => document.getElementById(id);
-  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', paper: 'A3', testMode: false };
+  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'max', paper: 'A3', testMode: false };
   let settings = { ...DEF };
   let project = null;       // {id, name, created, updated, sheet:{w,h,dpi,paper_mm,source}, ai, usage, result}
   let lastExport = null;    // {dxf, png, txt, name}
   let dirty = false;
   let abortCtl = null;
+  let estimateFn = null;   // odhad čtení v Nastavení
 
   /* ---------------- nastavení ---------------- */
   function loadSettings() {
@@ -25,7 +26,7 @@ const App = (() => {
     if (name === 'review') requestAnimationFrame(() => Review.resize());
     if (name === 'home') renderProjects();
     if (name === 'export') { renderExport(); prepareExport(); }
-    if (name === 'settings') renderStorage();
+    if (name === 'settings') { renderStorage(); if (estimateFn) estimateFn(); }
     window.scrollTo(0, 0);
   }
   let busyOff = null;
@@ -39,7 +40,7 @@ const App = (() => {
   }
   function progress(done, total, text) {
     const pr = $('busyProg'); pr.hidden = false; pr.value = total ? done / total : 0;
-    if (text) $('busyText').textContent = text;
+    if (text) { $('busyText').textContent = text; $('busyText').style.whiteSpace = 'pre-line'; }
   }
   function idle() { $('busy').hidden = true; if (busyOff) { busyOff(); busyOff = null; } }
   let toastT = null;
@@ -194,12 +195,19 @@ const App = (() => {
   async function readDrawing() {
     if (!project) return toast('Nejdřív naskenujte výkres.');
     if (!settings.testMode && !settings.apiKey) { show('settings'); return toast('Zadejte API klíč Anthropic (nebo zapněte testovací režim).', 6000); }
+    const readCfg = { ...settings, maxImage: 2400 };
+    if (!settings.testMode) {
+      const est = AI.estimate(project.sheet, readCfg);
+      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\nBěhem čtení nechte aplikaci otevřenou na obrazovce. Spustit?`)) return;
+    }
     abortCtl = new AbortController();
     busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : 'Claude čte výkres…', !settings.testMode);
+    let wake = null;                                   // čtení trvá desítky minut → nezhasínat obrazovku
+    try { if (!settings.testMode && navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* nic */ }
     try {
       const r = settings.testMode
         ? await AI.fake(project.sheet)
-        : await AI.analyze(project.sheet, { ...settings, maxImage: 2000 }, (d, t, txt) => progress(d, t, txt), abortCtl.signal);
+        : await AI.analyze(project.sheet, readCfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal);
       project.ai = r.result; project.usage = r.usage;
       await reconstruct(true);
       idle();
@@ -208,7 +216,7 @@ const App = (() => {
       toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
     } catch (e) {
       if (abortCtl && abortCtl.signal.aborted) { idle(); toast('Čtení zrušeno.'); } else error(e);
-    } finally { abortCtl = null; }
+    } finally { abortCtl = null; if (wake) wake.release().catch(() => {}); }
   }
 
   async function reconstruct(save = true) {
@@ -237,7 +245,11 @@ const App = (() => {
     const info = [];
     if (project) info.push(`List ${project.sheet.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(project.sheet.dpi)} DPI (${{ foto: 'fotka', pruchod: 'průjezd', pdf: 'PDF', import: 'import' }[project.sheet.source] || project.sheet.source})`);
     if (res) info.push(`měřítko 1:${Math.round(res.scale_den)}, zdí ${res.stats.walls}, otvorů ${res.stats.openings}, kót ${res.stats.dims}`);
-    if (project && project.usage && project.usage.requests) info.push(`Claude: ${project.usage.requests} částí, ${Math.round((project.usage.input + project.usage.output) / 1000)} tis. tokenů`);
+    if (project && project.usage && project.usage.requests) {
+      const u = project.usage;
+      info.push(`Claude: ${u.requests} částí${u.failed ? ` (${u.failed} selhalo)` : ''}, ${Math.round((u.input + u.output) / 1000)} tis. tokenů` +
+        `${u.usd ? `, ≈ $${u.usd.toFixed(2)}` : ''}${u.seconds ? `, ${Math.round(u.seconds / 60)} min` : ''}`);
+    }
     $('readInfo').textContent = info.join(' · ');
 
     // upozornění
@@ -494,7 +506,13 @@ const App = (() => {
       const el = $(id); el[prop] = settings[key];
       el.addEventListener('change', () => { settings[key] = prop === 'checked' ? el.checked : el.value.trim(); saveSettings(); });
     };
-    bindSet('setKey', 'apiKey'); bindSet('setModel', 'model'); bindSet('setEffort', 'effort'); bindSet('setTiles', 'tiles'); bindSet('setTest', 'testMode', 'checked');
+    bindSet('setKey', 'apiKey'); bindSet('setModel', 'model'); bindSet('setEffort', 'effort'); bindSet('setTiles', 'tiles'); bindSet('setDepth', 'depth'); bindSet('setTest', 'testMode', 'checked');
+    estimateFn = () => {
+      const sh = project ? project.sheet : { w: 4961, h: 3508, dpi: 300 };       // bez projektu: A3 při 300 DPI
+      $('estInfo').textContent = `Odhad pro ${project ? 'aktuální list' : 'list A3 (300 DPI)'}: ${AI.describeEstimate(AI.estimate(sh, { ...settings, maxImage: 2400 }))}.`;
+    };
+    for (const id of ['setModel', 'setEffort', 'setTiles', 'setDepth']) $(id).addEventListener('change', estimateFn);
+    estimateFn();
     $('btnTestKey').addEventListener('click', async () => {
       $('keyInfo').textContent = 'Ověřuji…';
       const r = await AI.testKey(settings).catch(e => ({ ok: false, text: e.message }));

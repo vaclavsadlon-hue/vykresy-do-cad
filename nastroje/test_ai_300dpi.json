@@ -565,6 +565,12 @@
  "warnings": [
   "Kóta 345 v horním řetězci je částečně zakrytá skvrnou."
  ],
+ "hatch_regions": [],
+ "insulation": [],
+ "levels": [],
+ "axes": [],
+ "element_marks": [],
+ "notes": [],
  "_test": {
   "dpi": 300.0,
   "paper_mm": [
