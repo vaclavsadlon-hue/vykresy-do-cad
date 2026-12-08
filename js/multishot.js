@@ -60,7 +60,8 @@ const Multi = (() => {
       det = await PY.call('load_photo', { w: g.w, h: g.h }, g.gray);
     } finally { App.idle(); }
     const [bw, bh] = Img.srcSize(bm), sc = bw / g.w;
-    Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, ms: performance.now() - t0 });
+    Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, partial: det.partial, ms: performance.now() - t0 });
+    if (det.partial) App.toast('⚠ List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
     App.show('corners');
     Corners.open({
       image: bm, title: 'Rohy přehledu', found: det.found, paper: App.settings.paper,

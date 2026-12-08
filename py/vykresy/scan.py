@@ -148,7 +148,10 @@ def detect_page(img: np.ndarray, max_side: int = 1000) -> dict:
     q, c = best
     q = _refine_quad(c, q)
     quad = refine_edges_fullres(gray, q / s)
-    return {"quad": quad.tolist(), "confidence": float(min(1.0, best_score * 1.5)), "found": True}
+    # list uříznutý okrajem fotky: rohy leží na okraji → srovnání podle formátu papíru by bylo zkreslené
+    m = 0.004 * max(H, W)
+    partial = bool(np.sum((quad[:, 0] < m) | (quad[:, 1] < m) | (quad[:, 0] > W - 1 - m) | (quad[:, 1] > H - 1 - m)) >= 1)
+    return {"quad": quad.tolist(), "confidence": float(min(1.0, best_score * 1.5)), "found": True, "partial": partial}
 
 
 def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80) -> np.ndarray:
@@ -780,13 +783,88 @@ def _register_sift(kf_n, tracker: Tracker, work_width=1400, region=None):
     return H @ np.diag([s, s, 1.0]), int(inl.sum())
 
 
+def _local_align(warped, valid, ref_work, f, px_per_mm, tile_mm=15.0, max_mm=3.0):
+    """
+    Lokální doladění napasovaného snímku (zvlněný papír, zkreslení objektivu – jedna homografie
+    nestačí a na švech by vznikly zdvojené čáry): v dlaždicích ~22 mm se fázovou korelací změří
+    zbytkový posun proti přehledu, pole posunů se vyhladí a snímek se podle něj převzorkuje.
+    warped/valid: výřez snímku v rozlišení výstupu; ref_work: přehled (vyrovnaný kontrast) ve
+    stejném výřezu, ale v měřítku f (≤ 1); px_per_mm: px výstupu na mm.
+    Vrací (warped, valid, statistika).
+    """
+    H, W = warped.shape
+    hw, ww = ref_work.shape
+    det = cv2.resize(normalize_contrast(warped), (ww, hw), interpolation=cv2.INTER_AREA) if f < 1 else normalize_contrast(warped)
+    vw = cv2.resize(valid.astype(np.uint8), (ww, hw), interpolation=cv2.INTER_NEAREST) > 0
+    t = max(32, int(tile_mm * px_per_mm * f) // 2 * 2)
+    step = t // 2
+    win = cv2.createHanningWindow((t, t), cv2.CV_32F)
+    gy, gx = max(1, (hw - t) // step + 1), max(1, (ww - t) // step + 1)
+    dx = np.zeros((gy, gx), np.float32); dy = np.zeros_like(dx); wgt = np.zeros_like(dx)
+    lim = max_mm * px_per_mm * f
+    for i in range(gy):
+        for j in range(gx):
+            y, x = i * step, j * step
+            if y + t > hw or x + t > ww or not vw[y:y + t, x:x + t].all():
+                continue
+            a = ref_work[y:y + t, x:x + t].astype(np.float32)
+            b = det[y:y + t, x:x + t].astype(np.float32)
+            if a.std() < 12 or b.std() < 12:
+                continue
+            (sx, sy), resp = cv2.phaseCorrelate(a, b, win)
+            if resp < 0.12 or abs(sx) > lim or abs(sy) > lim:
+                continue
+            dx[i, j], dy[i, j], wgt[i, j] = sx, sy, resp
+    n = int((wgt > 0).sum())
+    if n < 3:
+        return warped, valid, {"tiles": n}
+    # odlehlé dlaždice pryč: porovnání s mediánem sousedů (pole je hladké, ale ne konstantní –
+    # zvlnění papíru dává na kraji listu klidně 1,5 mm, uprostřed 0,2 mm)
+    tol = 0.4 * px_per_mm * f
+    bad = []
+    for i in range(gy):
+        for j in range(gx):
+            if wgt[i, j] <= 0:
+                continue
+            sl = (slice(max(0, i - 1), i + 2), slice(max(0, j - 1), j + 2))
+            m = wgt[sl] > 0
+            if m.sum() < 3:
+                continue
+            nx, ny = np.median(dx[sl][m]), np.median(dy[sl][m])
+            if math.hypot(dx[i, j] - nx, dy[i, j] - ny) > tol:
+                bad.append((i, j))
+    for i, j in bad:
+        wgt[i, j] = 0
+    n = int((wgt > 0).sum())
+    if n < 3:
+        return warped, valid, {"tiles": n}
+    sig = 0.7
+    num_x = cv2.GaussianBlur(dx * wgt, (0, 0), sig); num_y = cv2.GaussianBlur(dy * wgt, (0, 0), sig)
+    den = cv2.GaussianBlur(wgt, (0, 0), sig)
+    mean_x, mean_y = float((dx * wgt).sum() / wgt.sum()), float((dy * wgt).sum() / wgt.sum())
+    # kde dlaždice chybí, tlačí se k průměru (žádná divoká extrapolace)
+    k = 0.15
+    fx = (num_x + k * mean_x) / (den + k); fy = (num_y + k * mean_y) / (den + k)
+    # pole v px výstupu: středy dlaždic → celý výřez
+    big_x = cv2.resize(fx, (W, H), interpolation=cv2.INTER_LINEAR) / f
+    big_y = cv2.resize(fy, (W, H), interpolation=cv2.INTER_LINEAR) / f
+    # posun středů dlaždic proti okraji (resize zarovnává rohy mřížky na rohy obrazu – stačí pro hladké pole)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    mx, my = (xx + big_x).astype(np.float32), (yy + big_y).astype(np.float32)
+    out = cv2.remap(warped, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    vout = cv2.remap(valid.astype(np.uint8), mx, my, cv2.INTER_NEAREST, borderValue=0) > 0
+    mag = np.hypot(dx[wgt > 0], dy[wgt > 0]) / (px_per_mm * f)
+    return out, vout, {"tiles": n, "shift_med_mm": round(float(np.median(mag)), 3), "shift_max_mm": round(float(mag.max()), 3)}
+
+
 def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: list, tracker: Tracker | None = None,
-              out_dpi: float = 300.0, max_px: int = 7000, progress=None) -> dict:
+              out_dpi: float = 300.0, max_px: int = 7000, progress=None, local: bool = True) -> dict:
     """
     reference_gray: srovnaný přehledový snímek (celý list).
     keyframes: [{"image": ndarray, "H_small": 3×3 (snímek zmenšený → ref trackeru) nebo None, "small_scale": float,
                  "H_ref": 3×3 (plné rozlišení snímku → ref trackeru), je-li už napasovaný – pak se nelícuje znovu}]
     progress: volitelně progress(hotovo, celkem) před každým snímkem
+    local: lokální doladění každého snímku na přehled (_local_align) – proti zdvojeným čarám na švech
     Vrací {"image": složený sken (šedotón), "dpi", "coverage": podíl listu pokrytý detaily, "report": [...]}.
     """
     out_dpi = min(out_dpi, max_px / (max(paper_mm) / 25.4))
@@ -799,6 +877,12 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
     out = _flatfield(cv2.resize(reference_gray, (ow, oh), interpolation=cv2.INTER_CUBIC), None, win)
     best_w = np.zeros((oh, ow), np.uint8)          # váha 0..255 (uint8 – při 600 DPI by float32 zabral 280 MB)
     ref_to_out = np.diag([ow / tracker.ref.shape[1], oh / tracker.ref.shape[0], 1.0])
+    ref_work, fw = None, 1.0
+    if local and keyframes:
+        rh, rw = reference_gray.shape
+        fw = min(1.0, rw / ow)
+        ref_work = normalize_contrast(cv2.resize(reference_gray, (max(8, int(round(ow * fw))), max(8, int(round(oh * fw)))),
+                                                 interpolation=cv2.INTER_AREA if rw > ow * fw else cv2.INTER_CUBIC))
     report = []
 
     for i, kf in enumerate(keyframes):
@@ -840,6 +924,15 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
         if valid.sum() < 100:
             report.append({"index": i, "used": False, "reason": "mimo list"})
             continue
+        if ref_work is not None:
+            ya, yb, xa, xb = int(round(y0 * fw)), int(round(y1 * fw)), int(round(x0 * fw)), int(round(x1 * fw))
+            rc = ref_work[ya:yb, xa:xb]
+            if rc.shape[0] > 40 and rc.shape[1] > 40:
+                warped, valid2, lst = _local_align(warped, valid, rc, rc.shape[1] / max(1, x1 - x0), out_dpi / 25.4)
+                st["local"] = lst
+                if lst.get("tiles", 0) >= 3:
+                    wt[~valid2] = 0
+                    valid = valid2
         # vyrovnání jasu: vinětace, stín a expozice snímku se vydělí odhadem jasu papíru
         warped = _flatfield(warped, valid, win)
         region_w = best_w[y0:y1, x0:x1]

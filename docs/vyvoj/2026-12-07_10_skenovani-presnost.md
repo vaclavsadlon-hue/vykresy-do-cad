@@ -22,17 +22,27 @@ Realistická data (`tests/make_scan_data.py`: slabá tužka ~30 %, stín, zvlně
 ## Výsledky (`python tests/test_scan.py`, realistická data, CPython 1 vlákno)
 | režim | posun kresby medián / p90 / max | ostrost* | čas |
 |---|---|---|---|
-| Jedna fotka 12 Mpx | 0,11 / 0,15 / 0,26 mm | 35 % | 1,3 s |
-| Průjezd, přehled z videa 1920×1080 | 0,08 / 0,18 / 6,7 mm | 6 % | 8 s |
-| Průjezd, přehled fotkou 12 Mpx | 0,04 / 0,12 / 0,28 mm | 51 % | 15 s |
-| Více fotek 400 DPI (5/6 částí) | 0,13 / 0,18 / 0,22 mm | 98 % | 21 s |
-| Více fotek 600 DPI | 0,09 / 0,13 / 0,17 mm | 81 % | 24 s |
-*ostrost proti ideálnímu listu – v poslední verzi testu se přepočítává na 300 DPI (čísla výše jsou ze starší metriky v cílovém DPI; znovu změřit).
+| Jedna fotka 12 Mpx | 0,11 / 0,15 / 0,26 mm | 35 % | 1,5 s |
+| Průjezd, přehled z videa 1920×1080 | 0,08 / 0,18 / 6,73 mm | 5 % | 9,8 s |
+| Průjezd, přehled fotkou 12 Mpx | 0,04 / 0,12 / 0,27 mm | 45 % | 17,7 s |
+| Více fotek 400 DPI (5/6 částí) | 0,11 / 0,17 / 0,18 mm | 49 % | 24,5 s |
+| Více fotek 600 DPI | 0,09 / 0,12 / 0,18 mm | 50 % | 28,5 s |
+*ostrost = shoda detailu s ideálním listem po převzorkování na 300 DPI (vč. lokálního dorovnání).
+Syntetická data: fotka 0,02 mm, průjezd medián 0,08 mm (12/13 snímků složeno).
 
 Sledování: poloha správně 35/44 snímků s kresbou při přehledu fotkou (dříve 20/70 celkem), jen 14/44 při přehledu z videa → přehled z videa je hlavní příčina „nechytá se“. Lícování ~45–90 ms/snímek nativně.
 Detektory (1600 px reference, 70 snímků): ORB+normalizace 36/49 ok 126 ms, SIFT 42/49 300 ms, AKAZE 16/49 → ORB pro sledování, SIFT jen pro fotky bez nápovědy.
 
+## Skutečné fotky z iPhonu (`testovaci-vykresy/`, mimo git)
+Přehled `IMG_3255` (3024×4032) + detaily `IMG_3252–3254` složené přes `composite`:
+- Přehled nezachytil celý list (roh u okraje snímku) → srovnání na A3 je zkreslené. Nově `detect_page` vrací `partial` (roh do 0,4 % od okraje) a průjezd i režim více fotek ukáže upozornění „List není celý v záběru“.
+- Detaily se napasují přes SIFT+ORB: 285–325 inlierů, korelace 0,79–0,91, ~360 DPI, 5–11 s/fotka (CPython). Pokrytí složeného listu 93 %.
+- Nesoulad čar na švech (párové porovnání překryvů) bez dorovnání: detail0–detail1 medián 0,71, max 1,49 mm; detail–přehled max 1,65 mm → zdvojené čáry. Příčina: zvlnění papíru a perspektiva, kterou homografie nepopíše.
+- Nové `_local_align` v `composite` (fázová korelace po dlaždicích 15 mm, odmítnutí odlehlých proti mediánu sousedů, vyhlazené pole posunů, remap): detail0–1 medián 0,14 / p90 0,42 / max 0,54 mm; detail0–přehled max 0,59; detail1–přehled max 0,70; detail1–2 max 0,11; detail2–přehled max 0,24 mm. Zdvojené čáry na výřezu kóty „1700“ zmizely. Čas složení 400 DPI 1,6 s → 5,8 s.
+- `Prujezd_sken.png` (výsledek staré verze průjezdu) je otočený o 180° a mírně rozmazaný; surové snímky průjezdu nejsou k dispozici, nový průjezd na skutečném papíře zatím neměřen.
+
 ## Nefungovalo
+- `_local_align` s globálním odmítnutím odlehlých (MAD): zahodilo skutečně velké posuny u okraje listu → nahrazeno porovnáním se sousedy.
 - Normalizace s ziskem podle 99,7 percentilu bez prahu šumu: prázdný papír dával „kresbu“ (content 0,6 všude).
 - Maskování stolu podle jasu: v tmavém rohu se zahodil i papír (detail 5 nenapasován).
 - Ostrost podle poměru Laplacián/gradient rozmazání pohybem 17 px skoro nerozliší (0,29 vs 0,36) → o uložení snímku rozhoduje hlavně rychlost z JS.
@@ -41,3 +51,5 @@ Detektory (1600 px reference, 70 snímků): ORB+normalizace 36/49 ok 126 ms, SIF
 - Neověřeno v prohlížeči: simulace průjezdu a více fotek (stránka se načte bez chyb v konzoli, interakce neproběhly), rychlost v Pyodide na telefonu.
 - Části listu bez kresby (detail_2) se nenapasují – UI je přeskakuje podle mapy kresby.
 - Absolutní přesnost více fotek omezuje přesnost rohů přehledu (~2 px) a zvlnění papíru.
+- Automatické otočení orientace listu (text vzhůru nohama) chybí.
+- `api.py` a `js/app.js` mění i jiné sessions – sloučit při merge.
