@@ -20,11 +20,13 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "py"))
 from vykresy import vectorize as V  # noqa: E402
+from vykresy.classify import VECTOR_LAYERS  # noqa: E402
 
-VEC_LAYERS_PREFIX = ("KRESBA_", "TEXT_KRESBA")
-COLORS = {"KRESBA_ZDI": (0, 0, 0), "KRESBA_OTVORY": (160, 120, 0), "KRESBA_SRAFY": (120, 120, 120), "KRESBA_IZOLACE": (200, 0, 200),
-          "KRESBA_KOTY": (0, 140, 200), "KRESBA_OSY": (0, 0, 220), "KRESBA_SKRYTE": (90, 90, 90), "KRESBA_VYSKY": (0, 100, 0),
-          "KRESBA_RAZITKO": (80, 80, 80), "KRESBA_PLOCHY": (0, 0, 0), "KRESBA_OSTATNI": (0, 150, 0), "TEXT_KRESBA": (200, 80, 0)}
+# barvy BGR: zdi černě, šrafy šedě, izolace fialově, kóty oranžově, osy červeně, výšky tmavě zeleně, texty modře, nezařazené zeleně
+COLORS = {"KRESBA_ZDI": (0, 0, 0), "KRESBA_OTVORY": (160, 120, 0), "SRAFA_KRESBA": (120, 120, 120), "IZOLACE_TEPELNA": (200, 0, 200),
+          "IZOLACE_HYDRO": (200, 0, 120), "KOTY_KRESBA": (0, 140, 200), "OSY": (0, 0, 220), "OSY_ZNACKY": (0, 0, 220),
+          "HRANY_SKRYTE": (90, 90, 90), "KOTY_VYSKOVE": (0, 100, 0), "RAZITKO": (80, 80, 80), "KRESBA_PLOCHY": (0, 0, 0),
+          "KRESBA_NEZARAZENO": (0, 150, 0), "TEXT_KRESBA": (200, 80, 0)}
 
 
 def _entities_px(doc, mapper, mm_paper):
@@ -35,7 +37,10 @@ def _entities_px(doc, mapper, mm_paper):
     S_flat = 0.02 / mm_paper * mapper.k          # 0,02 mm papíru v mm modelu
     for e in doc.modelspace():
         lay = e.dxf.layer
-        if not lay.startswith(VEC_LAYERS_PREFIX):
+        if lay not in VECTOR_LAYERS:
+            continue
+        # jen kresba převzatá ze skenu (XDATA VYKRESY_SKEN); prvky od AI ve stejných hladinách se nepočítají
+        if not e.has_xdata("VYKRESY_SKEN"):
             continue
         t = e.dxftype()
         lw = e.dxf.get("lineweight", -1)

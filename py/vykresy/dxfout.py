@@ -37,22 +37,32 @@ LAYERS = [
     ("PODKLAD_NEZARAZENO", 211, "Continuous", 13, True),
     ("PODKLAD_CARY", 251, "Continuous", 9, False),
     ("SKEN", 7, "Continuous", 13, True),
-    # úplná vektorizace kresby ze skenu (vectorize.py + classify.py) – tloušťka čar u každé entity
-    ("KRESBA_ZDI", 7, "Continuous", 35, True),
-    ("KRESBA_OTVORY", 4, "Continuous", 25, True),
-    ("KRESBA_SRAFY", 8, "Continuous", 13, True),
-    ("KRESBA_IZOLACE", 140, "Continuous", 25, True),
-    ("KRESBA_KOTY", 2, "Continuous", 18, True),
-    ("KRESBA_OSY", 1, "Continuous", 18, True),
-    ("KRESBA_SKRYTE", 8, "Continuous", 18, True),
-    ("KRESBA_VYSKY", 7, "Continuous", 25, True),
-    ("KRESBA_RAZITKO", 8, "Continuous", 25, True),
+    # úplná vektorizace kresby ze skenu (vectorize.py + classify.py), názvy podle docs/pravidla-vykresu.md bod 9;
+    # tloušťka čáry je změřená u každé entity (1:1 se skenem), na hladině je výchozí hodnota
+    ("KRESBA_ZDI", 7, "Continuous", 50, True),
+    ("KRESBA_OTVORY", 4, "Continuous", 18, True),
+    ("SRAFA_KRESBA", 8, "Continuous", 18, True),
+    ("IZOLACE_TEPELNA", 140, "Continuous", 18, True),
+    ("IZOLACE_HYDRO", 150, "Continuous", 35, True),
+    ("KOTY_KRESBA", 2, "Continuous", 18, True),
+    ("OSY_ZNACKY", 1, "Continuous", 25, True),
+    ("HRANY_SKRYTE", 8, "DASHED", 18, True),
+    ("KOTY_VYSKOVE", 7, "Continuous", 18, True),
     ("KRESBA_PLOCHY", 7, "Continuous", 25, True),
-    ("KRESBA_OSTATNI", 3, "Continuous", 18, True),
+    ("KRESBA_NEZARAZENO", 3, "Continuous", 18, True),
     ("TEXT_KRESBA", 8, "Continuous", 18, True),
-    ("SRAFY", 8, "Continuous", 13, True),
-    ("IZOLACE", 140, "Continuous", 35, True),
-    ("VYSKY", 7, "Continuous", 25, True),
+    ("SRAFA_CIHLA", 8, "Continuous", 13, True),
+    ("SRAFA_TVARNICE", 8, "Continuous", 13, True),
+    ("SRAFA_KAMEN", 8, "Continuous", 13, True),
+    ("SRAFA_BETON", 8, "Continuous", 13, True),
+    ("SRAFA_ZELEZOBETON", 8, "Continuous", 13, True),
+    ("SRAFA_IZOLACE", 8, "Continuous", 13, True),
+    ("SRAFA_ZEMINA", 8, "Continuous", 13, True),
+    ("SRAFA_STERK", 8, "Continuous", 13, True),
+    ("SRAFA_PISEK", 8, "Continuous", 13, True),
+    ("SRAFA_DREVO", 8, "Continuous", 13, True),
+    ("SRAFA_OCEL", 8, "Continuous", 13, True),
+    ("SRAFA_OSTATNI", 8, "Continuous", 13, True),
     ("KOTY_DOPLNENE", 1, "Continuous", 18, True),
 ]
 
@@ -130,39 +140,49 @@ def _user_hatch(h, angle, spacing, double=False):
     h.set_pattern_fill("_USER", color=256, angle=angle, scale=spacing, double=int(double), pattern_type=0, definition=d)
 
 
+APP_SKEN = "VYKRESY_SKEN"      # XDATA: entita je kresba převzatá ze skenu (ne geometrie od AI)
+
+
 def _vector(msp, model, S):
     vec = model["vector"]
+    doc = msp.doc
+    if APP_SKEN not in doc.appids:
+        doc.appids.new(APP_SKEN)
     for e in vec.get("entities", []):
-        att = {"layer": e["layer"]}
+        # kresba ze skenu už má čárky nakreslené → typ čáry vždy plný (i v hladinách OSY, HRANY_SKRYTE)
+        att = {"layer": e["layer"], "linetype": "Continuous"}
         if e.get("lw"):
             att["lineweight"] = int(e["lw"])
         t = e["t"]
+        ent = None
         if t == "poly":
             v = e["v"]
             if len(v) < 2:
                 continue
-            msp.add_lwpolyline([(x, y, 0, 0, b) for x, y, b in v], format="xyseb", close=e.get("closed", False), dxfattribs=att)
+            ent = msp.add_lwpolyline([(x, y, 0, 0, b) for x, y, b in v], format="xyseb", close=e.get("closed", False), dxfattribs=att)
         elif t == "arc":
-            msp.add_arc(e["c"], e["r"], e["sa"], e["ea"], dxfattribs=att)
+            ent = msp.add_arc(e["c"], e["r"], e["sa"], e["ea"], dxfattribs=att)
         elif t == "circle":
-            msp.add_circle(e["c"], e["r"], dxfattribs=att)
+            ent = msp.add_circle(e["c"], e["r"], dxfattribs=att)
         elif t == "dot":
             # tečka = vyplněný kroužek (DONUT): dvě poloviny oblouku s šířkou = poloměr
             x, y = e["c"]
             r = max(e["r"], 1e-3)
             att["const_width"] = r
-            msp.add_lwpolyline([(x - r / 2, y, 0, 0, 1), (x + r / 2, y, 0, 0, 1)], format="xyseb", close=True, dxfattribs=att)
+            ent = msp.add_lwpolyline([(x - r / 2, y, 0, 0, 1), (x + r / 2, y, 0, 0, 1)], format="xyseb", close=True, dxfattribs=att)
         elif t == "solid":
-            h = msp.add_hatch(color=256, dxfattribs={"layer": e["layer"]})
-            h.set_solid_fill(color=256)
+            ent = msp.add_hatch(color=256, dxfattribs={"layer": e["layer"]})
+            ent.set_solid_fill(color=256)
             for k, ring in enumerate(e["rings"]):
                 if len(ring) >= 3:
-                    h.paths.add_polyline_path(ring, is_closed=True, flags=1 if k == 0 else 0)
+                    ent.paths.add_polyline_path(ring, is_closed=True, flags=1 if k == 0 else 0)
+        if ent is not None:
+            ent.set_xdata(APP_SKEN, [(1000, "kresba")])
     for hh in vec.get("hatches", []):
         b = hh["boundary"]
         if len(b) < 3:
             continue
-        h = msp.add_hatch(color=256, dxfattribs={"layer": "SRAFY"})
+        h = msp.add_hatch(color=256, dxfattribs={"layer": hh.get("layer", "SRAFA_OSTATNI")})
         kind, pat = hh["kind"], hh["pattern"]
         sp = max(hh["spacing"], 1e-3)
         if kind in ("lines", "cross") or pat in ("brick", "block", "reinforced_concrete", "wood", "steel", "other"):
@@ -189,9 +209,9 @@ def _vector(msp, model, S):
                     side = (t / 2) * (1 if k % 2 else -1)
                     zz.append((x0 + ux * s_ - uy * side, y0 + uy * s_ + ux * side))
             if len(zz) >= 2:
-                msp.add_lwpolyline(zz, dxfattribs={"layer": "IZOLACE", "lineweight": 18})
+                msp.add_lwpolyline(zz, dxfattribs={"layer": "IZOLACE_TEPELNA", "lineweight": 18})
         elif len(pts) >= 2:
-            att = {"layer": "IZOLACE", "lineweight": 70 if kind == "waterproofing" else 25}
+            att = {"layer": "IZOLACE_HYDRO" if kind in ("waterproofing", "vapor") else "IZOLACE_TEPELNA", "lineweight": 70 if kind == "waterproofing" else 25}
             if kind in ("waterproofing", "vapor"):
                 att["linetype"] = "DASHED" if kind == "waterproofing" else "DASHDOT"
             msp.add_lwpolyline(pts, dxfattribs=att)
@@ -200,13 +220,13 @@ def _vector(msp, model, S):
             rot = math.degrees(math.atan2(y1 - y0, x1 - x0))
             if rot > 90 or rot < -90:
                 rot += 180
-            _text(msp, ins["label"], ((x0 + x1) / 2, (y0 + y1) / 2), 1.8 * S, "IZOLACE", rot % 360)
+            _text(msp, ins["label"], ((x0 + x1) / 2, (y0 + y1) / 2), 1.8 * S, "IZOLACE_HYDRO" if kind in ("waterproofing", "vapor") else "IZOLACE_TEPELNA", rot % 360)
     # výškové kóty: trojúhelník hrotem na čáře + text
     for lv in vec.get("levels", []):
         x, y = lv["p"]
         hw, hh_ = 1.4 * S, 2.4 * S
-        msp.add_lwpolyline([(x - hw, y + hh_), (x, y), (x + hw, y + hh_), (x - hw, y + hh_), (x + 11 * S, y + hh_)], dxfattribs={"layer": "VYSKY"})
-        _text(msp, lv["text"], (x + 5.5 * S, y + hh_ + 1.6 * S), 2.3 * S, "VYSKY")
+        msp.add_lwpolyline([(x - hw, y + hh_), (x, y), (x + hw, y + hh_), (x - hw, y + hh_), (x + 11 * S, y + hh_)], dxfattribs={"layer": "KOTY_VYSKOVE"})
+        _text(msp, lv["text"], (x + 5.5 * S, y + hh_ + 1.6 * S), 2.3 * S, "KOTY_VYSKOVE")
     # kóty, které jsou v kresbě, ale AI je nepřečetla – změřená délka s otazníkem
     for d in vec.get("extra_dims", []):
         try:

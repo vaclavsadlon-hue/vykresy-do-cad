@@ -37,6 +37,30 @@ PATTERN_CZ = {"brick": "cihelné zdivo", "block": "tvárnice", "stone": "kámen"
               "cross": "křížová šrafa"}
 
 
+# interní třída → hladina v DXF podle docs/pravidla-vykresu.md (bod 9); tloušťka čáry zůstává změřená u entity (1:1)
+OUT_LAYER = {
+    "KRESBA_ZDI": "KRESBA_ZDI",              # líce zdí ze skenu (nosné/příčky rozliší až rekonstrukce)
+    "KRESBA_OTVORY": "KRESBA_OTVORY",
+    "KRESBA_SRAFY": "SRAFA_KRESBA",
+    "KRESBA_IZOLACE_T": "IZOLACE_TEPELNA",
+    "KRESBA_IZOLACE_H": "IZOLACE_HYDRO",
+    "KRESBA_KOTY": "KOTY_KRESBA",
+    "KRESBA_OSY": "OSY",
+    "KRESBA_OSY_Z": "OSY_ZNACKY",
+    "KRESBA_SKRYTE": "HRANY_SKRYTE",
+    "KRESBA_VYSKY": "KOTY_VYSKOVE",
+    "KRESBA_RAZITKO": "RAZITKO",
+    "KRESBA_PLOCHY": "KRESBA_PLOCHY",
+    "KRESBA_OSTATNI": "KRESBA_NEZARAZENO",
+    "TEXT_KRESBA": "TEXT_KRESBA",
+}
+# šrafa (HATCH) podle materiálu → hladina SRAFA_*
+HATCH_LAYER = {"brick": "SRAFA_CIHLA", "block": "SRAFA_TVARNICE", "stone": "SRAFA_KAMEN", "concrete": "SRAFA_BETON",
+               "reinforced_concrete": "SRAFA_ZELEZOBETON", "insulation_thermal": "SRAFA_IZOLACE", "earth": "SRAFA_ZEMINA",
+               "gravel": "SRAFA_STERK", "sand": "SRAFA_PISEK", "wood": "SRAFA_DREVO", "steel": "SRAFA_OCEL"}
+VECTOR_LAYERS = set(OUT_LAYER.values())
+
+
 def snap_lw(w_paper_mm):
     v = w_paper_mm * 100
     return min(LINEWEIGHTS, key=lambda x: abs(x - v))
@@ -145,6 +169,21 @@ class Classifier:
         self.layer = [None] * n
         self.P = [V.stroke_points(s, 2.0) for s in self.st]
         self.bb = np.array([(p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()) if len(p) else (0, 0, 0, 0) for p in self.P])
+        # tloušťka „tenké“ čáry na tomto listu (fotka rozmaže čáry: pevné limity nestačí)
+        ws, ls = [], []
+        for st_ in self.st:
+            if st_["kind"] == "poly" and st_.get("len", 0) > self.px(3):
+                ws.append(st_["w"] * self.mmp)
+                ls.append(st_["len"])
+        if ws:
+            o = np.argsort(ws)
+            cum = np.cumsum(np.array(ls)[o])
+            w_thin = float(np.array(ws)[o][np.searchsorted(cum, 0.3 * cum[-1])])
+        else:
+            w_thin = 0.2
+        self.w_thin = w_thin
+        self.thin_max = max(0.4, 1.5 * w_thin)        # mm papíru – tenké čáry (kóty, šrafy, osy)
+        self.thick_min = max(0.45, 1.8 * w_thin)      # mm papíru – silné čáry (hydroizolace čárkovaná)
         self.warn = []
         self.hatches = []
         self.extra_dims = []
@@ -191,9 +230,11 @@ class Classifier:
         self._segc = np.array(rows, float).reshape(-1, 8)
         return self._segc
 
-    def _straight_long(self, min_len_mm=8.0, max_w_mm=0.4, tol_mm=0.35):
+    def _straight_long(self, min_len_mm=8.0, max_w_mm=None, tol_mm=0.35):
         """dlouhé přímé tahy (i víc vrcholů, pokud leží na přímce; háčky do 1 mm u konců se tolerují)"""
         out = []
+        if max_w_mm is None:
+            max_w_mm = self.thin_max
         for i, s in enumerate(self.st):
             if s["kind"] != "poly" or s.get("closed") or s["w"] * self.mmp > max_w_mm:
                 continue
@@ -229,7 +270,7 @@ class Classifier:
         značky (šikmá čárka 25–65° ke kótovací čáře přes čáru, tečka nebo plná značka) – u značek
         obvykle kolmé vynášecí čáry.
         """
-        lines = [ln for ln in self._straight_long(min_len_mm=3.0, max_w_mm=0.4, tol_mm=0.5) if self.layer[ln[0]] is None]
+        lines = [ln for ln in self._straight_long(min_len_mm=3.0, tol_mm=0.5) if self.layer[ln[0]] is None]
         if not lines:
             self.dims_found = []
             return []
@@ -375,6 +416,20 @@ class Classifier:
                     sel = perp & (dist < self.px(1.0)) & (allx[:, 5] < self.px(25))
                     ext += [int(x) for x in allx[sel, 0]]
             ext = [i for i in ext if max(self.bb[i][2] - self.bb[i][0], self.bb[i][3] - self.bb[i][1]) < self.px(25)]
+            # kótovací číslo: drobné tahy (≤ 4 mm) 0,4–5 mm od čáry ve střední části úseku, aspoň u poloviny úseků
+            cx = (self.bb[:, 0] + self.bb[:, 2]) / 2
+            cy = (self.bb[:, 1] + self.bb[:, 3]) / 2
+            sz = np.maximum(self.bb[:, 2] - self.bb[:, 0], self.bb[:, 3] - self.bb[:, 1])
+            small = (sz <= self.px(4.0)) & (sz >= self.px(0.6))
+            rel = np.stack([cx, cy], 1) - a
+            tt, oo = rel @ d, np.abs(rel @ n)
+            with_txt = 0
+            for p0, p1 in zip(pos, pos[1:]):
+                m0, m1 = p0 + 0.15 * (p1 - p0), p1 - 0.15 * (p1 - p0)
+                if (small & (tt > m0) & (tt < m1) & (oo > self.px(0.4)) & (oo < self.px(5.0))).sum() >= 2:
+                    with_txt += 1
+            if with_txt * 2 < len(pos) - 1:
+                continue
             found.append({"ids": cr["ids"], "a": a, "d": d, "n": n, "pos": pos, "ticks": mark_ids, "ext": ext})
         self.dims_found = found
         idx = set()
@@ -557,7 +612,7 @@ class Classifier:
             if np.std(np.minimum(angs, 180 - angs)) > 12:
                 continue
             ids = sorted({int(segs[k, 0]) for k in g})
-            self.set(ids, "KRESBA_IZOLACE", force=True)
+            self.set(ids, "KRESBA_IZOLACE_T", force=True)
             pts = np.vstack([segs[g, 1:3], segs[g, 3:5]]).astype(np.float32)
             rect = cv2.minAreaRect(pts)
             poly = cv2.boxPoints(rect)
@@ -592,7 +647,7 @@ class Classifier:
             return
         L = segs[:, 5]
         free = np.array([self.layer[int(i)] is None for i in segs[:, 0]], bool)
-        cand = segs[(L > self.px(0.8)) & (L < self.px(16)) & free]
+        cand = segs[(L > self.px(0.4)) & (L < self.px(30)) & free]
         if len(cand) < 3:
             return
         dots = [(i, s["c"]) for i, s in enumerate(self.st) if s["kind"] == "dot" and self.layer[i] is None]
@@ -621,7 +676,7 @@ class Classifier:
             runs, cur = [], [o[0]]
             for p, q in zip(o, o[1:]):
                 gap = t0[q] - t1[p]
-                if self.px(0.25) < gap < self.px(3.5):
+                if self.px(0.25) < gap < self.px(8.0):
                     cur.append(q)
                 else:
                     if len(cur) >= 3:
@@ -632,7 +687,14 @@ class Classifier:
             for run in runs:
                 ids = [sel[k] for k in run]
                 lens = cand[ids, 5]
-                if np.std(lens) / np.mean(lens) > 0.6:
+                # čerchovaná čára: dlouhé čárky + krátké „tečky“ (< 30 % nejdelší čárky)
+                short = lens < 0.3 * lens.max()
+                n_short = int(short.sum())
+                if n_short >= 2 and (~short).sum() >= 2:
+                    ll = lens[~short]
+                    if np.std(ll) / np.mean(ll) > 0.6:
+                        continue
+                elif np.std(lens) / np.mean(lens) > 0.6:
                     continue
                 used.update(ids)
                 strokes = [int(cand[k, 0]) for k in ids]
@@ -648,12 +710,12 @@ class Classifier:
                     m = (off < self.px(0.5)) & (tt > lo) & (tt < hi)
                     ndots = int(m.sum())
                     dot_ids = [dots[j][0] for j in np.flatnonzero(m)]
-                if ndots >= max(2, len(run) // 2):
+                if ndots + n_short >= max(2, (len(run) - n_short) // 2) and (ndots + n_short) >= 2:
                     layer = "KRESBA_OSY"
                     self.set(dot_ids, layer)
                     self.axes = getattr(self, "axes", []) + [(mid[a] + d * (lo - mid[a] @ d), mid[a] + d * (hi - mid[a] @ d))]
-                elif w >= 0.45:
-                    layer = "KRESBA_IZOLACE"
+                elif w >= self.thick_min:
+                    layer = "KRESBA_IZOLACE_H"
                     self.hatches.append({"pattern": "insulation_water", "line_px": (mid[a] + d * (lo - mid[a] @ d), mid[a] + d * (hi - mid[a] @ d)),
                                          "w_mm": w, "members": strokes, "source": "kresba"})
                 else:
@@ -666,7 +728,7 @@ class Classifier:
                     continue
                 c = np.array(s["c"])
                 if min(np.hypot(*(c - p0)), np.hypot(*(c - p1))) < s["r"] + self.px(2.5):
-                    self.layer[i] = "KRESBA_OSY"
+                    self.layer[i] = "KRESBA_OSY_Z"
                     # písmeno v kroužku
                     for j in range(len(self.st)):
                         b = self.bb[j]
@@ -679,7 +741,7 @@ class Classifier:
         if len(segs) < 5:
             return
         free = np.array([self.layer[int(i)] is None for i in segs[:, 0]], bool)
-        segs = segs[free & (segs[:, 5] > self.px(0.6)) & (segs[:, 5] < self.px(80)) & (segs[:, 7] * self.mmp < 0.5)]
+        segs = segs[free & (segs[:, 5] > self.px(0.6)) & (segs[:, 5] < self.px(80)) & (segs[:, 7] * self.mmp < max(0.5, self.thin_max))]
         if len(segs) < 5:
             return
         comp_sz = self._comp_size_mm()
@@ -924,7 +986,7 @@ class Classifier:
             return
         A, B = np.vstack(As), np.vstack(Bs)
         tol = max(self.px(1.2), 2.0 * float(getattr(getattr(self.map, "r", None), "sig_ai", 0.0) or 0.0))
-        for i, a, b, L, d in self._straight_long(min_len_mm=4.0, max_w_mm=0.9, tol_mm=0.5):
+        for i, a, b, L, d in self._straight_long(min_len_mm=4.0, max_w_mm=max(0.9, 2.5 * self.w_thin), tol_mm=0.5):
             if self.layer[i] is not None:
                 continue
             P = self.P[i][::3]
@@ -943,7 +1005,7 @@ class Classifier:
             segs = self._segments()
             for row in segs:
                 i = int(row[0])
-                if self.layer[i] not in (None, "KRESBA_SKRYTE", "KRESBA_OSTATNI"):
+                if self.layer[i] not in (None, "KRESBA_SKRYTE", "KRESBA_OSTATNI", "KRESBA_IZOLACE_H"):
                     continue
                 P = self.P[i][::2]
                 if len(P) == 0 or (_seg_dist(P, A, B).min(1) < tol).mean() < 0.9:
@@ -954,7 +1016,7 @@ class Classifier:
                 sv = B[k] - A[k]
                 c = abs(dv @ sv) / (np.hypot(*dv) * np.hypot(*sv) + 1e-9)
                 if c > 0.95 or ins.get("kind") == "thermal":
-                    self.layer[i] = "KRESBA_IZOLACE"
+                    self.layer[i] = "KRESBA_IZOLACE_T" if ins.get("kind") == "thermal" else "KRESBA_IZOLACE_H"
 
     def ai_hatch_types(self):
         """typ šrafy z AI (hatch_regions) přiřadí změřeným oblastem; oblasti bez kresby převezme od AI"""
@@ -1088,7 +1150,7 @@ class Classifier:
         M = self.map
         ents = []
         for i, s in enumerate(self.st):
-            lay = self.layer[i]
+            lay = OUT_LAYER.get(self.layer[i], self.layer[i])
             lw = snap_lw(s["w"] * self.mmp)
             if s["kind"] == "dot":
                 c = M.fwd([s["c"]])[0]
@@ -1120,11 +1182,12 @@ class Classifier:
                 ents.append({"t": "poly", "v": [(float(P[k, 0]), float(P[k, 1]), -float(v[k][2])) for k in range(len(v))],
                              "closed": bool(s.get("closed")), "layer": lay, "lw": lw})
         for so in self.vec.get("solids", []):
-            ents.append({"t": "solid", "rings": [[(float(x), float(y)) for x, y in M.fwd(r)] for r in so["rings"]], "layer": "KRESBA_PLOCHY", "lw": 0})
+            ents.append({"t": "solid", "rings": [[(float(x), float(y)) for x, y in M.fwd(r)] for r in so["rings"]], "layer": OUT_LAYER["KRESBA_PLOCHY"], "lw": 0})
         hatches = self._hatch_entities()
         cnt = {}
         for e in ents:
             cnt[e["layer"]] = cnt.get(e["layer"], 0) + 1
+        self.info["layer_names"] = "docs/pravidla-vykresu.md bod 9"
         self.info.update({"entities": len(ents), "by_layer": cnt, "hatches": len(hatches),
                           "hatch_kinds": sorted({h["pattern"] for h in hatches})})
         return {"entities": ents, "hatches": hatches, "extra_dims": self.extra_dims, "warnings": self.warn,
@@ -1164,7 +1227,7 @@ class Classifier:
             P = self.map.fwd(poly)
             ang_mm = (-h.get("angle_px", 0.0)) % 180
             sp = float(h.get("spacing_px") or self.px(1.5)) * self.map.k
-            out.append({"pattern": pat, "kind": h["pattern"], "boundary": [(float(x), float(y)) for x, y in P],
+            out.append({"pattern": pat, "kind": h["pattern"], "layer": HATCH_LAYER.get(pat, "SRAFA_OSTATNI"), "boundary": [(float(x), float(y)) for x, y in P],
                         "angle": ang_mm, "spacing": sp, "source": h["source"], "note": h.get("note", ""),
                         "label": PATTERN_CZ.get(pat, pat)})
         return out
