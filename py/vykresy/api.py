@@ -352,6 +352,12 @@ def c_reconstruct(ai, options=None):
     t = time.time()
     r = Reconstructor(json.loads(json.dumps(ai)), lw, S["dpi"], (W, H), options=options or {})
     model = r.run()
+    if (options or {}).get("vectorize", True):
+        from . import classify
+        _report("vectorize", 0, 5, "Převádím celou kresbu na vektory…")
+        vec = S.get("vec") if S.get("vec_ver") == S.get("sheet_ver") else None
+        vec = classify.attach(model, r, lw.ink, S["dpi"], json.loads(json.dumps(ai)), vec=vec, progress=_report)
+        S["vec"], S["vec_ver"] = vec, S.get("sheet_ver")
     S["model"] = model
     S["ai"] = ai
     warns = []

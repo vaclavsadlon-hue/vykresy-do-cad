@@ -9,6 +9,8 @@ Kritéria („hotovo“):
   líce zdí a okótované hrany oken ≤ 30 mm, neokótované dveře ≤ 40 mm (v tabulce je max. ze všech otvorů),
   plochy místností ≤ 3 %, kóta 345 odhalená,
   žádná správná kóta neprávem vyřazená, DXF bez chyb auditu.
+  Kresba v DXF (úplná vektorizace): pokrytí inkoustu ≥ 98 %, falešná kresba ≤ 2 %,
+  odchylka osy vektorů od skenu (95. percentil) ≤ 0,15 mm papíru.
 """
 import argparse
 import os
@@ -23,6 +25,9 @@ LIM_WALL = 30.0
 LIM_OPEN = 30.0      # okna – jejich hrany jsou okótované
 LIM_DOOR = 40.0      # dveře bez kót: poloha jen z kresby (ruční čára ±0,15 mm papíru σ, tj. ~0,4 mm = 40 mm v 1:100 jako 3σ)
 LIM_AREA = 3.0
+LIM_COV = 98.0       # % pixelů inkoustu pokrytých vektory
+LIM_FALSE = 2.0      # % vykreslených vektorů mimo inkoust
+LIM_DEV = 0.15       # mm papíru, 95. percentil
 
 
 def parse_seeds(s):
@@ -73,26 +78,34 @@ def main():
                 ok_a = ev["area_max"] <= LIM_AREA
                 ok_d = ev["dim345"] and not ev["dims_false_reject"] and not ev["dims_unassigned"]
                 ok_x = ev["audit_errors"] == 0
-                rows.append((src, sg, seed, ev, ok_w and ok_o and ok_a and ok_d and ok_x, (ok_w, ok_o, ok_a, ok_d, ok_x)))
+                vm = ev.get("vm") or {}
+                ok_v = bool(vm) and vm["coverage_pct"] >= LIM_COV and vm["false_pct"] <= LIM_FALSE and vm["dev_p95_mm"] <= LIM_DEV
+                rows.append((src, sg, seed, ev, ok_w and ok_o and ok_a and ok_d and ok_x and ok_v, (ok_w, ok_o, ok_a, ok_d, ok_x, ok_v)))
                 print(".", end="", flush=True)
     print()
 
     def mark(ok):
         return "ok " if ok else "XX "
 
-    hdr = f"{'zdroj':9} {'σ %':>4} {'seed':>4} | {'zdi mm':>7} {'otvory mm':>9} {'plochy %':>8} {'kóta345':>7} {'audit':>5} {'nezař.':>6} | výsledek"
+    hdr = (f"{'zdroj':9} {'σ %':>4} {'seed':>4} | {'zdi mm':>7} {'otvory mm':>9} {'plochy %':>8} {'kóta345':>7} {'audit':>5} {'nezař.':>6} | "
+           f"{'pokrytí %':>9} {'falešné %':>9} {'odch.95 mm':>10} {'kóty+':>6} | výsledek")
     print(hdr)
     print("-" * len(hdr))
     for src, sg, seed, ev, ok, parts in rows:
         print(f"{src:9} {sg:4.1f} {seed:4d} | {mark(parts[0])}{ev['wall_max']:4.0f} {mark(parts[1])}{ev['op_max']:6.0f} "
               f"{mark(parts[2])}{ev['area_max']:5.2f} {mark(parts[3]):>4}{'ano' if ev['dim345'] else 'NE':>3} "
-              f"{ev['audit_errors']:5d} {ev['unexplained']:6d} | {'PASS' if ok else 'FAIL'}")
+              f"{ev['audit_errors']:5d} {ev['unexplained']:6d} | "
+              f"{mark(parts[5])}{ev['vm']['coverage_pct']:6.2f} {ev['vm']['false_pct']:9.2f} {ev['vm']['dev_p95_mm']:10.3f} "
+              f"{str(ev.get('dims_found', '-')) + '/' + str(ev.get('dims_omitted', '-')):>6} | {'PASS' if ok else 'FAIL'}")
         if not ok:
             bad_ops = [f"{n} {e:.0f}" for n, e in ev["openings"] if e > (LIM_DOOR if n.startswith("dveře") else LIM_OPEN)]
             if bad_ops:
                 print(f"{'':20}   otvory nad limit: {', '.join(bad_ops)}")
             if ev["dims_false_reject"] or ev["dims_unassigned"]:
                 print(f"{'':20}   kóty: neprávem vyřazené {ev['dims_false_reject']}, nepřiřazené {len(ev['dims_unassigned'])}")
+    tv = [r[3].get("t_vectorize") for r in rows if r[3].get("t_vectorize")]
+    if tv:
+        print(f"čas vektorizace + třídění kresby (CPython, A3 300 DPI): {min(tv):.1f}–{max(tv):.1f} s; DXF {max(r[3].get('dxf_kb', 0) for r in rows):.0f} kB")
     n_ok = sum(1 for r in rows if r[4])
     print("-" * len(hdr))
     print(f"PASS {n_ok}/{len(rows)}")
