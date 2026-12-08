@@ -40,6 +40,11 @@ async function init(base) {
   return info;
 }
 
+function wasmMb() {
+  try { const m = pyodide && (pyodide._module || pyodide._api && pyodide._api.Module); return m && m.HEAP8 ? Math.round(m.HEAP8.length / 1048576) : null; }
+  catch (e) { return null; }
+}
+
 function call(cmd, args, buf) {
   let out = null, jb = null;
   try {
@@ -74,6 +79,10 @@ self.onmessage = async (ev) => {
       self.postMessage({ id, ok: true, result: info });
       return;
     }
+    if (cmd === '__mem') {                       // paměť WebAssembly (roste, nikdy neklesá → = špička)
+      self.postMessage({ id, ok: true, result: { wasm_mb: wasmMb() } });
+      return;
+    }
     if (cmd === 'export' || cmd === 'check_dxf') {
       progress('export', 'Připravuji knihovnu ezdxf…');
       await ezdxfReady;
@@ -83,6 +92,8 @@ self.onmessage = async (ev) => {
     self.postMessage({ id, ok: true, result, bin }, transfer);
   } catch (e) {
     const err = pyError(e);
-    self.postMessage({ id, ok: false, error: err.message, detail: err.detail });
+    // fatální chyba Pyodide (např. nedostatek paměti WebAssembly) – jádro už nejde použít, UI ho spustí znovu
+    const fatal = !!(pyodide && pyodide._api && pyodide._api.fatal_error_occurred) || /fatal error|Aborted\(|RuntimeError: (unreachable|memory access)/i.test(err.detail || '');
+    self.postMessage({ id, ok: false, error: err.message, detail: err.detail, fatal, wasm_mb: wasmMb() });
   }
 };

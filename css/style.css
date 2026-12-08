@@ -172,3 +172,14 @@ body.fullscreen .toast { bottom: calc(var(--safe-b) + 140px); }
 .btn.wide { width: 100%; }
 .mslog { white-space: pre-wrap; margin: .5rem 0 0; font-family: inherit; max-height: 9em; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .bigarrow { transition: none; } }
+
+/* chybový dialog – zmizí jen po zavření uživatelem */
+.dlg { position: fixed; inset: 0; z-index: 110; background: #0009; display: flex; align-items: center; justify-content: center; padding: calc(var(--safe-t) + 16px) 16px calc(var(--safe-b) + 16px); }
+.dlg[hidden] { display: none; }
+.dlgbox { background: var(--card); color: var(--fg); border-radius: 16px; padding: 1.1rem; max-width: 520px; width: 100%; max-height: 100%; overflow: auto; box-shadow: 0 10px 40px #0007; border-top: 5px solid var(--bad); }
+.dlgbox h3 { margin: 0 0 .5rem; }
+.dlgbox p { margin: .4rem 0; overflow-wrap: anywhere; }
+.dlgbox .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
+.dlgbox .proto { max-height: 30vh; overflow: auto; }
+#busyNote { max-width: 340px; text-align: center; margin: .3rem auto 0; }
+#errLogText { max-height: 50vh; overflow: auto; }

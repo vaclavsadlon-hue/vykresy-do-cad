@@ -63,6 +63,17 @@ Tipy: rovnoměrné denní světlo, list vyrovnat (zatížit rohy), u tmavé mís
 **Z galerie / PDF / zálohy:** fotka nebo hotový sken (u skenu tlačítko *Už je srovnaný*), PDF (první strana),
 nebo záloha projektu z jiného zařízení.
 
+## Čtení výkresu a když se něco pokazí
+
+- **🔍 Přečíst výkres** pošle list Claudovi po částech (A3 výchozí „důkladné“ = 25 částí). Nechte appku otevřenou
+  se zapnutou obrazovkou. **Každá hotová část se hned uloží do telefonu.**
+- Když se čtení přeruší (chyba, zhasnutí obrazovky, zavření appky), tlačítko ukáže **⏯ Dokončit čtení (zbývá N)** –
+  pošlou se jen chybějící části, hotové se znovu neplatí. Při limitu API (429) appka sama počká a zpomalí.
+- Když spadne až výpočet modelu, přečtená data zůstanou – stačí **↻ Přepočítat**. Po pádu kvůli paměti
+  (starší iPhone) se příště počítá v úsporném režimu bez vektorizace celé kresby (vypnout jde i v Nastavení).
+- Chybové hlášky nezmizí samy. **Nastavení → Protokol chyb → 📤 Poslat / kopírovat** pošle záznam chyb
+  (čas, krok, zpráva, HTTP status, request id) e-mailem nebo zprávou – API klíč v něm není.
+
 ## Kontrola a oprava
 
 V záložce **Kontrola** je sken s vrstvami (zdi červeně, okna modře, dveře oranžově s pantem, kóty zeleně,
@@ -106,3 +117,6 @@ Kamera na počítači není potřeba – použijte *Z galerie / PDF*.
 - Jádro: `py/vykresy/` (scan, linework, reconstruct, dxfout); rozhraní pro appku `py/vykresy/api.py`.
   Při změně `.py` zvyšte `PY_VERSION` v `js/worker.js` a `VERSION` v `sw.js`.
 - Ikony: `python nastroje/vyrob_ikony.py`.
+- Testy čtení bez API v prohlížeči: `nastroje/test_cteni.html` (slučování výřezů), `nastroje/test_odolnost.html`
+  (429/529, výpadky, neplatný JSON, přerušení a navázání), `nastroje/test_tok.js` (celý tok se skutečným Pyodide –
+  spustit v otevřené appce, viz hlavička souboru).

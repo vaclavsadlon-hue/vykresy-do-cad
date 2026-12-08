@@ -3,7 +3,8 @@
 
 const App = (() => {
   const $ = (id) => document.getElementById(id);
-  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'max', paper: 'A3', testMode: false };
+  // výchozí čtení: 1 průchod + kontrola úplnosti (A3 = 25 částí); nejdetailnější (49 částí) trvá na telefonu desítky minut
+  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', paper: 'A3', testMode: false, vector: 'auto', settingsVer: 2 };
   let settings = { ...DEF };
   let project = null;       // {id, name, created, updated, sheet:{w,h,dpi,paper_mm,source}, ai, usage, result}
   let lastExport = null;    // {dxf, png, txt, name}
@@ -13,8 +14,16 @@ const App = (() => {
 
   /* ---------------- nastavení ---------------- */
   function loadSettings() {
-    try { settings = { ...DEF, ...JSON.parse(localStorage.getItem('vykresy.settings') || '{}') }; } catch (e) { settings = { ...DEF }; }
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('vykresy.settings') || '{}') || {}; } catch (e) { saved = {}; }
+    settings = { ...DEF, ...saved };
+    if (!saved.settingsVer) {                 // dřívější výchozí „nejdetailnější“ (49 částí) → nový výchozí režim
+      if (saved.depth === 'max') { settings.depth = DEF.depth; settingsMigrated = true; }
+      settings.settingsVer = DEF.settingsVer;
+      saveSettings();
+    }
   }
+  let settingsMigrated = false;
   function saveSettings() { try { localStorage.setItem('vykresy.settings', JSON.stringify(settings)); } catch (e) { /* nic */ } }
 
   /* ---------------- UI pomocné ---------------- */
@@ -32,7 +41,7 @@ const App = (() => {
   let busyOff = null;
   function busy(text, cancelable) {
     $('busy').hidden = false; $('busyText').textContent = text; $('busyProg').hidden = true;
-    $('busyCancel').hidden = !cancelable;
+    $('busyCancel').hidden = !cancelable; $('busyText').style.whiteSpace = '';
     if (!busyOff) busyOff = PY.onProgress((p) => {
       if (['init', 'composite'].includes(p.stage)) return;
       if (p.text) $('busyText').textContent = p.text;
@@ -48,10 +57,13 @@ const App = (() => {
     const t = $('toast'); t.textContent = text; t.hidden = false;
     clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms);
   }
-  function error(e) {
+  /** chyba: dialog, který zavře uživatel (Kopírovat / Sdílet), a záznam do protokolu chyb */
+  function error(e, step, title) {
     console.error(e);
     idle();
-    toast('⚠ ' + (e && e.message ? e.message : String(e)), 7000);
+    const mem = PY.isMemoryError(e) || (e && e.crashed);
+    ErrLog.report(step || 'aplikace', e, { title: title || 'Něco se nepovedlo',
+      hint: mem ? 'Výpočetní jádro spadlo – nejspíš došla paměť telefonu. Zavřete ostatní aplikace a panely prohlížeče a zkuste to znovu.' : '' });
   }
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const safeName = (s) => (String(s || 'vykres').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'vykres');
@@ -144,7 +156,8 @@ const App = (() => {
     const now = Date.now();
     const base = (srcName || '').replace(/\.[^.]+$/, '');
     project = { id: newId(), name: base && !/^(image|img|photo|foto|IMG_\d+)/i.test(base) ? base : 'Výkres ' + new Date(now).toLocaleDateString('cs-CZ'),
-      created: now, updated: now, sheet: info, ai: null, usage: null, result: null };
+      created: now, updated: now, sheet: info, ai: null, usage: null, result: null, read: null };
+    sheetGen = PY.generation;
     lastExport = null;
     await loadPreview();
     busy('Ukládám projekt…');
@@ -167,10 +180,17 @@ const App = (() => {
     project.thumb = t.toDataURL('image/jpeg', 0.7);
   }
 
-  async function saveProject() {
-    if (!project) return;
-    project.updated = Date.now();
-    try { await Store.put(project); } catch (e) { toast('Projekt se nepodařilo uložit: ' + e.message); }
+  let saveChain = Promise.resolve();
+  /** uloží projekt (zápisy jdou po sobě – průběžné ukládání částí čtení běží souběžně) */
+  function saveProject() {
+    if (!project) return Promise.resolve();
+    const p = project;
+    saveChain = saveChain.then(async () => {
+      p.updated = Date.now();
+      try { await Store.put(p); }
+      catch (e) { ErrLog.add('ukládání projektu', e); toast('Projekt se nepodařilo uložit: ' + e.message, 7000); }
+    });
+    return saveChain;
   }
 
   async function openProject(id) {
@@ -182,46 +202,164 @@ const App = (() => {
       const buf = new Uint8Array(await p.sheetPng.arrayBuffer());
       const info = await PY.call('set_sheet', { encoded: true, dpi: p.sheet.dpi, paper_mm: p.sheet.paper_mm, source: p.sheet.source }, buf);
       project = p; project.sheet = { ...p.sheet, ...info, source: p.sheet.source };
+      sheetGen = PY.generation;
       lastExport = null;
       await loadPreview();
-      if (project.ai) await reconstruct(false);
+      show('review');
+      if (project.ai) {
+        try { await reconstruct(false); }
+        catch (e) { renderReview(); error(e, 'rekonstrukce', 'Výpočet modelu selhal – přečtená data zůstala, zkuste „↻ Přepočítat“'); return; }
+      }
       idle();
       renderReview();
-      show('review');
-    } catch (e) { error(e); }
+      return true;
+    } catch (e) { error(e, 'otevření projektu'); }
   }
 
-  /* ---------------- čtení a rekonstrukce ---------------- */
-  async function readDrawing() {
+  /* ---------------- čtení a rekonstrukce ----------------
+     Každá přečtená část se hned uloží do projektu (IndexedDB, project.read.parts). Po pádu, zavření appky
+     nebo chybě jde čtení dokončit – pošlou se jen chybějící části. project.ai se uloží PŘED rekonstrukcí. */
+  const READ_KEYS = ['model', 'effort', 'tiles', 'depth'];
+  function readState() {
+    const st = project && project.read;
+    if (!st || !st.cfg) return null;
+    let jobs = [];
+    try { jobs = AI.plan(project.sheet, st.cfg).jobs; } catch (e) { return null; }
+    const keys = jobs.map(AI.jobKey);
+    const done = keys.filter(k => st.parts && st.parts[k]).length;
+    return { st, total: keys.length, done, left: keys.length - done, resumable: st.sig === AI.planSig(project.sheet, st.cfg) && keys.length - done > 0 };
+  }
+
+  let readSeq = 0;
+  async function readDrawing(mode) {
     if (!project) return toast('Nejdřív naskenujte výkres.');
     if (!settings.testMode && !settings.apiKey) { show('settings'); return toast('Zadejte API klíč Anthropic (nebo zapněte testovací režim).', 6000); }
-    const readCfg = { ...settings, maxImage: 2400 };
-    if (!settings.testMode) {
-      const est = AI.estimate(project.sheet, readCfg);
-      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\nBěhem čtení nechte aplikaci otevřenou na obrazovce. Spustit?`)) return;
+    const rs = settings.testMode ? null : readState();
+    let resume = false;
+    if (rs && rs.resumable && mode !== 'new') {
+      if (mode === 'resume') resume = true;
+      else if (confirm(`Rozpracované čtení: hotovo ${rs.done} z ${rs.total} částí, zbývá ${rs.left}.\n\nOK = DOKONČIT (zaplatí se jen chybějící části)\nZrušit = další možnosti`)) resume = true;
+      else if (!confirm('Přečíst celý výkres ZNOVU od začátku? Uložené části se zahodí a zaplatí se znovu všechny.')) return;
+    } else if (project.ai && mode !== 'new' && !settings.testMode && !confirm('Výkres už je přečtený. Přečíst ho celý znovu (znovu se zaplatí)?')) return;
+    const cfg = resume ? { ...settings, ...rs.st.cfg, apiKey: settings.apiKey }
+      : { ...settings, maxImage: 2400 };
+    if (!settings.testMode && !resume) {
+      const est = AI.estimate(project.sheet, cfg);
+      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\nBěhem čtení nechte aplikaci otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – když se čtení přeruší, dá se dokončit bez placení znovu. Spustit?`)) return;
     }
+    if (!settings.testMode && !resume) {
+      const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
+      project.read = { sig: AI.planSig(project.sheet, c), cfg: c, started: Date.now(), updated: Date.now(), parts: {}, failed: {}, finished: false };
+      await saveProject();
+    }
+    const st = project.read;
+    const my = ++readSeq;
     abortCtl = new AbortController();
-    busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : 'Claude čte výkres…', !settings.testMode);
-    let wake = null;                                   // čtení trvá desítky minut → nezhasínat obrazovku
-    try { if (!settings.testMode && navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* nic */ }
+    busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? 'Navazuji na rozpracované čtení…' : 'Claude čte výkres…', !settings.testMode);
+    $('busyNote').hidden = settings.testMode;
+    let wake = null, wentHidden = false;
+    const lock = async () => { try { if (!settings.testMode && navigator.wakeLock && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* jen pomoc */ } };
+    const onVis = () => {
+      if (my !== readSeq || !abortCtl) return;
+      if (document.visibilityState === 'hidden') { wentHidden = true; ErrLog.note('čtení', 'aplikace přešla na pozadí / zhasla obrazovka během čtení'); }
+      else {
+        lock();
+        if (wentHidden) toast('Vítejte zpět – čtení pokračuje. Části přerušené na pozadí se pošlou znovu. Nechte appku otevřenou.', 7000);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    await lock();
+    ErrLog.begin('čtení', { project: project.id });
     try {
       const r = settings.testMode
         ? await AI.fake(project.sheet)
-        : await AI.analyze(project.sheet, readCfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal);
+        : await AI.analyze(project.sheet, cfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal, {
+          saved: st.parts,
+          onPart: async (k, rec) => { st.parts[k] = rec; delete st.failed[k]; st.updated = Date.now(); await saveProject(); },
+          onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts }); },
+          onEvent: (type, info) => {
+            if (type === 'rate_limit') ErrLog.note('čtení', `limit API (${info.status || '?'}) u části ${info.key}: čekám ${info.wait_s} s, souběh ${info.was} → ${info.limit}`, { status: info.status, request_id: ErrLog.describe(info.error).request_id });
+            else if (type === 'retry') ErrLog.note('čtení', `dočasná chyba u části ${info.key} (${ErrLog.describe(info.error).message}) – opakuji za ${info.wait_s} s`, { status: info.status });
+            else if (type === 'save_failed') ErrLog.add('ukládání části', { message: info.message }, { part: info.key });
+          },
+        });
+      // 1) výsledek čtení uložit hned – rekonstrukce může spadnout, zaplacené čtení zůstane
       project.ai = r.result; project.usage = r.usage;
-      await reconstruct(true);
+      if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); }
+      project.result = null;
+      await saveProject();
+      ErrLog.end();
+      // 2) rekonstrukce zvlášť
+      try { await reconstruct(true); }
+      catch (e) {
+        idle(); renderReview();
+        ErrLog.report('rekonstrukce', e, {
+          title: 'Čtení je uložené, ale výpočet modelu selhal',
+          hint: 'Přečtená data zůstala v projektu. Zkuste „↻ Přepočítat“ – Claude se znovu neplatí.' + (PY.isMemoryError(e) || e.crashed ? ' Příčinou byl nejspíš nedostatek paměti – přepočet poběží v úsporném režimu.' : ''),
+          actions: [{ label: '↻ Přepočítat', primary: true, run: recalc }],
+        });
+        return;
+      }
       idle();
       renderReview();
       const w = project.result.warnings.filter(x => x.level !== 'info').length;
-      toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
+      const miss = r.failedKeys && r.failedKeys.length;
+      if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
+        hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: '⏯ Dočíst chybějící části', primary: true, run: () => readDrawing('resume') }] });
+      else toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
     } catch (e) {
-      if (abortCtl && abortCtl.signal.aborted) { idle(); toast('Čtení zrušeno.'); } else error(e);
-    } finally { abortCtl = null; if (wake) wake.release().catch(() => {}); }
+      ErrLog.end();
+      idle(); renderReview();
+      const rs2 = readState();
+      const kept = rs2 && rs2.done ? `Hotové části (${rs2.done} z ${rs2.total}) jsou uložené v telefonu. ` : '';
+      if (abortCtl && abortCtl.signal.aborted) {
+        ErrLog.note('čtení', 'čtení zrušeno uživatelem');
+        toast(`Čtení přerušeno. ${kept}${kept ? 'Dokončíte ho tlačítkem „Dokončit čtení“.' : ''}`, 7000);
+      } else {
+        ErrLog.report('čtení', e, {
+          title: 'Čtení se nedokončilo',
+          hint: kept ? kept + 'Tlačítkem „Dokončit čtení“ navážete – zaplatí se jen chybějící části.' : 'Nic se nepřečetlo. Zkontrolujte internet a API klíč a zkuste to znovu.',
+          actions: rs2 && rs2.resumable && rs2.done ? [{ label: '⏯ Dokončit čtení', primary: true, run: () => readDrawing('resume') }] : [],
+        });
+      }
+    } finally {
+      document.removeEventListener('visibilitychange', onVis);
+      $('busyNote').hidden = true;
+      abortCtl = null; if (wake) wake.release().catch(() => {});
+    }
   }
 
+  /** list v jádře: po restartu jádra (pád, nedostatek paměti) ho nahrát znovu z projektu */
+  let sheetGen = -1;
+  async function ensureSheet() {
+    await PY.start();
+    if (sheetGen === PY.generation) return;
+    busy('Nahrávám list do výpočetního jádra…');
+    const buf = new Uint8Array(await project.sheetPng.arrayBuffer());
+    await PY.call('set_sheet', { encoded: true, dpi: project.sheet.dpi, paper_mm: project.sheet.paper_mm, source: project.sheet.source }, buf);
+    sheetGen = PY.generation;
+  }
+
+  const LOWMEM_WARN = 'Úsporný režim: celá kresba se kvůli paměti telefonu NEpřevedla na vektory (v DXF jsou zdi, otvory, kóty, texty a šrafy ze čtení a sken jako podklad). Plnou vektorizaci spusťte na počítači nebo v Nastavení → Vektorizace.';
   async function reconstruct(save = true) {
+    await ensureSheet();
     busy('Přichytávám na čáry a počítám z kót…');
-    const res = await PY.call('reconstruct', { ai: project.ai });
+    const full = settings.vector !== 'off' && !project.lowMem;
+    ErrLog.begin('rekonstrukce', { project: project.id, extra: { vectorize: full, px: project.sheet.w * project.sheet.h } });
+    let res;
+    try {
+      try { res = await PY.call('reconstruct', { ai: project.ai, options: { vectorize: full } }); }
+      catch (e) {
+        if (!full || !(e.crashed || PY.isMemoryError(e))) throw e;
+        // nedostatek paměti / pád jádra při vektorizaci → znovu bez vektorizace celé kresby
+        ErrLog.add('rekonstrukce', e, { vectorize: true, fallback: 'bez vektorizace' });
+        project.lowMem = true;
+        await ensureSheet();
+        busy('Málo paměti – počítám znovu v úsporném režimu…');
+        res = await PY.call('reconstruct', { ai: project.ai, options: { vectorize: false } });
+      }
+    } finally { ErrLog.end(); }
+    if (!full || project.lowMem) res.warnings.unshift({ level: 'warn', text: LOWMEM_WARN });
     project.result = res;
     lastExport = null; dirty = false;
     let segs = null;
@@ -231,7 +369,8 @@ const App = (() => {
   }
 
   async function recalc() {
-    try { await reconstruct(true); idle(); renderReview(); toast('Přepočítáno.'); } catch (e) { error(e); }
+    try { await reconstruct(true); idle(); renderReview(); toast('Přepočítáno.'); }
+    catch (e) { error(e, 'rekonstrukce', 'Přepočet selhal'); renderReview(); }
   }
 
   /* ---------------- kontrola ---------------- */
@@ -239,7 +378,9 @@ const App = (() => {
 
   function renderReview() {
     $('projName').value = project ? project.name : '';
-    $('btnRead').textContent = project && project.ai ? '🔍 Přečíst znovu' : '🔍 Přečíst výkres';
+    const rs = project ? readState() : null;
+    $('btnRead').textContent = rs && rs.resumable ? (rs.st.finished === false && project.ai ? `⏯ Dočíst chybějící části (${rs.left})` : `⏯ Dokončit čtení (zbývá ${rs.left} z ${rs.total})`)
+      : project && project.ai ? '🔍 Přečíst znovu' : '🔍 Přečíst výkres';
     $('btnRecalc').disabled = !(project && project.ai); $('btnRecalc').classList.toggle('primary', dirty);
     const ai = project && project.ai, res = project && project.result;
     const info = [];
@@ -328,7 +469,7 @@ const App = (() => {
   /* ---------------- export ---------------- */
   async function buildExport() {
     if (!project || !project.result) throw new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).');
-    if (dirty) await reconstruct(true);
+    if (dirty || !PY.isReady || sheetGen !== PY.generation) await reconstruct(true);   // po restartu jádra je model pryč
     if (lastExport && lastExport.name === safeName(project.name)) return lastExport;
     const name = safeName(project.name);
     busy('Zapisuji DXF…');
@@ -366,7 +507,7 @@ const App = (() => {
   function exportFresh() { return lastExport && !dirty && lastExport.name === safeName(project.name); }
   function prepareExport() {
     if (!project || !project.result || exportFresh() || preparing) return preparing;
-    preparing = buildExport().catch(e => { error(e); return null; }).finally(() => { preparing = null; });
+    preparing = buildExport().catch(e => { error(e, 'export'); return null; }).finally(() => { preparing = null; });
     return preparing;
   }
 
@@ -412,7 +553,7 @@ const App = (() => {
     for (const f of [ex.dxf, ex.png, ex.txt]) Img.download(f, f.name);
     toast('Soubory staženy.');
   }
-  async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); } catch (e) { error(e); } }
+  async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); } catch (e) { error(e, 'export'); } }
 
   async function backup() {
     try {
@@ -434,7 +575,7 @@ const App = (() => {
     el.innerHTML = '';
     for (const p of list) {
       const d = document.createElement('div'); d.className = 'proj';
-      d.innerHTML = `<img src="${p.thumb || ''}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.hasAi ? ` · ${p.warnings} upozornění` : ' · nepřečteno'}</span></div><button class="del" title="Smazat projekt">🗑</button>`;
+      d.innerHTML = `<img src="${p.thumb || ''}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.reading ? ' · čtení nedokončeno' : p.hasAi ? ` · ${p.warnings ?? '?'} upozornění` : ' · nepřečteno'}</span></div><button class="del" title="Smazat projekt">🗑</button>`;
       d.addEventListener('click', () => openProject(p.id));
       d.querySelector('.del').addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -499,7 +640,7 @@ const App = (() => {
       try { const r = await fetch('tests/data/foto.jpg'); const b = await r.blob(); fromPhotoFile(new File([b], 'foto.jpg', { type: 'image/jpeg' }), 'Testovací fotka'); }
       catch (e) { error(e); }
     });
-    $('btnRead').addEventListener('click', readDrawing);
+    $('btnRead').addEventListener('click', () => readDrawing());
     $('btnRecalc').addEventListener('click', recalc);
     $('busyCancel').addEventListener('click', () => abortCtl && abortCtl.abort());
     $('projName').addEventListener('change', (e) => { if (project) { project.name = e.target.value.trim() || project.name; lastExport = null; saveProject(); } });
@@ -518,7 +659,7 @@ const App = (() => {
       const el = $(id); el[prop] = settings[key];
       el.addEventListener('change', () => { settings[key] = prop === 'checked' ? el.checked : el.value.trim(); saveSettings(); });
     };
-    bindSet('setKey', 'apiKey'); bindSet('setModel', 'model'); bindSet('setEffort', 'effort'); bindSet('setTiles', 'tiles'); bindSet('setDepth', 'depth'); bindSet('setTest', 'testMode', 'checked');
+    bindSet('setKey', 'apiKey'); bindSet('setModel', 'model'); bindSet('setEffort', 'effort'); bindSet('setTiles', 'tiles'); bindSet('setDepth', 'depth'); bindSet('setTest', 'testMode', 'checked'); bindSet('setVector', 'vector');
     estimateFn = () => {
       const sh = project ? project.sheet : { w: 4961, h: 3508, dpi: 300 };       // bez projektu: A3 při 300 DPI
       $('estInfo').textContent = `Odhad pro ${project ? 'aktuální list' : 'list A3 (300 DPI)'}: ${AI.describeEstimate(AI.estimate(sh, { ...settings, maxImage: 2400 }))}.`;
@@ -536,6 +677,25 @@ const App = (() => {
     });
   }
 
+  /** aplikace se minule ukončila uprostřed kroku (pád / nedostatek paměti / zavření) → říct to a nabídnout pokračování */
+  async function afterCrash() {
+    const r = ErrLog.interrupted();
+    if (!r) return;
+    let p = null;
+    try { p = r.project ? await Store.get(r.project) : null; } catch (e) { p = null; }
+    if (r.step === 'čtení') {
+      const n = p && p.read && p.read.parts ? Object.keys(p.read.parts).length : 0;
+      ErrLog.dialog({ title: 'Čtení bylo přerušeno', message: `Aplikace se během čtení zavřela nebo ji telefon ukončil${p ? ` (projekt „${p.name}“)` : ''}.`,
+        hint: n ? `${n} hotových částí je uložených – při dokončení se zaplatí jen chybějící.` : 'Žádná část se nestihla uložit.',
+        actions: p && n ? [{ label: '⏯ Otevřít a dokončit čtení', primary: true, run: async () => { if (await openProject(p.id)) readDrawing('resume'); } }] : [] });
+    } else if (r.step === 'rekonstrukce') {
+      if (p) { p.lowMem = true; try { await Store.put(p); } catch (e) { /* nic */ } }
+      ErrLog.dialog({ title: 'Výpočet modelu minule spadl', message: 'Aplikace se při výpočtu modelu ukončila – na iPhonu je příčinou téměř vždy nedostatek paměti (velká fotka, vektorizace celé kresby).',
+        hint: 'Přečtená data jsou uložená. Výpočet teď poběží v úsporném režimu (bez vektorizace celé kresby).',
+        actions: p ? [{ label: 'Otevřít projekt', primary: true, run: () => openProject(p.id) }] : [] });
+    }
+  }
+
   function init() {
     loadSettings();
     Corners.bind(); Sweep.bind(); Multi.bind(); Review.init();
@@ -543,6 +703,8 @@ const App = (() => {
     show('home');
     startCore();
     Store.persist();
+    afterCrash();
+    if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení.', 8000);
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
     }
@@ -551,7 +713,7 @@ const App = (() => {
   return {
     init, show, busy, idle, progress, toast, error, saveSettings,
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, readDrawing, reconstruct },
+    _debug: { buildExport, readDrawing, reconstruct, recalc, onSheet, openProject, readState, afterCrash, saveProject },
   };
 })();
 

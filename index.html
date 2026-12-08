@@ -203,9 +203,22 @@
         <select id="setTiles"><option value="auto" selected>automaticky (A3 = 12 výřezů, A4 = 6)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option><option value="12">12</option><option value="16">16</option></select>
       </label>
       <label class="field">Způsob čtení
-        <select id="setDepth"><option value="max" selected>nejdetailnější – 3 zaměřené průchody + kontrola úplnosti</option><option value="check">důkladné – 1 průchod + kontrola úplnosti</option><option value="fast">rychlé – 1 průchod</option></select>
+        <select id="setDepth"><option value="check" selected>důkladné – 1 průchod + kontrola úplnosti (doporučeno)</option><option value="max">nejdetailnější – 3 zaměřené průchody + kontrola (asi o třetinu déle)</option><option value="fast">rychlé – 1 průchod</option></select>
       </label>
       <p id="estInfo" class="muted small"></p>
+      <label class="field">Vektorizace celé kresby (rekonstrukce)
+        <select id="setVector"><option value="auto" selected>zapnutá (při nedostatku paměti se sama vypne)</option><option value="off">vypnutá – méně paměti a rychlejší (starší telefony)</option></select>
+      </label>
+    </div>
+    <div class="card">
+      <b>Protokol chyb</b>
+      <p id="errLogInfo" class="small muted"></p>
+      <div class="row">
+        <button id="btnErrShow" class="btn" disabled>Zobrazit</button>
+        <button id="btnErrShare" class="btn" disabled>📤 Poslat / kopírovat</button>
+        <button id="btnErrClear" class="btn" disabled>Smazat</button>
+      </div>
+      <pre id="errLogText" class="proto" hidden></pre>
     </div>
     <div class="card">
       <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
@@ -241,21 +254,36 @@
     <div class="spinner"></div>
     <div id="busyText">Pracuji…</div>
     <progress id="busyProg" max="1" hidden></progress>
+    <p id="busyNote" class="small muted" hidden>Nechte appku otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – po přerušení jde čtení dokončit bez placení znovu.</p>
     <button id="busyCancel" class="btn small" hidden>Zrušit</button>
   </div>
 </div>
 <div id="toast" class="toast" hidden></div>
+<div id="errDlg" class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="errTitle" hidden>
+  <div class="dlgbox">
+    <h3 id="errTitle">Chyba</h3>
+    <p id="errMsg"></p>
+    <p id="errHint" class="small" hidden></p>
+    <details id="errDetailBox" hidden><summary class="small muted">Podrobnosti</summary><pre id="errDetail" class="proto"></pre></details>
+    <div id="errActions" class="row"></div>
+    <div class="row">
+      <button id="errCopy" class="btn">📋 Kopírovat / Sdílet</button>
+      <button id="errClose" class="btn">Zavřít</button>
+    </div>
+  </div>
+</div>
 
-<script src="js/pyrt.js"></script>
+<script src="js/errlog.js?v=1"></script>
+<script src="js/pyrt.js?v=5"></script>
 <script src="js/img.js"></script>
-<script src="js/store.js"></script>
-<script src="js/ai.js?v=4"></script>
+<script src="js/store.js?v=2"></script>
+<script src="js/ai.js?v=5"></script>
 <script src="js/corners.js"></script>
 <script src="js/diag.js?v=3"></script>
 <script src="js/flow.js?v=3"></script>
 <script src="js/sweep.js?v=3"></script>
 <script src="js/multishot.js?v=3"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=4"></script>
+<script src="js/app.js?v=5"></script>
 </body>
 </html>

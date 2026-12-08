@@ -30,7 +30,7 @@ const Store = (() => {
   async function list() {
     const all = await tx('readonly', st => st.getAll());
     return (all || []).map(p => ({ id: p.id, name: p.name, updated: p.updated, thumb: p.thumb, source: p.source,
-      hasAi: !!p.ai, warnings: p.result ? p.result.warnings.length : null }))
+      hasAi: !!p.ai, reading: !!(p.read && p.read.parts && Object.keys(p.read.parts).length && !p.read.finished && !p.ai), warnings: p.result ? p.result.warnings.length : null }))
       .sort((a, b) => b.updated - a.updated);
   }
   async function persist() {

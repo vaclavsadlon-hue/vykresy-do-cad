@@ -376,9 +376,10 @@ ${TEMPLATE}`;
     if (A && e instanceof A.AuthenticationError) return 'Neplatný API klíč (401). Zkontrolujte klíč v Nastavení.';
     if (A && e instanceof A.PermissionDeniedError) return 'Klíč nemá oprávnění k tomuto modelu (403).';
     if (A && e instanceof A.NotFoundError) return 'Model nenalezen (404) – zkontrolujte model v Nastavení.';
-    if (A && e instanceof A.RateLimitError) return 'Překročen limit požadavků (429). Zkuste to za chvíli znovu.';
+    if ((A && e instanceof A.RateLimitError) || (e && e.status === 429)) return 'Překročen limit API (429) ani po opakovaném čekání. Hotové části jsou uložené – za pár minut dejte „Dokončit čtení“.';
+    if (e && e.status === 529) return 'Servery Claude jsou přetížené (529) ani po opakovaném čekání. Hotové části jsou uložené – za chvíli dejte „Dokončit čtení“.';
     if (A && e instanceof A.BadRequestError) return 'Chybný požadavek (400): ' + (e.message || '');
-    if (A && e instanceof A.APIConnectionError) return 'Nelze se spojit se serverem Anthropic – zkontrolujte internet.';
+    if ((A && e instanceof A.APIConnectionError) || transientKind(e) === 'net') return 'Spojení se serverem Anthropic se přerušilo (internet, appka na pozadí nebo zhasnutá obrazovka): ' + (e.message || '');
     if (A && e instanceof A.APIError) return `Chyba API (${e.status || '?'}): ${e.message}`;
     return e && e.message ? e.message : String(e);
   }
@@ -854,88 +855,207 @@ ${TEMPLATE}`;
     return `${head}${where}\n${PASSES[j.pass].focus}\n${keysTxt}`;
   }
 
+  /* ---------- odolnost: dočasné chyby, limity API, viditelnost ---------- */
+  const hdr = (e, k) => { try { const h = e && (e.headers || (e.response && e.response.headers)); return h ? (typeof h.get === 'function' ? h.get(k) : h[k]) : null; } catch (x) { return null; } };
+  const apiType = (e) => (e && e.error && ((e.error.error && e.error.error.type) || e.error.type)) || '';
+  /** 'rate' = limit / přetížení (počkat, snížit souběh), 'net' = dočasná síťová / serverová chyba, null = neopakovat */
+  function transientKind(e) {
+    if (!e || e.fatal || e.name === 'AbortError') return null;
+    const st = e.status, t = apiType(e), m = String(e.message || '');
+    if (st === 429 || st === 529 || /rate_limit|overloaded/.test(t) || /\b(429|529)\b|overloaded|rate.?limit/i.test(m)) return 'rate';
+    if ([408, 409, 500, 502, 503, 504].includes(st) || t === 'api_error') return 'net';
+    if (/APIConnection|ConnectionError|Timeout/i.test(e.name || (e.constructor && e.constructor.name) || '')) return 'net';
+    if (e.name === 'TypeError' && /load failed|failed to fetch|network|fetch/i.test(m)) return 'net';
+    if (/network|load failed|failed to fetch|connection (error|reset|closed)|timed? ?out|socket|ECONN|stream (ended|closed)|premature/i.test(m)) return 'net';
+    return null;
+  }
+  /** jak dlouho počkat (ms): podle retry-after z API, jinak exponenciálně */
+  function retryDelay(e, attempt, kind) {
+    const ms = parseFloat(hdr(e, 'retry-after-ms'));
+    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, 180000);
+    const s = parseFloat(hdr(e, 'retry-after'));
+    if (Number.isFinite(s) && s >= 0) return Math.min(Math.max(s, 1) * 1000, 180000);
+    const base = kind === 'rate' ? 15000 : 4000;
+    return Math.min(base * Math.pow(2, attempt) * (0.85 + Math.random() * 0.3), kind === 'rate' ? 120000 : 60000);
+  }
+  const abortErr = () => new DOMException('Zrušeno', 'AbortError');
+  function sleep(ms, signal) {
+    return new Promise((res, rej) => {
+      if (signal && signal.aborted) return rej(abortErr());
+      const t = setTimeout(() => { if (signal) signal.removeEventListener('abort', on); res(); }, ms);
+      const on = () => { clearTimeout(t); rej(abortErr()); };
+      if (signal) signal.addEventListener('abort', on, { once: true });
+    });
+  }
+  const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  /** počká, až bude aplikace znovu na obrazovce (na pozadí iPhone síť přeruší) */
+  function waitVisible(signal) {
+    if (pageVisible()) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const done = () => { if (pageVisible()) { document.removeEventListener('visibilitychange', done); if (signal) signal.removeEventListener('abort', ab); res(); } };
+      const ab = () => { document.removeEventListener('visibilitychange', done); rej(abortErr()); };
+      document.addEventListener('visibilitychange', done);
+      if (signal) signal.addEventListener('abort', ab, { once: true });
+    });
+  }
+
+  /** klíč části čtení (stejný pro stejný plán) a podpis plánu (když se liší, uložené části nejde použít) */
+  const jobKey = (j) => `${j.pass}:${j.ti}`;
+  function planSig(sheet, cfg) {
+    return [Math.round(sheet.w), Math.round(sheet.h), Math.round(sheet.dpi || 300), cfg.tiles || 'auto', cfg.depth || 'max', cfg.maxImage || 2400].join('|');
+  }
+
   /**
    * Přečte celý list. sheet = {w, h, dpi}. Obrázky výřezů dodá Python (api.tile_jpeg).
-   * hooks (pro testy): { call(job, imageInfo, userText) → {data|text, usage, model}, tileImage(tile) → {b64, x, y, scale, out_w, out_h} }
+   * hooks:
+   *   call(job, imageInfo, userText) → {data|text, usage, model}   (testy: místo Claude)
+   *   tileImage(tile, maxSide) → {b64, x, y, scale, out_w, out_h}  (testy: místo Pythonu)
+   *   saved: {klíč: {data, usage, model}} – už přečtené části (navázání po pádu); znovu se neposílají
+   *   onPart(klíč, {data, usage, model}) – po každé úspěšné části (aplikace ji hned uloží)
+   *   onFail(klíč, chyba, info) / onEvent(typ, info) – chyby a události (čekání na limit, snížení souběhu)
+   *   concurrency (výchozí 3), maxAttempts (výchozí 6), sleep(ms, signal) (testy: bez čekání),
+   *   ignoreVisibility (testy: nečekat na návrat appky na obrazovku)
    */
   async function analyze(sheet, cfg, onProgress, signal, hooks = {}) {
     const W = sheet.w, H = sheet.h;
     const { jobs, tiles } = plan(sheet, cfg);
     const est = estimate(sheet, cfg);
     const t0 = Date.now();
+    const zz = hooks.sleep || sleep;
+    const ev = (type, info) => { try { if (hooks.onEvent) hooks.onEvent(type, info); } catch (x) { /* nic */ } };
     let A = null, client = null;
     if (!hooks.call) {
       A = await loadSdk();
-      client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 3 });
+      // opakování řídí analyze (čekání podle retry-after, snížení souběhu, čekání na návrat appky na obrazovku)
+      client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 0, timeout: 15 * 60 * 1000 });
     }
     const maxSide = cfg.maxImage || 2400;
     const imgCache = new Map();
     const tileImage = async (tile) => {
       const key = `${Math.round(tile.x)},${Math.round(tile.y)},${Math.round(tile.w)},${Math.round(tile.h)}`;
-      if (!imgCache.has(key)) imgCache.set(key, (async () => {
-        if (hooks.tileImage) return hooks.tileImage(tile, maxSide);
-        const r = await PY.call('tile_jpeg', { x: tile.x, y: tile.y, w: tile.w, h: tile.h, max_side: maxSide, quality: 88 });
-        const b64 = await Img.blobToBase64(new Blob([r._bin], { type: 'image/jpeg' }));
-        return { b64, x: r.x, y: r.y, w: r.w, h: r.h, scale: r.scale, out_w: r.out_w, out_h: r.out_h };
-      })());
+      if (!imgCache.has(key)) {
+        const p = (async () => {
+          if (hooks.tileImage) return hooks.tileImage(tile, maxSide);
+          const r = await PY.call('tile_jpeg', { x: tile.x, y: tile.y, w: tile.w, h: tile.h, max_side: maxSide, quality: 88 });
+          const b64 = await Img.blobToBase64(new Blob([r._bin], { type: 'image/jpeg' }));
+          return { b64, x: r.x, y: r.y, w: r.w, h: r.h, scale: r.scale, out_w: r.out_w, out_h: r.out_h };
+        })();
+        imgCache.set(key, p);
+        p.catch(() => imgCache.delete(key));                // chyba (např. restart jádra) → příště znovu
+      }
       return imgCache.get(key);
     };
 
     const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
-    let done = 0, modelUsed = cfg.model, fatal = null;
+    const addUsage = (u) => {
+      if (!u) return;
+      usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0;
+      usage.cache_read += u.cache_read || 0; usage.cache_write += u.cache_write || 0;
+    };
+    let done = 0, doneNew = 0, modelUsed = cfg.model, fatal = null, calls = 0;
+    let limit = Math.max(1, hooks.concurrency || cfg.concurrency || 3);
+    let pauseUntil = 0, waitNote = '';
+    const maxAttempts = hooks.maxAttempts || 6;
     const results = new Array(jobs.length);
+    const saved = hooks.saved || {};
+    let resumed = 0;
+    jobs.forEach((j, i) => {
+      const s = saved[jobKey(j)];
+      if (s && s.data) { results[i] = { ok: true, job: j, data: s.data, saved: true }; addUsage(s.usage); if (s.model) modelUsed = s.model; done++; resumed++; }
+    });
+    const tNew = Date.now();
     const report = (label) => {
       if (!onProgress) return;
-      const el = (Date.now() - t0) / 60000;
-      const left = done >= 2 ? el / done * (jobs.length - done) : est.minutes * (1 - done / jobs.length);
+      const left = jobs.length - done;
+      const perJob = doneNew >= 2 ? (Date.now() - tNew) / 60000 / doneNew : est.minutes / Math.max(1, jobs.length);
+      const min = left ? perJob * left : 0;
       const tok = Math.round((usage.input + usage.output + usage.cache_read) / 1000);
-      onProgress(done, jobs.length, `${label}\nHotovo ${done} z ${jobs.length} částí · ${tok} tis. tokenů · zbývá asi ${left < 1 ? 'méně než minuta' : Math.round(left) + ' min'}`);
+      const eta = !left ? '' : ` · zbývá asi ${min < 1 ? 'méně než minuta' : Math.round(min) + ' min'}`;
+      onProgress(done, jobs.length, `${label}\nHotovo ${done} z ${jobs.length} částí${resumed ? ` (${resumed} z dřívějška)` : ''} · ${tok} tis. tokenů${eta}${waitNote ? '\n' + waitNote : ''}`);
     };
-    report(`Posílám výkres Claudovi – ${jobs.length} částí…`);
+    report(resumed ? `Navazuji na rozpracované čtení – zbývá ${jobs.length - resumed} z ${jobs.length} částí…` : `Posílám výkres Claudovi – ${jobs.length} částí…`);
 
     const runJob = async (i) => {
-      const j = jobs[i];
-      if (fatal) { results[i] = { ok: false, job: j, error: fatal }; done++; return; }
-      try {
-        const t = await tileImage(j.tile);
-        const text = jobText(j, t);
-        const r = hooks.call ? await hooks.call(j, t, text) : await callClaude(client, A, cfg, t.b64, text, signal);
-        const data = r.data ? toResult(r.data) : toResult(parseJson(r.text));
-        results[i] = { ok: true, job: j, data: transform(data, 1 / t.scale, t.x, t.y) };
-        const u = r.usage || {};
-        usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0;
-        usage.cache_read += u.cache_read || 0; usage.cache_write += u.cache_write || 0;
-        if (r.model) modelUsed = r.model;
-      } catch (e) {
-        if (signal && signal.aborted) throw e;
-        const u = e && e.usage;
-        if (u) { usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0; }
-        const msg = friendlyError(A, e);
-        if (isFatal(A, e)) fatal = msg;
-        results[i] = { ok: false, job: j, error: msg };
+      const j = jobs[i], key = jobKey(j);
+      if (fatal) { results[i] = { ok: false, job: j, error: fatal }; return; }
+      for (let attempt = 0; ; attempt++) {
+        if (signal && signal.aborted) throw abortErr();
+        for (let g = 0; Date.now() < pauseUntil && g < 400; g++) await zz(Math.min(1000, pauseUntil - Date.now()), signal);   // společná pauza po 429
+        if (!hooks.ignoreVisibility) await waitVisible(signal);
+        if (fatal) { results[i] = { ok: false, job: j, error: fatal }; return; }
+        try {
+          const t = await tileImage(j.tile);
+          const text = jobText(j, t);
+          calls++;
+          const r = hooks.call ? await hooks.call(j, t, text, signal) : await callClaude(client, A, cfg, t.b64, text, signal);
+          const data = transform(r.data ? toResult(r.data) : toResult(parseJson(r.text)), 1 / t.scale, t.x, t.y);
+          results[i] = { ok: true, job: j, data };
+          addUsage(r.usage);
+          if (r.model) modelUsed = r.model;
+          waitNote = '';
+          try { if (hooks.onPart) await hooks.onPart(key, { data, usage: r.usage || null, model: r.model || null }); } catch (x) { ev('save_failed', { key, message: x.message }); }
+          break;
+        } catch (e) {
+          if (signal && signal.aborted) throw e.name === 'AbortError' ? e : abortErr();
+          if (e && e.usage) addUsage(e.usage);
+          const kind = transientKind(e);
+          if (kind && attempt + 1 < maxAttempts) {
+            const wait = retryDelay(e, attempt, kind);
+            if (kind === 'rate') {
+              const was = limit;
+              limit = Math.max(1, limit - 1);
+              pauseUntil = Math.max(pauseUntil, Date.now() + wait);
+              waitNote = `⏳ Limit API (${e.status || 'přetížení'}) – čekám ${Math.round(wait / 1000)} s, souběh ${limit}`;
+              ev('rate_limit', { key, status: e.status, wait_s: Math.round(wait / 1000), limit, was, attempt: attempt + 1, error: e });
+            } else {
+              waitNote = `⏳ Výpadek spojení – zkouším znovu za ${Math.round(wait / 1000)} s`;
+              ev('retry', { key, status: e.status, wait_s: Math.round(wait / 1000), attempt: attempt + 1, error: e });
+            }
+            report(`${PASSES[j.pass].label} – ${j.tile.label}: opakuji (${attempt + 1}/${maxAttempts - 1})`);
+            if (kind !== 'rate') await zz(wait, signal);
+            continue;
+          }
+          const msg = friendlyError(A, e);
+          if (isFatal(A, e)) fatal = msg;
+          results[i] = { ok: false, job: j, error: msg };
+          try { if (hooks.onFail) hooks.onFail(key, e, { message: msg, attempts: attempt + 1 }); } catch (x) { /* nic */ }
+          break;
+        }
       }
-      done++;
+      done++; doneNew++;
       report(`${PASSES[j.pass].label[0].toUpperCase() + PASSES[j.pass].label.slice(1)} – ${j.tile.label}`);
     };
+    /** fronta s proměnným souběhem: pracovník s pořadím ≥ limit skončí (souběh se po 429 snižuje až na 1) */
     const pool = async (idx) => {
+      const todo = idx.filter(i => !results[i]);
       let next = 0;
-      await Promise.all(Array.from({ length: Math.min(3, idx.length) }, async () => {
-        while (next < idx.length) { if (signal && signal.aborted) throw new DOMException('Zrušeno', 'AbortError'); await runJob(idx[next++]); }
+      await Promise.all(Array.from({ length: Math.min(limit, todo.length) }, async (_, w) => {
+        while (next < todo.length && w < limit) {
+          if (signal && signal.aborted) throw abortErr();
+          await runJob(todo[next++]);
+        }
       }));
+      // pracovníci, kteří skončili kvůli snížení souběhu, nechali frontu ostatním – dokončit zbytek
+      while (next < todo.length) { if (signal && signal.aborted) throw abortErr(); await runJob(todo[next++]); }
     };
     const srcOf = (r) => ({ kind: r.job.pass === 'overview' ? 'overview' : r.job.pass === 'check' ? 'check' : 'tile', pass: r.job.pass, tile: r.job.tile, data: r.data });
 
     // 1. přehled + zaměřené průchody
     const idx1 = jobs.map((j, i) => j.phase === 1 ? i : -1).filter(i => i >= 0);
     await pool(idx1);
-    const ok1 = idx1.map(i => results[i]).filter(r => r.ok);
-    if (!ok1.length) throw new Error(idx1.map(i => results[i].error).find(Boolean) || 'Čtení selhalo.');
+    const ok1 = idx1.map(i => results[i]).filter(r => r && r.ok);
+    if (!ok1.length) {
+      const e = new Error(idx1.map(i => results[i] && results[i].error).find(Boolean) || 'Čtení selhalo.');
+      e.partial = true;
+      throw e;
+    }
     let merged = merge(ok1.map(srcOf), W, H);
 
     // 2. kontrola úplnosti (každý výřez se seznamem nalezeného)
     const idx2 = jobs.map((j, i) => j.phase === 2 ? i : -1).filter(i => i >= 0);
     if (idx2.length) {
       for (const i of idx2) {
+        if (results[i]) continue;
         const t = await tileImage(jobs[i].tile);
         jobs[i].found = foundList(merged, { ...t, x: t.x, y: t.y, w: t.w || jobs[i].tile.w, h: t.h || jobs[i].tile.h });
       }
@@ -949,18 +1069,20 @@ ${TEMPLATE}`;
     const failed = results.filter(r => r && !r.ok);
     if (failed.length) {
       const names = failed.map(r => `${PASSES[r.job.pass].label} (${r.job.tile.label})`);
-      merged.warnings.unshift(`${failed.length} z ${jobs.length} částí čtení se nepodařilo: ${names.slice(0, 6).join('; ')}${names.length > 6 ? ' …' : ''}. Chyba: ${failed[0].error}`);
+      merged.warnings.unshift(`${failed.length} z ${jobs.length} částí čtení se nepodařilo: ${names.slice(0, 6).join('; ')}${names.length > 6 ? ' …' : ''}. Chyba: ${failed[0].error}. Chybějící části jde dočíst tlačítkem „Dočíst“ (zaplatí se jen ony).`);
       for (const r of failed) {
         if (r.job.pass === 'overview') continue;
         const c = r.job.tile.core;
         merged.unreadable.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, what: `nepřečteno: ${PASSES[r.job.pass].label}`,
-          note: `část čtení selhala (${r.error}) – zkontrolujte tuto oblast nebo čtěte znovu` });
+          note: `část čtení selhala (${r.error}) – zkontrolujte tuto oblast nebo ji dočtěte` });
       }
     }
     const p = PRICES[cfg.model] || PRICES['claude-opus-5-5'];
     const usd = (usage.input * p[0] + usage.cache_write * p[0] * 1.25 + usage.output * p[1] + usage.cache_read * p[2]) / 1e6;
     return {
       result: merged,
+      failedKeys: failed.map(r => jobKey(r.job)),
+      calls, resumed,
       usage: { input: usage.input + usage.cache_read + usage.cache_write, output: usage.output, cache_read: usage.cache_read, model: modelUsed,
         requests: jobs.length, failed: failed.length, tiles: tiles.length, depth: cfg.depth || 'max', seconds: Math.round((Date.now() - t0) / 1000), usd },
     };
@@ -986,7 +1108,7 @@ ${TEMPLATE}`;
   }
 
   return {
-    analyze, fake, testKey, estimate, describeEstimate, plan, planTiles, transform, merge, foundList,
+    analyze, fake, testKey, estimate, describeEstimate, plan, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
     SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult,
     _geo: { clipPoly, clipSeg, clipPolyline, mergeDims, mergeSegs, mergeWalls },
   };

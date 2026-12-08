@@ -166,7 +166,7 @@
         }
         return { data: res, usage: { input_tokens: 3000 + Math.round(text.length / 3), output_tokens: 5000, cache_read: 4500 }, model: 'simulace' };
       };
-      return { call, tileImage, calls };
+      return { call, tileImage, calls, sleep: async () => {}, ignoreVisibility: true };          // opakování po 529 bez skutečného čekání
     }
 
     /* ---------- porovnání s pravdou ---------- */
@@ -290,7 +290,7 @@
     const simF = makeSim({ seed: 5 });
     let nF = 0;
     const errF = await AI.analyze(sheet, { model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'max' }, null, null,
-      { tileImage: simF.tileImage, call: async () => { nF++; const e = new Error('Neplatný API klíč (401).'); e.fatal = true; throw e; } }).then(() => null, e => e);
+      { tileImage: simF.tileImage, ignoreVisibility: true, call: async () => { nF++; const e = new Error('Neplatný API klíč (401).'); e.fatal = true; throw e; } }).then(() => null, e => e);
     ok('F: neplatný klíč → chyba, další části se neposílají', errF && /401/.test(errF.message) && nF <= 3, `odesláno ${nF} požadavků`);
     // G: robustnost – 30 náhodných semínek, vynechávky 20 %, 9 i 16 výřezů
     const g = [];
