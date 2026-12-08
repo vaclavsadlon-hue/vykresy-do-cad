@@ -258,6 +258,7 @@ const Sweep = (() => {
   }
 
   async function nativeOverview(file) {
+    App.addOriginal(file, 'prehled');
     try {
       const bm = await Img.fileToBitmap(file);
       await useOverview(bm, 'fotoaparát');

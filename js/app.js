@@ -11,6 +11,20 @@ const App = (() => {
   let dirty = false;
   let abortCtl = null;
   let estimateFn = null;   // odhad čtení v Nastavení
+  let pendingOrig = [];    // originální fotky / PDF skenu, který právě vzniká → po vytvoření projektu do cloudu
+  let lastRectify = null;  // poslední srovnání (rohy, papír) → operace „srovnání“
+
+  /* ---------------- cloud (účet) ---------------- */
+  const op = (typ, popis, par, pid) => { try { if (typeof Cloud !== 'undefined') Cloud.op(typ, popis, par, pid === undefined ? (project ? project.id : null) : pid); } catch (e) { /* nic */ } };
+  const cloud = (fn) => { try { if (typeof Cloud !== 'undefined' && Cloud.user) fn(Cloud); } catch (e) { ErrLog.add('cloud', e); } };
+  function resetOriginals() { pendingOrig = []; lastRectify = null; }
+  /** originál skenu (fotka, PDF, přehled, část) – nahraje se k projektu, který z něj vznikne */
+  function addOriginal(file, druh, meta) {
+    if (!file || typeof Cloud === 'undefined' || !Cloud.user) return;
+    if (druh === 'prehled' || druh === 'original' || druh === 'pdf') pendingOrig = pendingOrig.filter(o => o.druh === 'cast' && druh === 'prehled' ? true : o.druh !== druh);
+    if (druh === 'cast' && meta) pendingOrig = pendingOrig.filter(o => !(o.druh === 'cast' && o.meta && o.meta.n === meta.n));   // část vyfocená znovu
+    pendingOrig.push({ file, druh, meta: meta || {} });
+  }
 
   /* ---------------- nastavení ---------------- */
   function loadSettings() {
@@ -34,6 +48,7 @@ const App = (() => {
     if (name === 'corners') requestAnimationFrame(() => Corners.resize());
     if (name === 'review') requestAnimationFrame(() => Review.resize());
     if (name === 'home') renderProjects();
+    if (name === 'account') renderAccount();
     if (name === 'export') { renderExport(); prepareExport(); }
     if (name === 'settings') { renderStorage(); if (estimateFn) estimateFn(); }
     window.scrollTo(0, 0);
@@ -91,6 +106,7 @@ const App = (() => {
 
   /* ---------------- vstupy ---------------- */
   async function fromPhotoFile(file, title) {
+    resetOriginals(); addOriginal(file, 'original');
     try {
       await ensureCore();
       busy('Načítám fotku…');
@@ -106,12 +122,14 @@ const App = (() => {
         quad: det.quad.map(p => [p[0] * sc, p[1] * sc]), scale: sc,
         onDone: async (quad, paper) => {
           settings.paper = paper; saveSettings();
+          lastRectify = { mode: 'perspektiva', quad: quad.map(q => q.map(v => Math.round(v))), paper };
           busy('Srovnávám perspektivu…');
           try { const info = await PY.call('rectify', { quad, paper, role: 'sheet' }); await onSheet(info, file.name); }
           catch (e) { error(e); }
         },
         onFlat: async (paper) => {
           busy('Načítám jako hotový sken…');
+          lastRectify = { mode: 'bez perspektivy', paper };
           try {
             const g2 = Img.toGray(bm, 0);
             const pm = { A4: [210, 297], A3: [297, 420], A2: [420, 594], A1: [594, 841] }[paper];
@@ -127,6 +145,7 @@ const App = (() => {
   }
 
   async function fromPdf(file) {
+    resetOriginals(); addOriginal(file, 'pdf');
     try {
       await ensureCore();
       busy('Vykresluji PDF…');
@@ -142,7 +161,8 @@ const App = (() => {
       const b = JSON.parse(await file.text());
       if (!b || b.format !== 'vykresy-zaloha-1') throw new Error('Soubor není záloha projektu z této aplikace.');
       const bin = Uint8Array.from(atob(b.sheetPng), c => c.charCodeAt(0));
-      const p = { ...b.project, id: b.project.id || newId(), sheetPng: new Blob([bin], { type: 'image/png' }) };
+      const p = { ...b.project, id: b.project.id || newId(), sheetPng: new Blob([bin], { type: 'image/png' }), cloudSheet: null, owner: null };
+      if (typeof Cloud !== 'undefined' && Cloud.user) { Cloud.adopt(p); op('obnova_zalohy', 'projekt obnoven ze zálohy', { soubor: file.name, velikost: file.size }, p.id); }
       await Store.put(p);
       toast('Záloha obnovena.');
       await openProject(p.id);
@@ -156,7 +176,8 @@ const App = (() => {
     const now = Date.now();
     const base = (srcName || '').replace(/\.[^.]+$/, '');
     project = { id: newId(), name: base && !/^(image|img|photo|foto|IMG_\d+)/i.test(base) ? base : 'Výkres ' + new Date(now).toLocaleDateString('cs-CZ'),
-      created: now, updated: now, sheet: info, ai: null, usage: null, result: null, read: null };
+      created: now, updated: now, sheet: info, ai: null, usage: null, result: null, read: null,
+      owner: typeof Cloud !== 'undefined' && Cloud.user ? Cloud.user.id : null };
     sheetGen = PY.generation;
     lastExport = null;
     await loadPreview();
@@ -164,6 +185,12 @@ const App = (() => {
     const png = await PY.call('sheet_png', { clean: false });
     project.sheetPng = new Blob([png._bin], { type: 'image/png' });
     await saveProject();
+    const sh = info;
+    op('sken', `nový list ${sh.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(sh.dpi)} DPI`, { source: sh.source, w: sh.w, h: sh.h, dpi: sh.dpi, paper_mm: sh.paper_mm,
+      used: info.used, keyframes: info.keyframes, coverage: info.coverage, originaly: pendingOrig.map(o => ({ druh: o.druh, name: o.file.name || '', size: o.file.size })) });
+    if (lastRectify) op('srovnani', lastRectify.mode, lastRectify);
+    cloud(C => C.saveOriginals(project, pendingOrig));
+    resetOriginals();
     idle();
     renderReview();
     show('review');
@@ -187,6 +214,7 @@ const App = (() => {
     const p = project;
     saveChain = saveChain.then(async () => {
       p.updated = Date.now();
+      cloud(C => C.saveProject(p));          // nastaví p.cloudSheet před uložením
       try { await Store.put(p); }
       catch (e) { ErrLog.add('ukládání projektu', e); toast('Projekt se nepodařilo uložit: ' + e.message, 7000); }
     });
@@ -202,6 +230,7 @@ const App = (() => {
       const buf = new Uint8Array(await p.sheetPng.arrayBuffer());
       const info = await PY.call('set_sheet', { encoded: true, dpi: p.sheet.dpi, paper_mm: p.sheet.paper_mm, source: p.sheet.source }, buf);
       project = p; project.sheet = { ...p.sheet, ...info, source: p.sheet.source };
+      op('otevreni', `otevřen projekt „${p.name}“`, {}, p.id);
       sheetGen = PY.generation;
       lastExport = null;
       await loadPreview();
@@ -249,11 +278,14 @@ const App = (() => {
     }
     if (!settings.testMode && !resume) {
       const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
-      project.read = { sig: AI.planSig(project.sheet, c), cfg: c, started: Date.now(), updated: Date.now(), parts: {}, failed: {}, finished: false };
+      project.read = { id: newId(), sig: AI.planSig(project.sheet, c), cfg: c, started: Date.now(), updated: Date.now(), parts: {}, failed: {}, finished: false };
       await saveProject();
     }
     const st = project.read;
+    if (st && !st.id) st.id = newId();       // čtení rozpracované ve starší verzi
     const my = ++readSeq;
+    op('cteni', settings.testMode ? 'čtení – testovací režim' : resume ? 'navázání rozpracovaného čtení' : 'čtení výkresu Claudem',
+      settings.testMode ? { test: true } : { resume, model: cfg.model, effort: cfg.effort, tiles: cfg.tiles, depth: cfg.depth, cteni_id: st && st.id });
     abortCtl = new AbortController();
     busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? 'Navazuji na rozpracované čtení…' : 'Claude čte výkres…', !settings.testMode);
     $('busyNote').hidden = settings.testMode;
@@ -275,7 +307,7 @@ const App = (() => {
         ? await AI.fake(project.sheet)
         : await AI.analyze(project.sheet, cfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal, {
           saved: st.parts,
-          onPart: async (k, rec) => { st.parts[k] = rec; delete st.failed[k]; st.updated = Date.now(); await saveProject(); },
+          onPart: async (k, rec) => { st.parts[k] = rec; delete st.failed[k]; st.updated = Date.now(); await saveProject(); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id }); },
           onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts }); },
           onEvent: (type, info) => {
             if (type === 'rate_limit') ErrLog.note('čtení', `limit API (${info.status || '?'}) u části ${info.key}: čekám ${info.wait_s} s, souběh ${info.was} → ${info.limit}`, { status: info.status, request_id: ErrLog.describe(info.error).request_id });
@@ -287,6 +319,8 @@ const App = (() => {
       project.ai = r.result; project.usage = r.usage;
       if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); }
       project.result = null;
+      cloud(C => C.saveRead(project, r, { test: settings.testMode }));
+      op('cteni_hotovo', settings.testMode ? 'testovací výstup načten' : 'čtení dokončeno', { usage: r.usage, chybi: r.failedKeys ? r.failedKeys.length : 0, cteni_id: project.cteniId || null });
       await saveProject();
       ErrLog.end();
       // 2) rekonstrukce zvlášť
@@ -312,6 +346,7 @@ const App = (() => {
       idle(); renderReview();
       const rs2 = readState();
       const kept = rs2 && rs2.done ? `Hotové části (${rs2.done} z ${rs2.total}) jsou uložené v telefonu. ` : '';
+      cloud(C => C.saveReadState(project, abortCtl && abortCtl.signal.aborted ? 'zruseno' : 'chyba'));
       if (abortCtl && abortCtl.signal.aborted) {
         ErrLog.note('čtení', 'čtení zrušeno uživatelem');
         toast(`Čtení přerušeno. ${kept}${kept ? 'Dokončíte ho tlačítkem „Dokončit čtení“.' : ''}`, 7000);
@@ -361,6 +396,10 @@ const App = (() => {
     } finally { ErrLog.end(); }
     if (!full || project.lowMem) res.warnings.unshift({ level: 'warn', text: LOWMEM_WARN });
     project.result = res;
+    if (save) {
+      cloud(C => C.saveResult(project, res));
+      op('rekonstrukce', `měřítko 1:${Math.round(res.scale_den)}, upozornění ${res.warnings.length}`, { scale_den: res.scale_den, stats: res.stats, upozorneni: res.warnings.length, vektorizace: full && !project.lowMem });
+    }
     lastExport = null; dirty = false;
     let segs = null;
     try { segs = (await PY.call('linework')).segments; } catch (e) { /* jen vrstva náhledu */ }
@@ -369,6 +408,7 @@ const App = (() => {
   }
 
   async function recalc() {
+    op('prepocet', 'ruční přepočet po opravách', {});
     try { await reconstruct(true); idle(); renderReview(); toast('Přepočítáno.'); }
     catch (e) { error(e, 'rekonstrukce', 'Přepočet selhal'); renderReview(); }
   }
@@ -421,9 +461,9 @@ const App = (() => {
         <input class="mm" inputmode="decimal" value="${d.value_mm == null ? '' : d.value_mm}" placeholder="auto" aria-label="Hodnota v mm"><span class="unit">mm</span>
         <button class="del" title="Smazat kótu">✕</button>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(d.text_x, d.text_y, 30));
-      row.querySelector('.v').addEventListener('change', (e) => { d.value_text = e.target.value.trim(); d.value_mm = null; d.confidence = 'high'; row.querySelector('.mm').value = ''; markDirty(); Review.draw(); });
-      row.querySelector('.mm').addEventListener('change', (e) => { const v = parseFloat(e.target.value.replace(',', '.')); d.value_mm = isFinite(v) ? v : null; d.confidence = 'high'; markDirty(); Review.draw(); });
-      row.querySelector('.del').addEventListener('click', () => { dims.splice(i, 1); markDirty(); renderReview(); Review.draw(); });
+      row.querySelector('.v').addEventListener('change', (e) => { op('oprava_koty', `kóta „${d.value_text}“ → „${e.target.value.trim()}“`, { index: i, puvodni: d.value_text, nove: e.target.value.trim(), x: d.text_x, y: d.text_y }); d.value_text = e.target.value.trim(); d.value_mm = null; d.confidence = 'high'; row.querySelector('.mm').value = ''; markDirty(); Review.draw(); });
+      row.querySelector('.mm').addEventListener('change', (e) => { const v = parseFloat(e.target.value.replace(',', '.')); op('oprava_koty', `kóta „${d.value_text}“: hodnota ${isFinite(v) ? v + ' mm' : 'auto'}`, { index: i, text: d.value_text, puvodni_mm: d.value_mm, nove_mm: isFinite(v) ? v : null }); d.value_mm = isFinite(v) ? v : null; d.confidence = 'high'; markDirty(); Review.draw(); });
+      row.querySelector('.del').addEventListener('click', () => { op('smazani_koty', `smazána kóta „${d.value_text}“`, { index: i, kota: d }); dims.splice(i, 1); markDirty(); renderReview(); Review.draw(); });
       ld.appendChild(row);
     }
     if (!dims.length) ld.innerHTML = '<p class="muted">Žádné kóty.</p>';
@@ -442,8 +482,8 @@ const App = (() => {
       row.className = 'item' + (t.confidence === 'low' ? ' low' : '');
       row.innerHTML = `<button class="go" title="Ukázat na výkrese">◎</button><input class="t" value="${esc(t.text)}" aria-label="Text"><span class="cat">${esc(t.category)}</span><button class="del" title="Smazat text">✕</button>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(t.x, t.y, 30));
-      row.querySelector('.t').addEventListener('change', (e) => { t.text = e.target.value; t.confidence = 'high'; markDirty(); Review.draw(); });
-      row.querySelector('.del').addEventListener('click', () => { texts.splice(i, 1); markDirty(); renderReview(); Review.draw(); });
+      row.querySelector('.t').addEventListener('change', (e) => { op('oprava_textu', `text „${t.text}“ → „${e.target.value}“`, { index: i, puvodni: t.text, nove: e.target.value, kategorie: t.category }); t.text = e.target.value; t.confidence = 'high'; markDirty(); Review.draw(); });
+      row.querySelector('.del').addEventListener('click', () => { op('smazani_textu', `smazán text „${t.text}“`, { index: i, text: t }); texts.splice(i, 1); markDirty(); renderReview(); Review.draw(); });
       lt.appendChild(row);
     });
     if (!texts.length) lt.innerHTML = '<p class="muted">Žádné texty.</p>';
@@ -457,9 +497,10 @@ const App = (() => {
       const diff = calc && calc.area_diff_pct != null ? ` <span class="${Math.abs(calc.area_diff_pct) > 3 ? 'bad' : 'ok'}">vypočteno ${calc.area_calc.toFixed(2)} m² (${calc.area_diff_pct > 0 ? '+' : ''}${calc.area_diff_pct.toFixed(1)} %)</span>` : '';
       row.innerHTML = `<button class="go">◎</button><input class="n" value="${esc(r.number)}" style="width:3.5em" aria-label="Číslo"><input class="nm" value="${esc(r.name)}" aria-label="Název"><input class="a" inputmode="decimal" value="${r.area_m2 == null ? '' : r.area_m2}" style="width:4.5em" aria-label="Plocha"><span class="unit">m²</span><div class="sub">${diff}</div>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(r.label_x, r.label_y, 60));
-      row.querySelector('.n').addEventListener('change', (e) => { r.number = e.target.value; markDirty(); });
-      row.querySelector('.nm').addEventListener('change', (e) => { r.name = e.target.value; markDirty(); });
-      row.querySelector('.a').addEventListener('change', (e) => { const v = parseFloat(e.target.value.replace(',', '.')); r.area_m2 = isFinite(v) ? v : null; markDirty(); });
+      const opRoom = (co, pred, po) => op('oprava_mistnosti', `místnost ${r.number} ${r.name}: ${co} ${pred ?? ''} → ${po ?? ''}`, { cislo: r.number, nazev: r.name, pole: co, puvodni: pred, nove: po });
+      row.querySelector('.n').addEventListener('change', (e) => { opRoom('číslo', r.number, e.target.value); r.number = e.target.value; markDirty(); });
+      row.querySelector('.nm').addEventListener('change', (e) => { opRoom('název', r.name, e.target.value); r.name = e.target.value; markDirty(); });
+      row.querySelector('.a').addEventListener('change', (e) => { const v = parseFloat(e.target.value.replace(',', '.')); opRoom('plocha', r.area_m2, isFinite(v) ? v : null); r.area_m2 = isFinite(v) ? v : null; markDirty(); });
       lr.appendChild(row);
     });
     if (!rooms.length) lr.innerHTML = '<p class="muted">Žádné místnosti.</p>';
@@ -484,6 +525,8 @@ const App = (() => {
       txt: new File([ex.protocol], name + '_protokol.txt', { type: 'text/plain' }),
       protocol: ex.protocol,
     };
+    cloud(C => C.saveExport(project, lastExport));
+    op('export', `DXF ${ex.report.entities} entit, chyb kontroly ${ex.report.errors}`, { report: ex.report, dxf_b: lastExport.dxf.size, png_b: lastExport.png.size });
     renderExport();
     return lastExport;
   }
@@ -524,6 +567,7 @@ const App = (() => {
       return;
     }
     const ex = lastExport;
+    op('sdileni', 'sdílení / odeslání exportu', { soubory: [ex.dxf.name, ex.png.name, ex.txt.name] });
     // .dxf jako obecný soubor (typ application/dxf iPhone i Android odmítají)
     const dxfBin = new File([ex.dxf], ex.dxf.name, { type: 'application/octet-stream' });
     const dxfTxt = new File([ex.dxf], ex.dxf.name, { type: 'text/plain' });
@@ -553,7 +597,7 @@ const App = (() => {
     for (const f of [ex.dxf, ex.png, ex.txt]) Img.download(f, f.name);
     toast('Soubory staženy.');
   }
-  async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); } catch (e) { error(e, 'export'); } }
+  async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); op('stazeni', 'staženo ' + ex[kind].name, { druh: kind, velikost: ex[kind].size }); } catch (e) { error(e, 'export'); } }
 
   async function backup() {
     try {
@@ -563,27 +607,175 @@ const App = (() => {
       const blob = new Blob([JSON.stringify({ format: 'vykresy-zaloha-1', saved: new Date().toISOString(), project: meta, sheetPng: b64 })], { type: 'application/json' });
       idle();
       Img.download(blob, safeName(project.name) + '_zaloha.json');
+      op('zaloha', 'záloha projektu stažena', { velikost: blob.size });
     } catch (e) { error(e); }
   }
 
   /* ---------------- projekty ---------------- */
+  let renderSeq = 0;
+  /** seznam: místní projekty (bez účtu nebo přihlášeného účtu) + projekty účtu z cloudu, které tu ještě nejsou */
   async function renderProjects() {
     const el = $('projList');
+    const my = ++renderSeq;
+    const me = typeof Cloud !== 'undefined' && Cloud.user ? Cloud.user.id : null;
     let list = [];
-    try { list = await Store.list(); } catch (e) { el.innerHTML = '<p class="muted">Úložiště není dostupné (anonymní okno?).</p>'; return; }
-    if (!list.length) { el.innerHTML = '<p class="muted">Zatím žádné projekty.</p>'; return; }
-    el.innerHTML = '';
-    for (const p of list) {
-      const d = document.createElement('div'); d.className = 'proj';
-      d.innerHTML = `<img src="${p.thumb || ''}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.reading ? ' · čtení nedokončeno' : p.hasAi ? ` · ${p.warnings ?? '?'} upozornění` : ' · nepřečteno'}</span></div><button class="del" title="Smazat projekt">🗑</button>`;
-      d.addEventListener('click', () => openProject(p.id));
-      d.querySelector('.del').addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (!confirm(`Smazat projekt „${p.name}“? Nejde vrátit.`)) return;
-        await Store.del(p.id); if (project && project.id === p.id) project = null; renderProjects();
-      });
-      el.appendChild(d);
+    try { list = (await Store.list()).filter(p => !p.owner || p.owner === me); }
+    catch (e) { el.innerHTML = '<p class="muted">Úložiště není dostupné (anonymní okno?).</p>'; return; }
+    const draw = (cloudRows, cloudErr) => {
+      if (my !== renderSeq) return;
+      const byId = new Map(list.map(p => [p.id, { ...p, where: p.owner ? 'oboje' : 'mistni' }]));
+      if (cloudRows) for (const r of cloudRows) {
+        const loc = byId.get(r.id);
+        if (loc) loc.inCloud = true;
+        else byId.set(r.id, { id: r.id, name: r.nazev, updated: Date.parse(r.upraveno), thumb: r.thumb, hasAi: !!(r.stav && r.stav.hasAi), warnings: r.stav ? r.stav.warnings : null,
+          reading: !!(r.stav && r.stav.reading), where: 'cloud', inCloud: true });
+      }
+      const all = [...byId.values()].sort((a, b) => b.updated - a.updated);
+      el.innerHTML = '';
+      if (cloudErr) { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = 'Projekty z cloudu teď nejde načíst (' + cloudErr + ') – zobrazené jsou jen projekty v tomto zařízení.'; el.appendChild(n); }
+      if (!all.length) { el.insertAdjacentHTML('beforeend', '<p class="muted">Zatím žádné projekty.</p>'); return; }
+      for (const p of all) {
+        const d = document.createElement('div'); d.className = 'proj';
+        const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" title="Jen v cloudu – otevřením se stáhne">☁ v cloudu</span>'
+          : p.where === 'mistni' ? '<span class="tag local" title="Jen v tomto zařízení">jen zde</span>' : (p.inCloud ? '<span class="tag ok" title="Uloženo v účtu">☁ ✓</span>' : '<span class="tag" title="Čeká na nahrání">☁ …</span>');
+        d.innerHTML = `<img src="${esc(p.thumb || '')}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.reading ? ' · čtení nedokončeno' : p.hasAi ? ` · ${p.warnings ?? '?'} upozornění` : ' · nepřečteno'} ${badge}</span></div>` +
+          (me && p.where === 'mistni' ? '<button class="up" title="Nahrát do účtu">☁↑</button>' : '') + '<button class="del" title="Smazat projekt">🗑</button>';
+        d.addEventListener('click', () => (p.where === 'cloud' ? openCloudProject(p.id) : openProject(p.id)));
+        const up = d.querySelector('.up');
+        if (up) up.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          try { const full = await Store.get(p.id); if (Cloud.adopt(full)) { await Store.put(full); toast('Projekt se nahrává do účtu.'); renderProjects(); } }
+          catch (err) { error(err, 'nahrání do účtu'); }
+        });
+        d.querySelector('.del').addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const where = p.where === 'mistni' ? 'z tohoto zařízení' : p.where === 'cloud' ? 'z cloudu (účtu)' : 'z tohoto zařízení i z cloudu (účtu)';
+          if (!confirm(`Smazat projekt „${p.name}“ ${where}? Nejde vrátit.`)) return;
+          if (p.where !== 'mistni' && me) { op('smazani_projektu', `smazán projekt „${p.name}“`, { nazev: p.name }, p.id); Cloud.deleteProject(p.id); }
+          if (p.where !== 'cloud') await Store.del(p.id);
+          if (project && project.id === p.id) project = null;
+          renderProjects();
+        });
+        el.appendChild(d);
+      }
+    };
+    draw(null);
+    if (me && Cloud.ready) {
+      try { draw(await Cloud.listProjects()); }
+      catch (e) { draw(null, (Cloud._debug.classify(e).net ? 'bez spojení' : e.message)); }
     }
+  }
+
+  /** projekt jen v cloudu → stáhnout do zařízení a otevřít */
+  async function openCloudProject(id) {
+    try {
+      busy('Stahuji projekt z cloudu…');
+      const p = await Cloud.fetchProject(id, (t) => { $('busyText').textContent = t; });
+      await Store.put(p);
+      op('stazeni_projektu', `projekt „${p.name}“ stažen z cloudu do zařízení`, { velikost: p.sheetPng.size }, p.id);
+      return await openProject(p.id);
+    } catch (e) {
+      error(e, 'stažení z cloudu', /Object not found|not found/i.test(e.message) ? 'List se ještě nahrává z původního zařízení – zkuste to za chvíli' : 'Projekt z cloudu se nepodařilo stáhnout');
+    }
+  }
+
+  /* ---------------- účet ---------------- */
+  let regMode = false;
+  function renderAccount(stt) {
+    if (typeof Cloud === 'undefined') return;
+    const s = stt || Cloud.status();
+    const chip = $('cloudChip');
+    $('acctNoCloud').hidden = s.configured;
+    $('acctOut').hidden = !s.configured || !!s.user;
+    $('acctIn').hidden = !s.user;
+    chip.hidden = !s.configured;
+    if (!s.configured) { $('acctBar').hidden = true; return; }
+    let txt, cls;
+    if (!s.user) { txt = '👤 Přihlásit'; cls = ''; }
+    else if (s.uploading) { txt = `☁ ${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; }
+    else if (s.pending) { txt = `☁ ${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; }
+    else { txt = '☁ ✓'; cls = 'ok'; }
+    chip.textContent = txt; chip.className = 'chip cloudchip ' + cls;
+    chip.title = s.user ? `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '') : 'Přihlásit se k účtu';
+    const bar = $('acctBar');
+    bar.hidden = false;
+    bar.innerHTML = s.user ? `<span>👤 <b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span><button class="btn small" data-go-acct>Účet</button>`
+      : `<span class="muted">Bez účtu – projekty jen v tomto zařízení.</span><button class="btn small primary" data-go-acct>Přihlásit / registrovat</button>`;
+    bar.querySelector('[data-go-acct]').onclick = () => show('account');
+    if (s.user) {
+      $('acctName').textContent = s.user.jmeno + (s.fake ? ' (testovací cloud)' : '');
+      const parts = [];
+      parts.push(s.online ? 'Připojeno.' : 'Offline – změny se ukládají do fronty a odešlou se po připojení.');
+      parts.push(s.pending ? `Čeká na odeslání: ${s.pending}.` : 'Vše je uložené v cloudu.');
+      if (s.uploading) parts.push(`Nahrávám ${s.uploading.name}: ${(s.uploading.loaded / 1e6).toFixed(1)} / ${(s.uploading.total / 1e6).toFixed(1)} MB.`);
+      if (s.lastSync) parts.push(`Poslední synchronizace ${new Date(s.lastSync).toLocaleTimeString('cs-CZ')}.`);
+      if (s.lastError && s.pending) parts.push(`Poslední chyba: ${s.lastError} (zkusím znovu).`);
+      $('syncInfo').textContent = parts.join(' ');
+      const pr = $('syncProg'); pr.hidden = !s.uploading; if (s.uploading) pr.value = s.uploading.loaded / Math.max(1, s.uploading.total);
+    }
+  }
+  function setRegMode(on) {
+    regMode = on;
+    $('loginPass2Row').hidden = !on;
+    $('loginPass').autocomplete = on ? 'new-password' : 'current-password';
+    $('btnLogin').textContent = on ? 'Založit účet' : 'Přihlásit';
+    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat';
+    $('loginMsg').textContent = on ? 'Nový účet: zvolte jméno (3–32 znaků, bez diakritiky) a heslo (aspoň 6 znaků).' : '';
+    $('loginMsg').className = 'small';
+  }
+  function bindAccount() {
+    if (typeof Cloud === 'undefined') return;
+    Cloud.subscribe((s) => { renderAccount(s); });
+    $('cloudChip').addEventListener('click', () => show('account'));
+    $('btnRegister').addEventListener('click', () => setRegMode(!regMode));
+    $('btnNoAcct').addEventListener('click', () => { try { localStorage.setItem('vykresy.noAccount', '1'); } catch (e) { /* nic */ } show('home'); });
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('loginName').value, pass = $('loginPass').value;
+      const msg = $('loginMsg');
+      if (regMode && pass !== $('loginPass2').value) { msg.textContent = 'Hesla se neshodují.'; msg.className = 'small bad'; return; }
+      msg.textContent = regMode ? 'Zakládám účet…' : 'Přihlašuji…'; msg.className = 'small';
+      $('btnLogin').disabled = true;
+      const wasReg = regMode;
+      try {
+        const u = wasReg ? await Cloud.register(name, pass) : await Cloud.login(name, pass);
+        $('loginPass').value = ''; $('loginPass2').value = ''; setRegMode(false);
+        toast(wasReg ? `Účet ${u.jmeno} založen.` : `Přihlášen(a) jako ${u.jmeno}.`);
+        show('home');
+      } catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+      finally { $('btnLogin').disabled = false; }
+    });
+    $('btnLogout').addEventListener('click', async () => {
+      const s = Cloud.status();
+      if (s.pending && !confirm(`Ještě se neodeslalo ${s.pending} změn${s.online ? '' : ' (jste offline)'}. Zůstanou v tomto zařízení a odešlou se po dalším přihlášení. Odhlásit?`)) return;
+      busy('Odhlašuji…');
+      try { await Cloud.logout(); } catch (e) { ErrLog.add('cloud – odhlášení', e); }
+      if (project && project.owner) project = null;
+      idle(); renderProjects(); show('account');
+    });
+    $('btnSyncNow').addEventListener('click', () => { Cloud.kick(); toast('Synchronizuji…'); });
+    $('btnHistory').addEventListener('click', async () => {
+      const ol = $('histList');
+      if (!ol.hidden) { ol.hidden = true; return; }
+      ol.hidden = false; ol.innerHTML = '<li class="muted">Načítám…</li>';
+      try {
+        const rows = await Cloud.history(null, 100);
+        ol.innerHTML = rows.length ? '' : '<li class="muted">Zatím žádné operace.</li>';
+        for (const r of rows) {
+          const li = document.createElement('li');
+          li.innerHTML = `<span class="muted small">${new Date(r.kdy).toLocaleString('cs-CZ')}</span> <b>${esc(r.typ)}</b> ${esc(r.popis || '')}`;
+          ol.appendChild(li);
+        }
+      } catch (e) { ol.innerHTML = `<li class="bad">Historii nejde načíst: ${esc(e.message)}</li>`; }
+    });
+    $('btnDelAcct').addEventListener('click', async () => {
+      const u = Cloud.user; if (!u) return;
+      if (!confirm(`Smazat účet „${u.jmeno}“ a VŠECHNA jeho data v cloudu? Nejde vrátit.`)) return;
+      if (prompt(`Pro potvrzení napište jméno účtu (${u.jmeno}):`) !== u.jmeno) return toast('Smazání zrušeno.');
+      busy('Mažu účet a data…');
+      try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('account'); }
+      catch (e) { error(e, 'smazání účtu', 'Účet se nepodařilo smazat'); }
+    });
   }
 
   async function renderStorage() {
@@ -614,6 +806,7 @@ const App = (() => {
     });
     const sweep = async (sim) => {
       Sweep.prime();                       // iOS: povolení senzorů musí být přímo v klepnutí
+      resetOriginals();
       try {
         await ensureCore(); idle();
         show('sweep');
@@ -626,6 +819,7 @@ const App = (() => {
     $('btnSweep').addEventListener('click', () => sweep(false));
     $('btnSimSweep').addEventListener('click', () => sweep(true));
     const multi = async (simulate) => {
+      resetOriginals();
       try {
         await ensureCore(); idle();
         await Multi.begin({ simulate, finish: async (r) => {
@@ -643,7 +837,7 @@ const App = (() => {
     $('btnRead').addEventListener('click', () => readDrawing());
     $('btnRecalc').addEventListener('click', recalc);
     $('busyCancel').addEventListener('click', () => abortCtl && abortCtl.abort());
-    $('projName').addEventListener('change', (e) => { if (project) { project.name = e.target.value.trim() || project.name; lastExport = null; saveProject(); } });
+    $('projName').addEventListener('change', (e) => { if (project) { const old = project.name; project.name = e.target.value.trim() || project.name; op('prejmenovani', `„${old}“ → „${project.name}“`, { puvodni: old, nove: project.name }); lastExport = null; saveProject(); } });
     for (const b of document.querySelectorAll('#revTabs button')) b.addEventListener('click', () => {
       for (const x of document.querySelectorAll('#revTabs button')) x.classList.toggle('on', x === b);
       for (const p of document.querySelectorAll('.tabpane')) p.classList.toggle('on', p.dataset.pane === b.dataset.tab);
@@ -700,8 +894,14 @@ const App = (() => {
     loadSettings();
     Corners.bind(); Sweep.bind(); Multi.bind(); Review.init();
     bind();
+    bindAccount();
     show('home');
     startCore();
+    if (typeof Cloud !== 'undefined') Cloud.init().then((cs) => {
+      renderAccount(cs);
+      if (cs.configured && !cs.user && !localStorage.getItem('vykresy.noAccount') && document.querySelector('#scr-home.active')) show('account');
+      else if (cs.user) renderProjects();
+    }).catch(e => ErrLog.add('cloud – start', e));
     Store.persist();
     afterCrash();
     if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení.', 8000);
@@ -711,9 +911,9 @@ const App = (() => {
   }
 
   return {
-    init, show, busy, idle, progress, toast, error, saveSettings,
+    init, show, busy, idle, progress, toast, error, saveSettings, addOriginal,
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, readDrawing, reconstruct, recalc, onSheet, openProject, readState, afterCrash, saveProject },
+    _debug: { buildExport, readDrawing, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, get pendingOrig() { return pendingOrig; } },
   };
 })();
 

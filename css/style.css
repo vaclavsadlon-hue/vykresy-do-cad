@@ -183,3 +183,17 @@ body.fullscreen .toast { bottom: calc(var(--safe-b) + 140px); }
 .dlgbox .proto { max-height: 30vh; overflow: auto; }
 #busyNote { max-width: 340px; text-align: center; margin: .3rem auto 0; }
 #errLogText { max-height: 50vh; overflow: auto; }
+
+/* účet a cloud */
+.cloudchip { border: 0; color: #fff; font: inherit; font-size: .75rem; cursor: pointer; min-height: 28px; }
+.acctbar { display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: .8rem; padding: .5rem .8rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: .9rem; }
+.tag { display: inline-block; font-size: .72rem; padding: 0 .4rem; border-radius: 99px; border: 1px solid var(--line); margin-left: .2rem; white-space: nowrap; }
+.tag.cloud { border-color: var(--info); color: var(--info); }
+.tag.ok { border-color: var(--ok); color: var(--ok); }
+.tag.local { color: var(--muted); }
+.proj .up { border: 0; background: none; font-size: 1rem; min-width: 44px; min-height: 44px; cursor: pointer; color: var(--info); }
+.btn.bad { border-color: var(--bad); color: var(--bad); }
+#loginMsg:empty { display: none; }
+.hist { max-height: 50vh; overflow: auto; padding-left: 1.2rem; font-size: .9rem; }
+.hist li { margin: .2rem 0; }
+#syncProg { width: 100%; }
