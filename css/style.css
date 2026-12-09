@@ -354,15 +354,16 @@ details[open] > summary::before { transform: rotate(90deg); }
 .acctbar > span::before { --icon-size: 18px; color: var(--c-accent); }
 #scr-account .card form .row { margin-top: var(--sp-2); }
 #scr-account .card form .row .btn { flex: 1 1 auto; }
-#btnLogin { flex-basis: 100% !important; }
-#loginMsg { margin: 0 0 var(--sp-2); padding: 10px 12px; border-radius: var(--r-sm); background: var(--c-surface-2); }
-#loginMsg.bad { background: var(--c-bad-soft); }
-#loginMsg:empty { display: none; }
+#btnLogin, #btnAskSend { flex-basis: 100% !important; }
+#loginMsg, #askMsg { margin: 0 0 var(--sp-2); padding: 10px 12px; border-radius: var(--r-sm); background: var(--c-surface-2); }
+#loginMsg.bad, #askMsg.bad { background: var(--c-bad-soft); }
+#loginMsg:empty, #askMsg:empty { display: none; }
 /* bez přihlášení: přihlašovací obrazovka překryje celou appku (rozpracovaný stav pod ní zůstává) */
 body.locked #scr-account {
   display: block; position: fixed; inset: 0; z-index: 60; max-width: none; overflow-y: auto;
   background: var(--c-bg); padding: calc(var(--safe-t, 0px) + var(--sp-6)) var(--gutter, 16px) var(--sp-6); animation: none;
 }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }   /* past na roboty */
 body.locked #scr-account > * { max-width: 460px; margin-left: auto; margin-right: auto; }
 .acct-intro { display: flex; gap: var(--sp-3); align-items: flex-start; margin-bottom: var(--sp-4); }
 .acct-intro .ico { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-md); color: var(--c-accent); background: var(--c-primary-soft); }

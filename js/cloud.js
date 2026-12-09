@@ -110,6 +110,8 @@ const Cloud = (() => {
         chk(await b);
       },
       async rpc(name, args) { return chk(await sb.rpc(name, args || {})); },
+      /** žádost o přístup – anonymní vložení (RLS: jen insert, bez čtení zpět) */
+      async request(row) { chk(await sb.from('zadosti_o_pristup').insert(row)); },
       /** nahrání s průběhem (XHR – fetch průběh odesílání neumí) */
       async upload(path, blob, onProgress) {
         const tok = await token();
@@ -229,6 +231,14 @@ const Cloud = (() => {
         if (table === 'projekty') for (const c of ['skeny', 'cteni', 'vysledky']) t[c] = (t[c] || []).filter(r => !(r.user_id === me && (eq.id == null || r.projekt_id === eq.id)));
         await kput('tables', t);
       },
+      async request(row) {
+        await gate();
+        const t = await tables(); const a = t.zadosti_o_pristup = t.zadosti_o_pristup || [];
+        const now = Date.now(), k = row.kontakt.toLowerCase();
+        if (a.some(z => z.kontakt.toLowerCase() === k && now - z.t < 864e5)) throw new CloudError('zadost_duplicitni', 400);
+        if (a.filter(z => now - z.t < 36e5).length >= 10) throw new CloudError('zadost_limit', 400);
+        a.push({ ...row, t: now, stav: 'nova' }); await kput('tables', t);
+      },
       async rpc(name) {
         await gate(); const me = uid();
         if (name !== 'smazat_muj_ucet') throw new CloudError('unknown rpc', 404);
@@ -339,6 +349,25 @@ const Cloud = (() => {
     for (const q of await Store.queue.all()) if (q.user === me) await Store.queue.del(q.seq);
     for (const p of await Store.list()) if (p.owner === me) await Store.del(p.id);
     user = null; await countPending(); emit();
+  }
+
+  /** žádost o přístup (bez účtu): jméno, kontakt, důvod; limity proti spamu hlídá i databáze */
+  async function requestAccess(d) {
+    if (!st.ready || !be) throw new Error('Server teď není dostupný – zkuste to později.');
+    const jmeno = String(d.jmeno || '').trim(), kontakt = String(d.kontakt || '').trim(), duvod = String(d.duvod || '').trim();
+    if (jmeno.length < 2 || jmeno.length > 80) throw new Error('Vyplňte jméno (2–80 znaků).');
+    if (kontakt.length < 5 || kontakt.length > 120) throw new Error('Vyplňte kontakt – e-mail nebo telefon (5–120 znaků).');
+    if (duvod.length > 1000) throw new Error('Důvod je moc dlouhý (nejvýš 1000 znaků).');
+    const pj = d.pozadovane ? normName(d.pozadovane) : null;
+    if (d.pozadovane && !pj) throw new Error('Přihlašovací jméno: 3–32 znaků, písmena bez diakritiky, číslice, tečka, pomlčka nebo podtržítko.');
+    try { await be.request({ jmeno, kontakt, duvod, pozadovane_jmeno: pj, zarizeni: device() }); }
+    catch (e) {
+      const m = (e && e.message) || '';
+      if (/zadost_duplicitni/.test(m)) throw new Error('Z tohoto kontaktu už žádost přišla – vyčkejte prosím na vyřízení.');
+      if (/zadost_limit/.test(m)) throw new Error('Teď přišlo příliš mnoho žádostí – zkuste to prosím později.');
+      if (classify(e).net) throw new Error('Bez spojení se serverem – zkontrolujte internet.');
+      throw new Error('Žádost se nepodařilo odeslat: ' + m);
+    }
   }
 
   /* ================================================================ fronta */
@@ -592,7 +621,7 @@ const Cloud = (() => {
 
   return {
     init, status, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    register, login, logout, deleteAccount, normName,
+    register, login, logout, deleteAccount, normName, requestAccess,
     op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, deleteProject, adopt,
     listProjects, fetchProject, history, flush, kick: () => kick(0), newId,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,

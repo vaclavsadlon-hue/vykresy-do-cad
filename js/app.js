@@ -773,6 +773,20 @@ const App = (() => {
     Cloud.subscribe((s) => { renderAccount(s); });
     $('cloudChip').addEventListener('click', () => show('account'));
     $('btnRegister').addEventListener('click', () => setRegMode(!regMode));
+    let askOpened = 0;
+    const askShow = (on) => { $('loginForm').hidden = on; $('askForm').hidden = !on; if (on) { askOpened = Date.now(); $('askMsg').textContent = ''; $('askName').focus(); } };
+    $('btnAskAccess').addEventListener('click', () => askShow(true));
+    $('btnAskBack').addEventListener('click', () => askShow(false));
+    $('askForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('askMsg');
+      const done = () => { $('askForm').reset(); askShow(false); $('loginMsg').textContent = 'Žádost odeslána. Majitel appky se vám ozve.'; $('loginMsg').className = 'small ok'; };
+      if ($('askWeb').value || Date.now() - askOpened < 3000) return done();     // robot: tvářit se, že prošlo
+      msg.textContent = 'Odesílám…'; msg.className = 'small'; $('btnAskSend').disabled = true;
+      try { await Cloud.requestAccess({ jmeno: $('askName').value, kontakt: $('askContact').value, pozadovane: $('askUser').value, duvod: $('askReason').value }); done(); }
+      catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+      finally { $('btnAskSend').disabled = false; }
+    });
     $('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = $('loginName').value, pass = $('loginPass').value;

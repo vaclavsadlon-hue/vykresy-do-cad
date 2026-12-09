@@ -63,6 +63,28 @@
         <div class="row">
           <button id="btnLogin" type="submit" class="btn primary">Přihlásit</button>
           <button id="btnRegister" type="button" class="btn" hidden>Registrovat (testovací cloud)</button>
+          <button id="btnAskAccess" type="button" class="btn">Požádat o přístup</button>
+        </div>
+      </form>
+      <form id="askForm" hidden>
+        <p class="small muted">Nemáte účet? Pošlete žádost – majitel appky ji dostane e-mailem, a když ji schválí, ozve se vám s přihlašovacími údaji.</p>
+        <label class="field">Jméno a příjmení
+          <input id="askName" autocomplete="name" required minlength="2" maxlength="80">
+        </label>
+        <label class="field">Kontakt (e-mail nebo telefon)
+          <input id="askContact" autocomplete="email" required minlength="5" maxlength="120">
+        </label>
+        <label class="field">Přihlašovací jméno, které chcete (nepovinné)
+          <input id="askUser" autocapitalize="none" spellcheck="false" maxlength="32">
+        </label>
+        <label class="field">Proč potřebujete přístup (nepovinné)
+          <textarea id="askReason" rows="3" maxlength="1000"></textarea>
+        </label>
+        <label class="hp" aria-hidden="true">Web (nevyplňujte)<input id="askWeb" tabindex="-1" autocomplete="off"></label>
+        <p id="askMsg" class="small" role="alert"></p>
+        <div class="row">
+          <button id="btnAskSend" type="submit" class="btn primary">Odeslat žádost</button>
+          <button id="btnAskBack" type="button" class="btn">Zpět na přihlášení</button>
         </div>
       </form>
     </div>
