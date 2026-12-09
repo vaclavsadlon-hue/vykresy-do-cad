@@ -248,6 +248,12 @@
       <label class="field">Způsob čtení
         <select id="setDepth"><option value="check" selected>důkladné – 1 průchod + kontrola úplnosti (doporučeno)</option><option value="max">nejdetailnější – 3 zaměřené průchody + kontrola (asi o třetinu déle)</option><option value="fast">rychlé – 1 průchod</option></select>
       </label>
+      <label class="field">Úspora tokenů
+        <select id="setSaving"><option value="safe" selected>bezpečná – prázdné výřezy se neposílají (doporučeno)</option><option value="eco">úsporný výstup – kratší odpovědi, jen střed výřezu (riziko drobných vynechávek)</option><option value="off">vypnutá – posílat i prázdné výřezy</option></select>
+      </label>
+      <label class="field">Odeslání
+        <select id="setBatch"><option value="0" selected>hned – výsledek za několik minut</option><option value="1">dávka – o 50 % levněji, výsledek obvykle do 1 h (nejvýš 24 h)</option></select>
+      </label>
       <p id="estInfo" class="muted small"></p>
       <label class="field">Vektorizace celé kresby (rekonstrukce)
         <select id="setVector"><option value="auto" selected>zapnutá (při nedostatku paměti se sama vypne)</option><option value="off">vypnutá – méně paměti a rychlejší (starší telefony)</option></select>
@@ -323,13 +329,13 @@
 <script src="js/img.js"></script>
 <script src="js/store.js?v=3"></script>
 <script src="js/cloud.js?v=1"></script>
-<script src="js/ai.js?v=5"></script>
+<script src="js/ai.js?v=6"></script>
 <script src="js/corners.js"></script>
 <script src="js/diag.js?v=3"></script>
 <script src="js/flow.js?v=3"></script>
 <script src="js/sweep.js?v=4"></script>
 <script src="js/multishot.js?v=4"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=6"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>

@@ -152,7 +152,33 @@ const AI = (() => {
     let t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
     const a = t.indexOf('{'), b = t.lastIndexOf('}');
     if (a < 0 || b <= a) throw new Error('v odpovědi není JSON');
-    return JSON.parse(t.slice(a, b + 1));
+    const s = t.slice(a, b + 1);
+    try { return JSON.parse(s); } catch (e) {
+      // [úspora] drobné syntaktické chyby opravit místo placeného opakování celé části
+      try { return JSON.parse(repairJson(s)); } catch (e2) { throw e; }
+    }
+  }
+  /** opraví časté chyby JSON z modelu: skutečné konce řádků a tabulátory uvnitř textů, čárka před } nebo ] */
+  function repairJson(s) {
+    let out = '', inStr = false, esc = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) {
+        if (esc) { esc = false; out += c; continue; }
+        if (c === '\\') { esc = true; out += c; continue; }
+        if (c === '"') { inStr = false; out += c; continue; }
+        out += c === '\n' ? '\\n' : c === '\r' ? '' : c === '\t' ? '\\t' : c;
+        continue;
+      }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === ',') {
+        let k = i + 1;
+        while (k < s.length && /\s/.test(s[k])) k++;
+        if (s[k] === '}' || s[k] === ']') continue;            // přebytečná čárka
+      }
+      out += c;
+    }
+    return out;
   }
   function toResult(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('odpověď neodpovídá šabloně');
@@ -232,7 +258,7 @@ MĚŘÍTKO: scale_text doslova ("M 1:100"), scale_denominator číslo (100), jin
 NEČITELNÁ MÍSTA (unreadable): každé místo, kde nejde jistě přečíst číslo, text nebo kresbu (skvrna, přehyb, vybledlá tužka, přeškrtnutí, utržený roh, slité čáry, odlesk) – obdélník + co tam je (what) + poznámka (note). Raději nahlas víc než méně – NIKDY nehádej potichu.
 warnings: česky stručně celková upozornění (např. „papír je zvlněný“, „chybí měřítko“, „součet řetězce nesouhlasí s celkovou kótou“, „ruční oprava kóty“).
 
-FORMÁT ODPOVĚDI: vrať POUZE jeden JSON objekt (bez dalšího textu a bez \`\`\`). Struktura je níže; zadání řekne, které klíče máš vrátit (ostatní vynech). Hodnoty v šabloně říkají typ: "number" = číslo, "number|null" = číslo nebo null, "string" = text (neznámé = ""), "a|b|c" = jedna z uvedených hodnot, [ … ] = seznam takových prvků (může být prázdný), ["number","number"] = bod [x, y]. title_block_bbox může být i null.
+FORMÁT ODPOVĚDI: vrať POUZE jeden JSON objekt (bez dalšího textu a bez \`\`\`), zapsaný kompaktně bez odsazení a bez mezer a zalomení mezi prvky; souřadnice a rozměry v px zaokrouhli na celé pixely (čísla kót, výšky a plochy piš přesně). Struktura je níže; zadání řekne, které klíče máš vrátit (ostatní vynech). Hodnoty v šabloně říkají typ: "number" = číslo, "number|null" = číslo nebo null, "string" = text (neznámé = ""), "a|b|c" = jedna z uvedených hodnot, [ … ] = seznam takových prvků (může být prázdný), ["number","number"] = bod [x, y]. title_block_bbox může být i null.
 ${TEMPLATE}`;
 
   /* zaměřené průchody: klíče, které má Claude vrátit, a na co se soustředit */
@@ -325,16 +351,47 @@ ${TEMPLATE}`;
     return tiles;
   }
 
-  /** úlohy čtení pro list: [{phase, pass, tile|null, ti}] */
+  /** úlohy čtení pro list: [{phase, pass, tile|null, ti}]
+   *  [úspora] cfg.skip = indexy prázdných výřezů (bez kresby, viz emptyTiles) → neposílají se.
+   *  Více průchodů na výřez (max): pořadí po skupinách 3 výřezů (geom t0–t2, kóty t0–t2, texty t0–t2, …),
+   *  aby další průchod téhož výřezu začal do 5 min od prvního a obrázek výřezu se četl z cache. */
   function plan(sheet, cfg) {
     const W = sheet.w, H = sheet.h, dpi = sheet.dpi || 300;
     const depth = DEPTHS[cfg.depth] || DEPTHS.max;
     const tiles = planTiles(W, H, cfg.tiles, dpi);
+    const skip = new Set(tiles.length > 1 ? (cfg.skip || []) : []);
+    const live = tiles.map((t, ti) => ti).filter(ti => !skip.has(ti));
     const jobs = [];
     if (tiles.length > 1) jobs.push({ phase: 1, pass: 'overview', tile: { x: 0, y: 0, w: W, h: H, core: { x0: 0, y0: 0, x1: W, y1: H }, label: 'celý list' }, ti: -1 });
-    for (const p of depth.passes) tiles.forEach((t, ti) => jobs.push({ phase: 1, pass: p, tile: t, ti }));
-    if (depth.check) tiles.forEach((t, ti) => jobs.push({ phase: 2, pass: 'check', tile: t, ti }));
-    return { tiles, jobs, depth };
+    const G = depth.passes.length > 1 ? 3 : live.length || 1;
+    for (let g = 0; g < live.length; g += G)
+      for (const p of depth.passes) for (const ti of live.slice(g, g + G)) jobs.push({ phase: 1, pass: p, tile: tiles[ti], ti, cacheImage: depth.passes.length > 1 });
+    if (depth.check) for (const ti of live) jobs.push({ phase: 2, pass: 'check', tile: tiles[ti], ti });
+    if (cfg.output === 'compact') for (const j of jobs) if (j.pass !== 'overview') j.compact = true;
+    return { tiles, jobs, depth, skipped: tiles.length - live.length };
+  }
+
+  /* ---------- obrázek podle limitů API ----------
+     Claude Opus/Sonnet 4.7+: nejvýš 2576 px delší strana a 4784 obrazových tokenů (ceil(w/28)·ceil(h/28)).
+     Větší obrázek by API samo zmenšilo a souřadnice z odpovědi by pak neodpovídaly rozměru v zadání
+     (týkalo se přehledu celého listu 2400 × 1697 px = 5246 tokenů). Proto se posílá už zmenšený. */
+  const IMG_EDGE = 2576, IMG_TOK = 4784;
+  const imgTokens = (w, h) => Math.ceil(w / 28) * Math.ceil(h / 28);
+  /** delší strana obrázku pro výřez w×h: ≤ maxSide, ≤ 2576 a ≤ 4784 tokenů */
+  function fitSide(w, h, maxSide) {
+    const L = Math.max(w, h), S = Math.min(w, h), lim = Math.min(maxSide || 2400, IMG_EDGE);
+    if (L <= lim && imgTokens(Math.ceil(L) + 1, Math.ceil(S) + 1) <= IMG_TOK) return lim;   // vejde se celý → bez zmenšení
+    let side = Math.min(Math.floor(L), lim);
+    while (side > 28 && imgTokens(side, Math.ceil(S * side / L)) > IMG_TOK) side -= 4;
+    return side;
+  }
+
+  /** [úspora] indexy výřezů bez kresby (Python jádro, linework.tile_content) – jen při dělení na víc výřezů */
+  async function emptyTiles(sheet, cfg, call) {
+    const tiles = planTiles(sheet.w, sheet.h, cfg.tiles, sheet.dpi || 300);
+    if (tiles.length < 2) return [];
+    const r = await (call || ((c, a) => PY.call(c, a)))('tile_ink', { tiles: tiles.map(t => ({ x: t.x, y: t.y, w: t.w, h: t.h })) });
+    return (r.tiles || []).map((x, i) => (x && x.blobs === 0 ? i : -1)).filter(i => i >= 0);
   }
 
   /* ---------- odhad požadavků, tokenů, času a ceny ---------- */
@@ -343,33 +400,64 @@ ${TEMPLATE}`;
     'claude-sonnet-5-5': [2, 10, 0.1],
     'claude-fable-5-2': [8, 40, 0.2],
   };
-  const OUT_TOK = { overview: 3000, geom: 7000, dims: 7000, text: 9000, all: 14000, check: 6000 };   // vč. přemýšlení, effort high
+  const OUT_TOK = { overview: 3000, geom: 7000, dims: 7000, text: 9000, all: 14000, check: 6000 };   // vč. přemýšlení, effort high (odhad, zpřesní se z naměřených čtení)
   const EFFORT_K = { low: 0.4, medium: 0.65, high: 1, xhigh: 1.5, max: 2 };
+  const COMPACT_K = 0.8;                  // úsporný výstup: JSON jen z jádra výřezu, bez prázdných klíčů (≈ −34 % JSON, přemýšlení beze změny)
+  const CZK_PER_USD = 23;                 // orientační kurz jen pro zobrazení odhadu
   const SYSTEM_TOK = Math.round(SYSTEM.length / 3);
-  const imgTokens = (w, h) => Math.min(4784, Math.ceil(w * h / 750));
+  /* naměřené výstupní tokeny (vč. přemýšlení) z dokončených čtení – odhad se jimi zpřesňuje */
+  const OUT_STATS_KEY = 'vykresy.outtok';
+  const statKey = (pass, cfg) => `${pass}|${cfg.effort || 'high'}|${cfg.output === 'compact' ? 'c' : 'f'}`;
+  function loadOutStats() { try { return JSON.parse(localStorage.getItem(OUT_STATS_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  /** uloží výstupní tokeny částí dokončeného čtení (parts = {klíč: {usage}}), drží posledních ~40 hodnot na průchod */
+  function recordUsage(parts, cfg) {
+    try {
+      const st = loadOutStats();
+      for (const [k, rec] of Object.entries(parts || {})) {
+        const o = rec && rec.usage && rec.usage.output_tokens;
+        if (!o || rec.recorded) continue;
+        const sk = statKey(k.split(':')[0], cfg), s = st[sk] || { n: 0, sum: 0 };
+        if (s.n >= 40) { s.sum *= 39 / 40; s.n = 39; }
+        s.n++; s.sum += o; st[sk] = s; rec.recorded = true;
+      }
+      localStorage.setItem(OUT_STATS_KEY, JSON.stringify(st));
+    } catch (e) { /* jen pomůcka */ }
+  }
+  function outTokens(pass, cfg, stats) {
+    const s = stats[statKey(pass, cfg)];
+    if (s && s.n >= 3) return s.sum / s.n;
+    return OUT_TOK[pass] * (EFFORT_K[cfg.effort] || 1) * (cfg.output === 'compact' && pass !== 'overview' ? COMPACT_K : 1);
+  }
   function estimate(sheet, cfg) {
-    const { tiles, jobs, depth } = plan(sheet, cfg);
-    const maxSide = cfg.maxImage || 2400, k = EFFORT_K[cfg.effort] || 1;
-    let inTok = 0, outTok = 0, cacheTok = 0, sec = 0;
+    const { tiles, jobs, depth, skipped } = plan(sheet, cfg);
+    const maxSide = cfg.maxImage || 2400, stats = loadOutStats();
+    let inTok = 0, writeTok = 0, readTok = 0, outTok = 0, sec = 0;
+    const imgSeen = new Set();
     jobs.forEach((j, i) => {
-      const s = Math.min(1, maxSide / Math.max(j.tile.w, j.tile.h));
-      inTok += imgTokens(j.tile.w * s, j.tile.h * s) + 250 + (j.pass === 'check' ? 3000 : 0);
-      if (i === 0) inTok += SYSTEM_TOK; else cacheTok += SYSTEM_TOK;
-      const o = OUT_TOK[j.pass] * k;
+      const L = Math.max(j.tile.w, j.tile.h), s = Math.min(1, fitSide(j.tile.w, j.tile.h, maxSide) / L);
+      const img = imgTokens(Math.round(j.tile.w * s), Math.round(j.tile.h * s));
+      if (i === 0) writeTok += SYSTEM_TOK; else readTok += SYSTEM_TOK;   // system prompt: jeden zápis, pak čtení z cache
+      if (j.cacheImage && imgSeen.has(j.ti)) readTok += img;
+      else if (j.cacheImage) { imgSeen.add(j.ti); writeTok += img; } else inTok += img;
+      inTok += 250 + (j.pass === 'check' ? 3000 : 0);
+      const o = outTokens(j.pass, cfg, stats);
       outTok += o; sec += 10 + o / 60;                            // ≈ 60 tokenů/s výstupu + režie požadavku
     });
     const conc = Math.min(3, jobs.length);
     const p = PRICES[cfg.model] || PRICES['claude-opus-5-5'];
-    const usd = (inTok * p[0] + SYSTEM_TOK * p[0] * 0.25 + outTok * p[1] + cacheTok * p[2]) / 1e6;
-    return { requests: jobs.length, tiles: tiles.length, passes: depth.passes.length, check: depth.check,
-      input: Math.round(inTok + cacheTok), output: Math.round(outTok), minutes: sec / conc / 60, usd };
+    const k = cfg.batch ? 0.5 : 1;                                // Message Batches: poloviční cena všech tokenů
+    const usd = k * (inTok * p[0] + writeTok * p[0] * 1.25 + readTok * p[2] + outTok * p[1]) / 1e6;
+    return { requests: jobs.length, tiles: tiles.length, skipped, passes: depth.passes.length, check: depth.check, batch: !!cfg.batch,
+      input: Math.round(inTok + writeTok + readTok), output: Math.round(outTok), minutes: sec / conc / 60, usd, czk: usd * CZK_PER_USD };
   }
   function describeEstimate(e) {
     const tis = (n) => Math.round(n / 1000);
-    const min = e.minutes < 1.5 ? '1–2' : `${Math.max(1, Math.round(e.minutes * 0.7))}–${Math.round(e.minutes * 1.3)}`;
-    return `${e.requests} požadavků (${e.tiles} ${e.tiles === 1 ? 'výřez' : e.tiles < 5 ? 'výřezy' : 'výřezů'} × ${e.passes} ${e.passes === 1 ? 'průchod' : 'průchody'}` +
-      `${e.check ? ' + kontrola úplnosti' : ''}${e.tiles > 1 ? ' + přehled' : ''}), ` +
-      `≈ ${tis(e.input)} tis. vstupních a ${tis(e.output)} tis. výstupních tokenů, ≈ ${min} min, ≈ $${e.usd.toFixed(e.usd < 1 ? 2 : 1)}`;
+    const min = e.batch ? 'obvykle do 1 h (nejvýš 24 h)' : e.minutes < 1.5 ? '1–2 min' : `${Math.max(1, Math.round(e.minutes * 0.7))}–${Math.round(e.minutes * 1.3)} min`;
+    const live = e.tiles - (e.skipped || 0);
+    return `${e.requests} požadavků (${live} ${live === 1 ? 'výřez' : live > 1 && live < 5 ? 'výřezy' : 'výřezů'} × ${e.passes} ${e.passes === 1 ? 'průchod' : 'průchody'}` +
+      `${e.check ? ' + kontrola úplnosti' : ''}${e.tiles > 1 ? ' + přehled' : ''}${e.skipped ? `; ${e.skipped} prázdných výřezů se neposílá` : ''}), ` +
+      `≈ ${tis(e.input)} tis. vstupních a ${tis(e.output)} tis. výstupních tokenů, ≈ ${min}, ≈ $${e.usd.toFixed(e.usd < 1 ? 2 : 1)} (≈ ${Math.round(e.czk)} Kč)` +
+      `${e.batch ? ' – dávkové čtení se slevou 50 %' : ''}`;
   }
 
   function friendlyError(A, e) {
@@ -386,46 +474,53 @@ ${TEMPLATE}`;
   /** chyby, po kterých nemá smysl posílat další části */
   const isFatal = (A, e) => !!(e && (e.fatal || (A && (e instanceof A.AuthenticationError || e instanceof A.PermissionDeniedError || e instanceof A.NotFoundError))));
 
-  async function callClaude(client, A, cfg, b64, userText, signal) {
-    const ask = (extra) => ({
+  /** parametry požadavku (stejné pro živé čtení i dávku); cacheImage = obrázek výřezu do cache (víc průchodů téhož výřezu) */
+  function buildParams(cfg, b64, userText, opts = {}) {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } };
+    if (opts.cacheImage) image.cache_control = { type: 'ephemeral' };
+    return {
       model: cfg.model,
       max_tokens: 64000,
       thinking: { type: 'adaptive' },
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],   // stejné pro všechny části → čtení z cache
       output_config: { effort: cfg.effort },
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } },
-          { type: 'text', text: userText + extra },
-        ],
-      }],
-    });
+      messages: [{ role: 'user', content: [image, { type: 'text', text: userText }] }],
+    };
+  }
+  /** text a data z hotové odpovědi; chyby odmítnutí / useknutí / neplatného JSON */
+  function readMessage(msg) {
+    if (msg.stop_reason === 'refusal') {
+      const why = msg.stop_details && msg.stop_details.explanation ? ': ' + msg.stop_details.explanation : '';
+      throw new Error('Model požadavek odmítl' + why);
+    }
+    if (msg.stop_reason === 'max_tokens') throw new Error('odpověď byla useknuta (příliš mnoho prvků) – zvolte v Nastavení více výřezů');
+    const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    return { text, data: toResult(parseJson(text)) };
+  }
+
+  async function callClaude(client, A, cfg, b64, userText, signal, opts = {}) {
     let lastErr = null;
     const usage = { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const params = ask(attempt ? '\nPOZOR: předchozí odpověď nebyla platný JSON. Vrať jen samotný JSON objekt, nic jiného.' : '');
+      const params = buildParams(cfg, b64, userText + (attempt ? '\nPOZOR: předchozí odpověď nebyla platný JSON. Vrať jen samotný JSON objekt, nic jiného.' : ''), opts);
       let msg;
+      const started = (st) => { if (opts.onStart) { try { st.on('streamEvent', () => opts.onStart()); } catch (x) { /* starší SDK */ } } return st; };
       try {
         // server-side fallback: když model požadavek odmítne, API ho zopakuje na záložním modelu
-        const stream = client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal });
+        const stream = started(client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal }));
         msg = await stream.finalMessage();
       } catch (e) {
         if (e instanceof A.BadRequestError && /fallback/i.test(e.message || '')) {
-          msg = await client.messages.stream(params, { signal }).finalMessage();
+          msg = await started(client.messages.stream(params, { signal })).finalMessage();
         } else throw e;
       }
       const u = msg.usage || {};
       usage.input_tokens += u.input_tokens || 0; usage.output_tokens += u.output_tokens || 0;
       usage.cache_read += u.cache_read_input_tokens || 0; usage.cache_write += u.cache_creation_input_tokens || 0;
-      if (msg.stop_reason === 'refusal') {
-        const why = msg.stop_details && msg.stop_details.explanation ? ': ' + msg.stop_details.explanation : '';
-        throw new Error('Model požadavek odmítl' + why);
-      }
-      if (msg.stop_reason === 'max_tokens') throw new Error('odpověď byla useknuta (příliš mnoho prvků) – zvolte v Nastavení více výřezů');
-      const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+      if (msg.stop_reason === 'refusal' || msg.stop_reason === 'max_tokens') { try { readMessage(msg); } catch (e) { e.usage = usage; throw e; } }
       try {
-        return { text, data: toResult(parseJson(text)), usage, model: msg.model };
+        const r = readMessage(msg);
+        return { text: r.text, data: r.data, usage, model: msg.model };
       } catch (e) { lastErr = e; }
     }
     const err = new Error('odpověď modelu není platný JSON (' + (lastErr && lastErr.message) + ')');
@@ -852,7 +947,18 @@ ${TEMPLATE}`;
         'Projdi obrázek systematicky po pásech shora dolů, zleva doprava, a najdi VŠE, co v seznamu CHYBÍ: každý úsek každého kótovacího řetězce na všech stranách (vnější, vnitřní, drobné tloušťky, svislé, kóty os, celkové; dvojí hodnoty v závorce, ruční opravy), výškové kóty, osy a jejich kroužky, označení prvků v kroužcích a rámečcích, každý text a řádek popisu, bloky poznámek, skladeb a tabulek, čísla a názvy místností, plochy, značky řezů, šipky, šrafované plochy (i sloupy), izolace, úhlopříčky polí a prostupů, ostatní čáry, otvory a zdi. ' +
         'Vrať JSON JEN s chybějícími prvky (co už v seznamu je, NEOPAKUJ); když nic nechybí, vrať prázdné seznamy. Zjevnou chybu v seznamu (špatně přečtené číslo, chybný text) napiš do warnings a místo dej do unreadable. Nečitelná místa vždy do unreadable.\n' + keysTxt;
     }
-    return `${head}${where}\n${PASSES[j.pass].focus}\n${keysTxt}`;
+    return `${head}${where}\n${PASSES[j.pass].focus}\n${keysTxt}${compactText(j, t)}`;
+  }
+  /** [úspora, volitelné] úsporný výstup: bez prázdných klíčů a jen prvky z jádra výřezu (překryv čte soused) */
+  function compactText(j, t) {
+    if (!j.compact) return '';
+    let s = '\nÚSPORNÝ ZÁPIS: klíče s hodnotou null, "" nebo false a thickness_px/height_px/angle_deg rovné 0 vynech (program je doplní); výčtové hodnoty (kind, category, confidence, material, chain_role…) piš vždy.';
+    const c = j.tile.core, sc = t.scale || 1;
+    if (j.tile.cols * j.tile.rows > 1 && c) {
+      const X = (x) => Math.round((x - t.x) * sc), Y = (y) => Math.round((y - t.y) * sc), m = Math.round(0.5 * Math.min(c.x1 - c.x0, c.y1 - c.y0) * 0.1 * sc);
+      s += ` Uváděj jen prvky, jejichž střed (u kót střed čísla, u čar a zdí kterýkoli bod) leží v obdélníku x ${Math.max(0, X(c.x0) - m)}–${X(c.x1) + m}, y ${Math.max(0, Y(c.y0) - m)}–${Y(c.y1) + m} px; prvky celé mimo něj přečte sousední výřez.`;
+    }
+    return s;
   }
 
   /* ---------- odolnost: dočasné chyby, limity API, viditelnost ---------- */
@@ -902,7 +1008,8 @@ ${TEMPLATE}`;
   /** klíč části čtení (stejný pro stejný plán) a podpis plánu (když se liší, uložené části nejde použít) */
   const jobKey = (j) => `${j.pass}:${j.ti}`;
   function planSig(sheet, cfg) {
-    return [Math.round(sheet.w), Math.round(sheet.h), Math.round(sheet.dpi || 300), cfg.tiles || 'auto', cfg.depth || 'max', cfg.maxImage || 2400].join('|');
+    return [Math.round(sheet.w), Math.round(sheet.h), Math.round(sheet.dpi || 300), cfg.tiles || 'auto', cfg.depth || 'max', cfg.maxImage || 2400]
+      .concat(cfg.skip && cfg.skip.length ? ['s' + cfg.skip.join('.')] : []).join('|');
   }
 
   /**
@@ -915,6 +1022,8 @@ ${TEMPLATE}`;
    *   onFail(klíč, chyba, info) / onEvent(typ, info) – chyby a události (čekání na limit, snížení souběhu)
    *   concurrency (výchozí 3), maxAttempts (výchozí 6), sleep(ms, signal) (testy: bez čekání),
    *   ignoreVisibility (testy: nečekat na návrat appky na obrazovku)
+   *   [úspora] batch: {phase: {id, keys}} – rozpracované dávky (cfg.batch); onBatch(phase, info|null) – uložit / smazat;
+   *   batchClient (testy: místo client.messages.batches), pollMs (výchozí 30 s)
    */
   async function analyze(sheet, cfg, onProgress, signal, hooks = {}) {
     const W = sheet.w, H = sheet.h;
@@ -924,7 +1033,7 @@ ${TEMPLATE}`;
     const zz = hooks.sleep || sleep;
     const ev = (type, info) => { try { if (hooks.onEvent) hooks.onEvent(type, info); } catch (x) { /* nic */ } };
     let A = null, client = null;
-    if (!hooks.call) {
+    if (!hooks.call && !hooks.batchClient) {
       A = await loadSdk();
       // opakování řídí analyze (čekání podle retry-after, snížení souběhu, čekání na návrat appky na obrazovku)
       client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 0, timeout: 15 * 60 * 1000 });
@@ -935,8 +1044,9 @@ ${TEMPLATE}`;
       const key = `${Math.round(tile.x)},${Math.round(tile.y)},${Math.round(tile.w)},${Math.round(tile.h)}`;
       if (!imgCache.has(key)) {
         const p = (async () => {
-          if (hooks.tileImage) return hooks.tileImage(tile, maxSide);
-          const r = await PY.call('tile_jpeg', { x: tile.x, y: tile.y, w: tile.w, h: tile.h, max_side: maxSide, quality: 88 });
+          const side = fitSide(tile.w, tile.h, maxSide);         // v limitech API → Claude obrázek nezmenšuje, souřadnice sedí
+          if (hooks.tileImage) return hooks.tileImage(tile, side);
+          const r = await PY.call('tile_jpeg', { x: tile.x, y: tile.y, w: tile.w, h: tile.h, max_side: side, quality: 88 });
           const b64 = await Img.blobToBase64(new Blob([r._bin], { type: 'image/jpeg' }));
           return { b64, x: r.x, y: r.y, w: r.w, h: r.h, scale: r.scale, out_w: r.out_w, out_h: r.out_h };
         })();
@@ -946,11 +1056,13 @@ ${TEMPLATE}`;
       return imgCache.get(key);
     };
 
-    const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, usd: 0 };
+    const pr = PRICES[cfg.model] || PRICES['claude-opus-5-5'];
     const addUsage = (u) => {
       if (!u) return;
       usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0;
       usage.cache_read += u.cache_read || 0; usage.cache_write += u.cache_write || 0;
+      usage.usd += ((u.input_tokens || 0) * pr[0] + (u.cache_write || 0) * pr[0] * 1.25 + (u.output_tokens || 0) * pr[1] + (u.cache_read || 0) * pr[2]) / 1e6 * (u.batch ? 0.5 : 1);
     };
     let done = 0, doneNew = 0, modelUsed = cfg.model, fatal = null, calls = 0;
     let limit = Math.max(1, hooks.concurrency || cfg.concurrency || 3);
@@ -975,6 +1087,19 @@ ${TEMPLATE}`;
     };
     report(resumed ? `Navazuji na rozpracované čtení – zbývá ${jobs.length - resumed} z ${jobs.length} částí…` : `Posílám výkres Claudovi – ${jobs.length} částí…`);
 
+    /* [úspora] první požadavek čtení jde sám: ostatní čekají, až začne odpovídat (system prompt je pak v cache)
+       – jinak by 3 souběžné požadavky zapsaly ~5,5 tis. tokenů do cache třikrát (zápis 1,25×, čtení 0,05×). */
+    let warm = null;
+    const warmGate = async () => {
+      if (!warm) {
+        let res; const p = new Promise(r => { res = r; });
+        const t = setTimeout(() => res(), hooks.warmMs ?? 45000);   // pojistka: nečekat déle než 45 s
+        warm = p;
+        return () => { clearTimeout(t); res(); };
+      }
+      await warm;
+      return null;
+    };
     const runJob = async (i) => {
       const j = jobs[i], key = jobKey(j);
       if (fatal) { results[i] = { ok: false, job: j, error: fatal }; return; }
@@ -987,7 +1112,12 @@ ${TEMPLATE}`;
           const t = await tileImage(j.tile);
           const text = jobText(j, t);
           calls++;
-          const r = hooks.call ? await hooks.call(j, t, text, signal) : await callClaude(client, A, cfg, t.b64, text, signal);
+          const open = await warmGate();
+          let r;
+          try {
+            r = hooks.call ? await hooks.call(j, t, text, signal, { cacheImage: !!j.cacheImage })
+              : await callClaude(client, A, cfg, t.b64, text, signal, { cacheImage: !!j.cacheImage, onStart: open || undefined });
+          } finally { if (open) open(); }
           const data = transform(r.data ? toResult(r.data) : toResult(parseJson(r.text)), 1 / t.scale, t.x, t.y);
           results[i] = { ok: true, job: j, data };
           addUsage(r.usage);
@@ -1040,9 +1170,103 @@ ${TEMPLATE}`;
     };
     const srcOf = (r) => ({ kind: r.job.pass === 'overview' ? 'overview' : r.job.pass === 'check' ? 'check' : 'tile', pass: r.job.pass, tile: r.job.tile, data: r.data });
 
+    const run = (idx) => (cfg.batch ? runBatch(idx) : pool(idx));
+
+    /* [úspora, volitelné] Message Batches API: všechny části fáze jedním požadavkem za poloviční cenu.
+       Výsledek obvykle do hodiny (nejvýš 24 h). Číslo dávky se hned uloží (hooks.onBatch) – appku jde zavřít
+       a po „Dokončit čtení“ se jen vyzvednou výsledky (nic se neplatí znovu). */
+    const runBatch = async (idx) => {
+      const todo = idx.filter(i => !results[i]);
+      if (!todo.length) return;
+      const phase = jobs[todo[0]].phase;
+      const bc = hooks.batchClient || client.messages.batches;
+      const cid = (j) => jobKey(j).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const byCid = new Map(todo.map(i => [cid(jobs[i]), i]));
+      const imgs = new Map();
+      for (const i of todo) imgs.set(i, await tileImage(jobs[i].tile));
+      const savedB = (hooks.batch || {})[phase];
+      let id = savedB && savedB.id && todo.every(i => (savedB.keys || []).includes(cid(jobs[i]))) ? savedB.id : null;
+      const netRetry = async (fn, what) => {
+        for (let a = 0; ; a++) {
+          if (signal && signal.aborted) throw abortErr();
+          if (!hooks.ignoreVisibility) await waitVisible(signal);
+          try { return await fn(); } catch (e) {
+            if (signal && signal.aborted) throw abortErr();
+            const kind = transientKind(e);
+            if (!kind || a + 1 >= maxAttempts) throw e;
+            const wait = retryDelay(e, a, kind);
+            waitNote = `⏳ ${what}: ${kind === 'rate' ? 'limit API' : 'výpadek spojení'} – zkouším znovu za ${Math.round(wait / 1000)} s`;
+            report('Dávkové čtení'); ev('retry', { key: 'dávka', status: e.status, wait_s: Math.round(wait / 1000), attempt: a + 1, error: e });
+            await zz(wait, signal);
+          }
+        }
+      };
+      if (id) {
+        try { await netRetry(() => bc.retrieve(id), 'kontrola dávky'); } catch (e) {
+          if (e && (e.status === 404 || (A && e instanceof A.NotFoundError))) id = null; else throw e;
+        }
+      }
+      if (!id) {
+        const requests = todo.map(i => {
+          const j = jobs[i], t = imgs.get(i);
+          return { custom_id: cid(j), params: buildParams(cfg, t.b64, jobText(j, t), { cacheImage: !!j.cacheImage }) };
+        });
+        report(`Odesílám dávku – ${requests.length} částí…`);
+        calls += requests.length;
+        const b = await netRetry(() => bc.create({ requests }), 'odeslání dávky');
+        id = b.id;
+        try { if (hooks.onBatch) await hooks.onBatch(phase, { id, keys: requests.map(r => r.custom_id), created: Date.now() }); } catch (x) { ev('save_failed', { key: 'dávka', message: x.message }); }
+        ev('batch_created', { id, phase, n: requests.length });
+      }
+      // čekání na dokončení (appka může být zavřená – po návratu se pokračuje touto smyčkou)
+      for (;;) {
+        const b = await netRetry(() => bc.retrieve(id), 'kontrola dávky');
+        const rc = b.request_counts || {};
+        const fin = (rc.succeeded || 0) + (rc.errored || 0) + (rc.canceled || 0) + (rc.expired || 0);
+        waitNote = `Dávka ${phase === 2 ? '(kontrola úplnosti) ' : ''}u Anthropicu: hotovo ${fin} z ${todo.length} · obvykle do 1 h, nejvýš 24 h.\nAppku můžete zavřít – po návratu dejte „Dokončit čtení“ (nic se neplatí znovu).`;
+        report('Dávkové čtení – čekám na výsledky');
+        if (b.processing_status === 'ended') break;
+        await zz(hooks.pollMs ?? 30000, signal);
+      }
+      waitNote = '';
+      const seen = new Set();
+      const iter = await netRetry(() => bc.results(id), 'stažení výsledků');
+      for await (const r of iter) {
+        const i = byCid.get(r.custom_id);
+        if (i == null || results[i]) continue;
+        seen.add(i);
+        const j = jobs[i], key = jobKey(j), t = imgs.get(i);
+        const res = r.result || {};
+        if (res.type === 'succeeded') {
+          const msg = res.message, u = msg.usage || {};
+          const us = { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, batch: true };
+          addUsage(us);
+          try {
+            const data = transform(readMessage(msg).data, 1 / t.scale, t.x, t.y);
+            results[i] = { ok: true, job: j, data };
+            if (msg.model) modelUsed = msg.model;
+            try { if (hooks.onPart) await hooks.onPart(key, { data, usage: us, model: msg.model || null }); } catch (x) { ev('save_failed', { key, message: x.message }); }
+          } catch (e) {
+            const m = friendlyError(A, e);
+            results[i] = { ok: false, job: j, error: m };
+            try { if (hooks.onFail) hooks.onFail(key, e, { message: m, attempts: 1 }); } catch (x) { /* nic */ }
+          }
+        } else {
+          const er = res.error && (res.error.error || res.error);
+          const m = res.type === 'expired' ? 'dávka vypršela (24 h) – dočtěte znovu' : res.type === 'canceled' ? 'dávka zrušena' : `chyba v dávce: ${(er && (er.message || er.type)) || res.type}`;
+          results[i] = { ok: false, job: j, error: m };
+          try { if (hooks.onFail) hooks.onFail(key, new Error(m), { message: m, attempts: 1 }); } catch (x) { /* nic */ }
+        }
+        done++; doneNew++;
+        report(`Dávka – ${PASSES[j.pass].label} – ${j.tile.label}`);
+      }
+      for (const i of todo) if (!results[i]) { results[i] = { ok: false, job: jobs[i], error: 'výsledek chybí v dávce' }; done++; }
+      try { if (hooks.onBatch) await hooks.onBatch(phase, null); } catch (x) { /* nic */ }
+    };
+
     // 1. přehled + zaměřené průchody
     const idx1 = jobs.map((j, i) => j.phase === 1 ? i : -1).filter(i => i >= 0);
-    await pool(idx1);
+    await run(idx1);
     const ok1 = idx1.map(i => results[i]).filter(r => r && r.ok);
     if (!ok1.length) {
       const e = new Error(idx1.map(i => results[i] && results[i].error).find(Boolean) || 'Čtení selhalo.');
@@ -1059,7 +1283,7 @@ ${TEMPLATE}`;
         const t = await tileImage(jobs[i].tile);
         jobs[i].found = foundList(merged, { ...t, x: t.x, y: t.y, w: t.w || jobs[i].tile.w, h: t.h || jobs[i].tile.h });
       }
-      await pool(idx2);
+      await run(idx2);
       const okAll = results.filter(r => r && r.ok);
       merged = merge(okAll.map(srcOf), W, H);
     }
@@ -1077,14 +1301,13 @@ ${TEMPLATE}`;
           note: `část čtení selhala (${r.error}) – zkontrolujte tuto oblast nebo ji dočtěte` });
       }
     }
-    const p = PRICES[cfg.model] || PRICES['claude-opus-5-5'];
-    const usd = (usage.input * p[0] + usage.cache_write * p[0] * 1.25 + usage.output * p[1] + usage.cache_read * p[2]) / 1e6;
+    const usd = usage.usd;
     return {
       result: merged,
       failedKeys: failed.map(r => jobKey(r.job)),
       calls, resumed,
       usage: { input: usage.input + usage.cache_read + usage.cache_write, output: usage.output, cache_read: usage.cache_read, model: modelUsed,
-        requests: jobs.length, failed: failed.length, tiles: tiles.length, depth: cfg.depth || 'max', seconds: Math.round((Date.now() - t0) / 1000), usd },
+        requests: jobs.length, failed: failed.length, tiles: tiles.length, skipped: (cfg.skip || []).length, batch: !!cfg.batch, depth: cfg.depth || 'max', seconds: Math.round((Date.now() - t0) / 1000), usd },
     };
   }
 
@@ -1108,7 +1331,7 @@ ${TEMPLATE}`;
   }
 
   return {
-    analyze, fake, testKey, estimate, describeEstimate, plan, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
+    analyze, fake, testKey, estimate, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
     SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult,
     _geo: { clipPoly, clipSeg, clipPolyline, mergeDims, mergeSegs, mergeWalls },
   };

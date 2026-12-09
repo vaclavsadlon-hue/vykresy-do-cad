@@ -54,6 +54,54 @@ def binarize(norm: np.ndarray, dpi: float) -> np.ndarray:
     return keep[lab].astype(np.uint8)
 
 
+# ---------------------------------------------------------------- obsah výřezů (vynechání prázdných)
+def tile_content(gray: np.ndarray, dpi: float, tiles, thr: int = 228, band_mm: float = 30.0, frame_mm: float = 40.0,
+                 speck_mm: float = 0.8):
+    """
+    Kolik kresby je ve výřezech listu (pro vynechání prázdných výřezů při čtení Claudem).
+    Záměrně citlivé: inkoustem je každý pixel aspoň o ~7 % tmavší než papír (i slabá tužka),
+    drobné tečky pod `speck_mm` se nepočítají. Rámeček listu (dlouhé vodorovné/svislé čáry
+    v pásu `band_mm` u okraje listu) se odečte – výřez jen s rámečkem je prázdný.
+    tiles = [{x, y, w, h}] v px listu. Vrací [{blobs, ink_px, ink_frac}]; prázdný = blobs == 0.
+    """
+    H, W = gray.shape
+    band = int(round(mm2px(band_mm, dpi)))
+    L = max(15, int(mm2px(frame_mm, dpi)))
+    min_ext = max(3, int(round(mm2px(speck_mm, dpi))))
+    # celý list najednou (rychlejší než po výřezech – v Pyodide ~10× pomalejší než CPython)
+    ink = (normalize(gray, dpi) < thr).astype(np.uint8)
+    # rámeček listu: dlouhé rovné čáry jen v pásech u okraje listu
+    r = max(1, int(round(dpi / 300)))
+    for sl in ((slice(0, band), slice(None)), (slice(H - band, H), slice(None)), (slice(None), slice(0, band)), (slice(None), slice(W - band, W))):
+        strip = ink[sl]
+        if not strip.any():
+            continue
+        frame = np.zeros_like(strip)
+        for k in ((L, 1), (1, L)):
+            dil = cv2.dilate(strip, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 2 * r + 1) if k[1] == 1 else (2 * r + 1, 1)))
+            frame |= cv2.morphologyEx(dil, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, k))
+        frame = cv2.dilate(frame, cv2.getStructuringElement(cv2.MORPH_RECT, (2 * r + 3, 2 * r + 3)))
+        ink[sl] = strip & (1 - frame)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    ext = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    big = ext >= min_ext
+    big[0] = False
+    keep = big[lab].astype(np.uint8)
+    bx0, by0 = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
+    bx1, by1 = bx0 + stats[:, cv2.CC_STAT_WIDTH], by0 + stats[:, cv2.CC_STAT_HEIGHT]
+    out = []
+    for t in tiles:
+        x0, y0 = max(0, int(t["x"])), max(0, int(t["y"]))
+        x1, y1 = min(W, int(round(t["x"] + t["w"]))), min(H, int(round(t["y"] + t["h"])))
+        if x1 <= x0 or y1 <= y0:
+            out.append({"blobs": 0, "ink_px": 0, "ink_frac": 0.0})
+            continue
+        px = int(keep[y0:y1, x0:x1].sum())
+        nb = int((big & (bx0 < x1) & (bx1 > x0) & (by0 < y1) & (by1 > y0)).sum()) if px else 0
+        out.append({"blobs": nb, "ink_px": px, "ink_frac": round(px / float((x1 - x0) * (y1 - y0)), 6)})
+    return out
+
+
 # ---------------------------------------------------------------- vodorovné / svislé čáry
 def _axis_segments(ink: np.ndarray, axis: str, dpi: float, min_len_mm: float = 4.0):
     """
