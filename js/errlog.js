@@ -13,7 +13,7 @@ const ErrLog = (() => {
   const KEY = 'vykresy.errlog';
   const RUN_KEY = 'vykresy.running';
   const MAX = 50;
-  const BUILD = 'oprava-cteni-2026-12-08';
+  const BUILD = 'ucty-cloud-2026-12-09';
 
   function load() { try { const a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function store(a) {
@@ -53,6 +53,12 @@ const ErrLog = (() => {
     }
     const a = load(); a.push(rec); store(a);
     try { if (typeof Diag !== 'undefined') Diag.event('error', { where: step, message: rec.message }); } catch (x) { /* nic */ }
+    try {   // do časové osy účtu (chyby samotné synchronizace ne – zacyklilo by se to)
+      if (typeof Cloud !== 'undefined' && Cloud.user && !/^cloud/.test(step || '')) {
+        const { t, build, stack, ...par } = rec;
+        Cloud.op(rec.level === 'info' ? 'udalost' : 'chyba', `${step}: ${rec.message || ''}`, par, extra.project || (typeof App !== 'undefined' && App.project ? App.project.id : null));
+      }
+    } catch (x) { /* nic */ }
     updateInfo();
     return rec;
   }

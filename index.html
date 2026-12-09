@@ -18,12 +18,14 @@
 <body>
 <header class="topbar">
   <h1 id="title">Výkresy do CAD</h1>
+  <button id="cloudChip" class="chip cloudchip" title="Účet a synchronizace" hidden>☁</button>
   <span id="pyStatus" class="chip" title="Stav výpočetního jádra">jádro…</span>
 </header>
 
 <main>
   <!-- ================= DOMŮ ================= -->
   <section id="scr-home" class="screen active">
+    <div id="acctBar" class="acctbar" hidden></div>
     <div class="actions">
       <label class="bigbtn" for="inPhoto"><span class="ico">📷</span><span><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span></label>
       <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
@@ -34,6 +36,47 @@
     </div>
     <h2>Uložené projekty</h2>
     <div id="projList" class="projlist"><p class="muted">Zatím žádné projekty.</p></div>
+  </section>
+
+  <!-- ================= ÚČET ================= -->
+  <section id="scr-account" class="screen">
+    <h2>Účet</h2>
+    <div id="acctOut" class="card">
+      <p class="small muted">S účtem se každý sken, čtení, oprava i export ukládá do cloudu – projekty pak otevřete i v jiném zařízení. Bez účtu appka funguje jen v tomto zařízení.</p>
+      <form id="loginForm" autocomplete="on">
+        <label class="field">Jméno
+          <input id="loginName" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32">
+        </label>
+        <label class="field">Heslo
+          <input id="loginPass" name="password" type="password" autocomplete="current-password" required minlength="6">
+        </label>
+        <label class="field" id="loginPass2Row" hidden>Heslo znovu (kontrola)
+          <input id="loginPass2" type="password" autocomplete="new-password" minlength="6">
+        </label>
+        <p id="loginMsg" class="small" role="alert"></p>
+        <div class="row">
+          <button id="btnLogin" type="submit" class="btn primary">Přihlásit</button>
+          <button id="btnRegister" type="button" class="btn">Registrovat</button>
+          <button id="btnNoAcct" type="button" class="btn">Pokračovat bez účtu</button>
+        </div>
+      </form>
+    </div>
+    <div id="acctIn" class="card" hidden>
+      <p>Přihlášen(a) jako <b id="acctName"></b></p>
+      <p id="syncInfo" class="small muted"></p>
+      <progress id="syncProg" max="1" hidden></progress>
+      <div class="row">
+        <button id="btnSyncNow" class="btn">↻ Synchronizovat teď</button>
+        <button id="btnHistory" class="btn">🕑 Historie operací</button>
+        <button id="btnLogout" class="btn">Odhlásit</button>
+      </div>
+      <ol id="histList" class="list hist" hidden></ol>
+      <details class="small"><summary class="muted">Smazat účet</summary>
+        <p class="small muted">Smaže účet a všechna jeho data v cloudu (skeny, čtení, exporty, historii). Nejde vrátit.</p>
+        <button id="btnDelAcct" class="btn bad">Smazat účet a všechna data</button>
+      </details>
+    </div>
+    <p id="acctNoCloud" class="muted small" hidden>Cloud není nastavený (js/config.js) – appka funguje jen v tomto zařízení.</p>
   </section>
 
   <!-- ================= ROHY ================= -->
@@ -273,17 +316,20 @@
   </div>
 </div>
 
-<script src="js/errlog.js?v=1"></script>
+<script src="js/config.js?v=2"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
+<script src="js/errlog.js?v=2"></script>
 <script src="js/pyrt.js?v=5"></script>
 <script src="js/img.js"></script>
-<script src="js/store.js?v=2"></script>
+<script src="js/store.js?v=3"></script>
+<script src="js/cloud.js?v=1"></script>
 <script src="js/ai.js?v=5"></script>
 <script src="js/corners.js"></script>
 <script src="js/diag.js?v=3"></script>
 <script src="js/flow.js?v=3"></script>
-<script src="js/sweep.js?v=3"></script>
-<script src="js/multishot.js?v=3"></script>
+<script src="js/sweep.js?v=4"></script>
+<script src="js/multishot.js?v=4"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/app.js?v=6"></script>
 </body>
 </html>

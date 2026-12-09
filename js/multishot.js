@@ -46,6 +46,7 @@ const Multi = (() => {
   /* ---------------- 1) přehled ---------------- */
   async function overviewFile(file) {
     try {
+      App.addOriginal(file, 'prehled');
       const bm = await Img.fileToBitmap(file);
       await useOverview(bm, sim ? 'simulace' : 'fotoaparát');
     } catch (e) { App.error(e); }
@@ -95,6 +96,7 @@ const Multi = (() => {
     App.busy(`Lícuji část ${cell.n} na přehled…`);
     try {
       const t0 = performance.now();
+      App.addOriginal(file, 'cast', { n: cell.n, rect_mm: cell.rect });
       const bm = await Img.fileToBitmap(file);
       const [bw, bh] = Img.srcSize(bm);
       if (cell.kf >= 0) {                       // fotí se znovu → stará fotka pryč
