@@ -145,3 +145,10 @@ Ostrá volání API: klíč není k dispozici (`ANTHROPIC_API_KEY` ani přihlá�
 - Úsporný výstup (`COMPACT_K = 0,8`) a effort medium ověřit ostrým A/B čtením téhož listu (počet kót, textů a šraf proti režimu plného výstupu). Teprve pak zvažovat změnu výchozího nastavení.
 - Dávka a `server-side fallback`: v dávce nejde použít `fallbacks`. Odmítnutá část v dávce chybí a dá se dočíst živě.
 - `tile_content` paměť: celý list = label pole int32 (≈ 70 MB při A3 300 DPI) krátce před čtením. Na starších iPhonech sledovat v protokolu chyb.
+
+## Doplněk hlavní session při sloučení (2026-12-09)
+- Konflikt `sw.js` (souběžně vzhled v11) → `v12-2026-12-09-levnejsi-cteni`. Větev nezvýšila `PY_VERSION`, přestože mění `linework.py` a `api.py` → doplněno `PY_VERSION = '2026-12-09-tile-ink'`, `worker.js?v=11`, `pyrt.js?v=6`, `app.js?v=8` (jinak by telefon načetl staré `.py` z cache a `tile_ink` by chyběl).
+- Testy v hlavní složce: `run_all.py` 6/6 PASS; `nastroje/test_uspora.html` v prohlížeči vše OK; `PY.call('tile_ink')` v Pyodide existuje.
+- `tests/test_tile_content.py` v hlavní složce 12/13: „realistický list“ hlásí ztracené výřezy [3, 7, 8]. Vizuální kontrola: ty výřezy jsou prázdné, `truth_ink` v nich počítá skvrny papíru ze starší verze `tests/data/real/list_realny.jpg` (vygenerováno 2026-12-08; s daty přegenerovanými ve worktree 13/13). Detektor je v pořádku, kritérium testu je na skvrny citlivé – k úpravě v session spolehlivosti.
+- Skutečná fotka `IMG_3255` (bez srovnání listu): 12 výřezů, prázdných 0 – na reálné fotce nic nevynechá.
+
