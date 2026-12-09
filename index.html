@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Výkresy do CAD</title>
 <meta name="description" content="Digitalizace starých stavebních výkresů fotoaparátem telefonu do AutoCADu (DXF).">
-<meta name="theme-color" content="#1f3b57">
+<meta name="theme-color" content="#0f2e4d" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a1b2c" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,12 +15,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="ikony/ikona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2">
+<link rel="stylesheet" href="css/ikony.css?v=1">
 </head>
 <body>
 <header class="topbar">
   <h1 id="title">Výkresy do CAD</h1>
-  <button id="cloudChip" class="chip cloudchip" title="Účet a synchronizace" hidden>☁</button>
+  <button id="cloudChip" class="chip cloudchip" data-icon="cloud" title="Účet a synchronizace" hidden></button>
   <span id="pyStatus" class="chip" title="Stav výpočetního jádra">jádro…</span>
 </header>
 
@@ -27,22 +30,24 @@
   <section id="scr-home" class="screen active">
     <div id="acctBar" class="acctbar" hidden></div>
     <div class="actions">
-      <label class="bigbtn" for="inPhoto"><span class="ico">📷</span><span><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span></label>
+      <label class="bigbtn hero" for="inPhoto" tabindex="0"><span class="ico" data-icon="camera"></span><span class="txt"><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span><span class="go-chev" data-icon="chevron"></span></label>
       <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
-      <button class="bigbtn" id="btnMulti"><span class="ico">🔬</span><span><b>Detailní sken z více fotek</b><small>přehled + 4–6 fotek částí listu v plném rozlišení – nejpřesnější, až 600 DPI</small></span></button>
-      <button class="bigbtn" id="btnSweep"><span class="ico">🎞</span><span><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem s naváděním</small></span></button>
-      <label class="bigbtn" for="inFile"><span class="ico">🖼</span><span><b>Z galerie / PDF / zálohy</b><small>fotka, sken, PDF nebo záloha projektu</small></span></label>
+      <div class="group">
+        <button class="bigbtn" id="btnMulti"><span class="ico" data-icon="multi"></span><span class="txt"><b>Detailní sken z více fotek</b><small>přehled + 4–6 fotek částí listu v plném rozlišení – nejpřesnější, až 600 DPI</small></span><span class="go-chev" data-icon="chevron"></span></button>
+        <button class="bigbtn" id="btnSweep"><span class="ico" data-icon="sweep"></span><span class="txt"><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem s naváděním</small></span><span class="go-chev" data-icon="chevron"></span></button>
+        <label class="bigbtn" for="inFile" tabindex="0"><span class="ico" data-icon="image"></span><span class="txt"><b>Z galerie / PDF / zálohy</b><small>fotka, sken, PDF nebo záloha projektu</small></span><span class="go-chev" data-icon="chevron"></span></label>
+      </div>
       <input id="inFile" type="file" accept="image/*,application/pdf,.json,application/json" hidden>
     </div>
     <h2>Uložené projekty</h2>
-    <div id="projList" class="projlist"><p class="muted">Zatím žádné projekty.</p></div>
+    <div id="projList" class="projlist"><p class="empty" data-icon="folder">Zatím žádné projekty.</p></div>
   </section>
 
   <!-- ================= ÚČET ================= -->
   <section id="scr-account" class="screen">
     <h2>Účet</h2>
     <div id="acctOut" class="card">
-      <p class="small muted">S účtem se každý sken, čtení, oprava i export ukládá do cloudu – projekty pak otevřete i v jiném zařízení. Bez účtu appka funguje jen v tomto zařízení.</p>
+      <div class="acct-intro"><span class="ico" data-icon="cloud"></span><p class="small muted">S účtem se každý sken, čtení, oprava i export ukládá do cloudu – projekty pak otevřete i v jiném zařízení. Bez účtu appka funguje jen v tomto zařízení.</p></div>
       <form id="loginForm" autocomplete="on">
         <label class="field">Jméno
           <input id="loginName" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32">
@@ -62,21 +67,21 @@
       </form>
     </div>
     <div id="acctIn" class="card" hidden>
-      <p>Přihlášen(a) jako <b id="acctName"></b></p>
-      <p id="syncInfo" class="small muted"></p>
+      <div class="acct-user"><span class="avatar" data-icon="user"></span><div><p>Přihlášen(a) jako <b id="acctName"></b></p>
+      <p id="syncInfo" class="small muted"></p></div></div>
       <progress id="syncProg" max="1" hidden></progress>
       <div class="row">
-        <button id="btnSyncNow" class="btn">↻ Synchronizovat teď</button>
-        <button id="btnHistory" class="btn">🕑 Historie operací</button>
-        <button id="btnLogout" class="btn">Odhlásit</button>
+        <button id="btnSyncNow" class="btn" data-icon="refresh">Synchronizovat teď</button>
+        <button id="btnHistory" class="btn" data-icon="clock">Historie operací</button>
+        <button id="btnLogout" class="btn" data-icon="logout">Odhlásit</button>
       </div>
       <ol id="histList" class="list hist" hidden></ol>
       <details class="small"><summary class="muted">Smazat účet</summary>
         <p class="small muted">Smaže účet a všechna jeho data v cloudu (skeny, čtení, exporty, historii). Nejde vrátit.</p>
-        <button id="btnDelAcct" class="btn bad">Smazat účet a všechna data</button>
+        <button id="btnDelAcct" class="btn bad" data-icon="trash">Smazat účet a všechna data</button>
       </details>
     </div>
-    <p id="acctNoCloud" class="muted small" hidden>Cloud není nastavený (js/config.js) – appka funguje jen v tomto zařízení.</p>
+    <p id="acctNoCloud" class="empty small" data-icon="cloud-off" hidden>Cloud není nastavený (js/config.js) – appka funguje jen v tomto zařízení.</p>
   </section>
 
   <!-- ================= ROHY ================= -->
@@ -87,10 +92,10 @@
       <label class="field inline">Papír
         <select id="cornerPaper"><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option></select>
       </label>
-      <button id="cornerReset" class="btn">Celý obrázek</button>
+      <button id="cornerReset" class="btn" data-icon="corners">Celý obrázek</button>
       <button id="cornerFlat" class="btn" title="Obrázek je už srovnaný sken – použít bez perspektivy">Už je srovnaný</button>
       <button id="cornerCancel" class="btn">Zrušit</button>
-      <button id="cornerOk" class="btn primary">Srovnat ✓</button>
+      <button id="cornerOk" class="btn primary" data-icon="check">Srovnat</button>
     </div>
   </section>
 
@@ -100,7 +105,7 @@
       <video id="swVideo" playsinline muted autoplay></video>
       <canvas id="swSimCanvas" class="simcam" hidden></canvas>
       <div id="swFlash" class="flash"></div>
-      <div id="swArrow" class="bigarrow" hidden aria-hidden="true">➜</div>
+      <div id="swArrow" class="bigarrow" data-icon="arrow" hidden aria-hidden="true"></div>
       <div class="ovl top">
         <div id="swAdvice" class="advice lvl-info" role="status" aria-live="polite">…</div>
         <div data-phase="track" class="speed"><span>rychlost</span><div class="track"><div id="swSpeedBar" class="bar ok"></div></div></div>
@@ -110,20 +115,20 @@
       <div class="ovl bottom">
         <div id="swCount" class="count"></div>
         <div data-phase="overview" class="col">
-          <p id="swNativeHint" class="hint" hidden>Tip: přehled vyfoťte tlačítkem <b>📷 Fotoaparát</b> – má mnohem vyšší rozlišení než video a navádění se pak spolehlivě chytá kresby.</p>
+          <p id="swNativeHint" class="hint" hidden>Tip: přehled vyfoťte tlačítkem <b>Fotoaparát</b> – má mnohem vyšší rozlišení než video a navádění se pak spolehlivě chytá kresby.</p>
           <div class="row">
             <button id="swCancel" class="btn">Zrušit</button>
             <button id="swShoot" class="shutter" aria-label="Vyfotit celý list z videa"></button>
-            <label class="btn" for="swNative">📷 Fotoaparát</label>
+            <label class="btn" for="swNative" data-icon="camera">Fotoaparát</label>
             <input id="swNative" type="file" accept="image/*" capture="environment" hidden>
           </div>
           <span class="muted small" id="swRes"></span>
         </div>
         <div data-phase="track" class="row">
-          <button id="swCancel2" class="btn">✕</button>
-          <button id="swPause" class="btn">⏸ Pauza</button>
-          <button id="swTorch" class="btn" hidden>🔦 Světlo</button>
-          <button id="swDone" class="btn">✓ Hotovo – složit</button>
+          <button id="swCancel2" class="btn" data-icon="x" aria-label="Zrušit průjezd" title="Zrušit"></button>
+          <button id="swPause" class="btn" data-icon="pause">Pauza</button>
+          <button id="swTorch" class="btn" data-icon="torch" hidden>Světlo</button>
+          <button id="swDone" class="btn" data-icon="check">Hotovo – složit</button>
         </div>
         <div data-phase="compose" class="col">
           <progress id="swProg" max="1" value="0"></progress>
@@ -138,30 +143,30 @@
     <h2>Detailní sken z více fotek</h2>
     <p class="muted small">Nejpřesnější režim: fotky v plném rozlišení fotoaparátu. Každá část se napasuje na přehled, takže se chyby nesčítají.</p>
     <div class="card">
-      <div class="row spread"><b>1. Přehled celého listu</b><span id="msOvInfo" class="small muted"></span></div>
+      <div class="row spread"><b><span class="step-n">1</span>Přehled celého listu</b><span id="msOvInfo" class="small muted"></span></div>
       <p class="small muted">Celý list shora, všechny 4 rohy v záběru, bez stínu.</p>
-      <button id="msOvBtn" class="btn primary wide">📷 Vyfotit celý list</button>
+      <button id="msOvBtn" class="btn primary wide" data-icon="camera">Vyfotit celý list</button>
       <input id="msOvIn" type="file" accept="image/*" capture="environment" hidden>
     </div>
     <div class="card" id="msStep2" hidden>
-      <div class="row spread"><b>2. Části listu podle schématu</b><span id="msState" class="small muted"></span></div>
+      <div class="row spread"><b><span class="step-n">2</span>Části listu podle schématu</b><span id="msState" class="small muted"></span></div>
       <div class="planwrap"><canvas id="msPlan" aria-label="Schéma listu s částmi k vyfocení"></canvas></div>
       <p id="msHint" class="small"></p>
-      <button id="msShoot" class="btn primary wide">📷 Vyfotit část 1</button>
+      <button id="msShoot" class="btn primary wide" data-icon="camera">Vyfotit část 1</button>
       <input id="msPartIn" type="file" accept="image/*" capture="environment" hidden>
-      <div class="row"><button id="msSkip" class="btn">Přeskočit část</button><span class="small muted">Klepnutím na část ve schématu ji vyberete (i znovu).</span></div>
+      <div class="row"><button id="msSkip" class="btn" data-icon="skip">Přeskočit část</button><span class="small muted">Klepnutím na část ve schématu ji vyberete (i znovu).</span></div>
       <pre id="msLog" class="small muted mslog"></pre>
     </div>
     <div class="card" id="msStep3" hidden>
-      <b>3. Složit sken</b>
+      <b><span class="step-n">3</span>Složit sken</b>
       <div class="row">
         <label class="field inline">Rozlišení
           <select id="msDpi"><option value="300">300 DPI</option><option value="400" selected>400 DPI (doporučeno)</option><option value="600">600 DPI (hodně paměti)</option></select>
         </label>
-        <button id="msCompose" class="btn" disabled>✓ Složit sken</button>
+        <button id="msCompose" class="btn" data-icon="check" disabled>Složit sken</button>
       </div>
     </div>
-    <button id="msCancel" class="btn">Zrušit</button>
+    <button id="msCancel" class="btn" data-icon="x">Zrušit</button>
   </section>
 
   <!-- ================= KONTROLA ================= -->
@@ -181,15 +186,15 @@
           <label><input type="checkbox" data-layer="necitelne"> Nečitelné</label>
           <label><input type="checkbox" data-layer="upozorneni"> Upozornění</label>
         </details>
-        <button id="revFit" class="btn small">⤢ Celý list</button>
+        <button id="revFit" class="btn small" data-icon="corners">Celý list</button>
       </div>
     </div>
     <div class="panel">
       <div class="panelhead">
         <input id="projName" class="name" aria-label="Název projektu">
         <div class="row">
-          <button id="btnRead" class="btn primary">🔍 Přečíst výkres</button>
-          <button id="btnRecalc" class="btn" disabled>↻ Přepočítat</button>
+          <button id="btnRead" class="btn primary" data-icon="search">Přečíst výkres</button>
+          <button id="btnRecalc" class="btn" data-icon="refresh" disabled>Přepočítat</button>
         </div>
         <div id="readInfo" class="muted small"></div>
       </div>
@@ -211,13 +216,15 @@
     <h2>Výstup pro AutoCAD</h2>
     <div id="expSummary" class="card muted">Nejdřív naskenujte a přečtěte výkres.</div>
     <div class="actions">
-      <button id="btnShare" class="bigbtn" disabled><span class="ico">📤</span><span><b>Sdílet / odeslat</b><small>DXF + vyčištěný sken PNG + protokol (e-mail, Disk, WhatsApp…)</small></span></button>
-      <button id="btnDlDxf" class="btn wide" disabled>⬇ Stáhnout DXF</button>
-      <button id="btnDlPng" class="btn wide" disabled>⬇ Stáhnout vyčištěný sken (PNG)</button>
-      <button id="btnDlTxt" class="btn wide" disabled>⬇ Stáhnout protokol (TXT)</button>
-      <button id="btnBackup" class="btn wide" disabled>💾 Záloha projektu (pro jiné zařízení)</button>
+      <button id="btnShare" class="bigbtn hero" disabled><span class="ico" data-icon="share"></span><span class="txt"><b>Sdílet / odeslat</b><small>DXF + vyčištěný sken PNG + protokol (e-mail, Disk, WhatsApp…)</small></span></button>
+      <div class="group">
+        <button id="btnDlDxf" class="btn wide" data-icon="download" disabled>Stáhnout DXF</button>
+        <button id="btnDlPng" class="btn wide" data-icon="image" disabled>Stáhnout vyčištěný sken (PNG)</button>
+        <button id="btnDlTxt" class="btn wide" data-icon="download" disabled>Stáhnout protokol (TXT)</button>
+        <button id="btnBackup" class="btn wide" data-icon="archive" disabled>Záloha projektu (pro jiné zařízení)</button>
+      </div>
     </div>
-    <p class="muted small">PNG se skenem dejte do stejné složky jako DXF – v AutoCADu je to podklad v hladině SKEN.</p>
+    <p class="muted small note" data-icon="info">PNG se skenem dejte do stejné složky jako DXF – v AutoCADu je to podklad v hladině SKEN.</p>
     <pre id="expProto" class="proto" hidden></pre>
   </section>
 
@@ -225,13 +232,15 @@
   <section id="scr-settings" class="screen">
     <h2>Nastavení</h2>
     <div class="card">
+      <div class="card-head" data-icon="cpu"><div><b>Claude</b><small>klíč a způsob čtení výkresu</small></div></div>
       <label class="field">API klíč Anthropic
         <input id="setKey" type="password" autocomplete="off" placeholder="sk-ant-…" spellcheck="false">
       </label>
       <p class="muted small">Klíč zůstává jen v tomto zařízení (v prohlížeči). Výkres se posílá přímo do Anthropic.</p>
-      <div class="row"><button id="btnTestKey" class="btn">Ověřit klíč</button><span id="keyInfo" class="small"></span></div>
+      <div class="row"><button id="btnTestKey" class="btn" data-icon="check-circle">Ověřit klíč</button><span id="keyInfo" class="small"></span></div>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="sliders"><div><b>Čtení a výpočet</b><small>přesnost, rychlost a paměť</small></div></div>
       <label class="field">Model
         <select id="setModel">
           <option value="claude-opus-5-5">Claude Opus 5.5 (doporučeno)</option>
@@ -254,42 +263,45 @@
       </label>
     </div>
     <div class="card">
-      <b>Protokol chyb</b>
+      <div class="card-head" data-icon="alert"><div><b>Protokol chyb</b><small>pro hlášení problému</small></div></div>
       <p id="errLogInfo" class="small muted"></p>
       <div class="row">
-        <button id="btnErrShow" class="btn" disabled>Zobrazit</button>
-        <button id="btnErrShare" class="btn" disabled>📤 Poslat / kopírovat</button>
-        <button id="btnErrClear" class="btn" disabled>Smazat</button>
+        <button id="btnErrShow" class="btn" data-icon="search" disabled>Zobrazit</button>
+        <button id="btnErrShare" class="btn" data-icon="share" disabled>Poslat / kopírovat</button>
+        <button id="btnErrClear" class="btn" data-icon="trash" disabled>Smazat</button>
       </div>
       <pre id="errLogText" class="proto" hidden></pre>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="play"><div><b>Testování</b><small>bez placení a bez kamery</small></div></div>
       <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
-      <button id="btnSimSweep" class="btn">▶ Simulace průjezdu (virtuální kamera)</button>
-      <button id="btnSimMulti" class="btn">▶ Simulace detailního skenu z více fotek</button>
-      <button id="btnSimPhoto" class="btn">▶ Testovací fotka (tests/data/foto.jpg)</button>
+      <button id="btnSimSweep" class="btn" data-icon="play">Simulace průjezdu (virtuální kamera)</button>
+      <button id="btnSimMulti" class="btn" data-icon="play">Simulace detailního skenu z více fotek</button>
+      <button id="btnSimPhoto" class="btn" data-icon="play">Testovací fotka (tests/data/foto.jpg)</button>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="sweep"><div><b>Diagnostika skenování</b><small>záznam pro ladění na telefonu</small></div></div>
       <label class="check"><input id="setDiag" type="checkbox"> Diagnostika skenování – zaznamenat rychlost, lícování a kameru (pro ladění na vašem telefonu)</label>
       <p id="diagInfo" class="small muted"></p>
       <div class="row">
-        <button id="btnDiagShare" class="btn" disabled>📤 Poslat protokol</button>
-        <button id="btnDiagDl" class="btn" disabled>⬇ Stáhnout</button>
-        <button id="btnDiagClear" class="btn" disabled>Smazat</button>
+        <button id="btnDiagShare" class="btn" data-icon="share" disabled>Poslat protokol</button>
+        <button id="btnDiagDl" class="btn" data-icon="download" disabled>Stáhnout</button>
+        <button id="btnDiagClear" class="btn" data-icon="trash" disabled>Smazat</button>
       </div>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="archive"><div><b>Úložiště a aplikace</b></div></div>
       <div id="storageInfo" class="small muted"></div>
-      <button id="btnUpdate" class="btn">↻ Aktualizovat aplikaci</button>
+      <button id="btnUpdate" class="btn" data-icon="refresh">Aktualizovat aplikaci</button>
     </div>
   </section>
 </main>
 
 <nav class="tabbar">
-  <button data-go="home" class="on"><span>📁</span>Projekty</button>
-  <button data-go="review"><span>🔍</span>Kontrola</button>
-  <button data-go="export"><span>📤</span>Export</button>
-  <button data-go="settings"><span>⚙</span>Nastavení</button>
+  <button data-go="home" class="on"><span data-icon="folder"></span>Projekty</button>
+  <button data-go="review"><span data-icon="search"></span>Kontrola</button>
+  <button data-go="export"><span data-icon="share"></span>Export</button>
+  <button data-go="settings"><span data-icon="sliders"></span>Nastavení</button>
 </nav>
 
 <div id="busy" class="busy" hidden>
@@ -298,10 +310,10 @@
     <div id="busyText">Pracuji…</div>
     <progress id="busyProg" max="1" hidden></progress>
     <p id="busyNote" class="small muted" hidden>Nechte appku otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – po přerušení jde čtení dokončit bez placení znovu.</p>
-    <button id="busyCancel" class="btn small" hidden>Zrušit</button>
+    <button id="busyCancel" class="btn" data-icon="x" hidden>Zrušit</button>
   </div>
 </div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="errDlg" class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="errTitle" hidden>
   <div class="dlgbox">
     <h3 id="errTitle">Chyba</h3>
@@ -310,7 +322,7 @@
     <details id="errDetailBox" hidden><summary class="small muted">Podrobnosti</summary><pre id="errDetail" class="proto"></pre></details>
     <div id="errActions" class="row"></div>
     <div class="row">
-      <button id="errCopy" class="btn">📋 Kopírovat / Sdílet</button>
+      <button id="errCopy" class="btn" data-icon="copy">Kopírovat / Sdílet</button>
       <button id="errClose" class="btn">Zavřít</button>
     </div>
   </div>
@@ -318,7 +330,7 @@
 
 <script src="js/config.js?v=2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-<script src="js/errlog.js?v=2"></script>
+<script src="js/errlog.js?v=3"></script>
 <script src="js/pyrt.js?v=5"></script>
 <script src="js/img.js"></script>
 <script src="js/store.js?v=3"></script>
@@ -327,9 +339,9 @@
 <script src="js/corners.js"></script>
 <script src="js/diag.js?v=3"></script>
 <script src="js/flow.js?v=3"></script>
-<script src="js/sweep.js?v=4"></script>
-<script src="js/multishot.js?v=4"></script>
+<script src="js/sweep.js?v=5"></script>
+<script src="js/multishot.js?v=5"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=6"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>

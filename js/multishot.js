@@ -62,7 +62,7 @@ const Multi = (() => {
     } finally { App.idle(); }
     const [bw, bh] = Img.srcSize(bm), sc = bw / g.w;
     Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, partial: det.partial, ms: performance.now() - t0 });
-    if (det.partial) App.toast('⚠ List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
+    if (det.partial) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
     App.show('corners');
     Corners.open({
       image: bm, title: 'Rohy přehledu', found: det.found, paper: App.settings.paper,
@@ -135,7 +135,8 @@ const Multi = (() => {
     const done = cells.filter(c => c.state === 'ok').length, need = cells.filter(c => c.need).length;
     const c = cells[cur];
     $('msShoot').disabled = !c;
-    $('msShoot').textContent = c ? `📷 Vyfotit část ${c.n}` + (c.state === 'ok' ? ' znovu' : '') : '✓ Všechny části nafoceny';
+    $('msShoot').textContent = c ? `Vyfotit část ${c.n}` + (c.state === 'ok' ? ' znovu' : '') : 'Všechny části nafoceny';
+    $('msShoot').dataset.icon = c ? 'camera' : 'check';
     $('msHint').textContent = c
       ? `Část ${c.n}: vyfoťte vyznačenou oblast z výšky asi 15–20 cm, telefon rovnoběžně s papírem, bez stínu. Přesah do sousedních částí nevadí.`
       : 'Hotovo – můžete složit sken (nebo klepnutím na část ve schématu fotku zopakovat).';

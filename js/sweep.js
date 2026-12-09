@@ -275,7 +275,7 @@ const Sweep = (() => {
     } finally { App.idle(); }
     const [bw, bh] = Img.srcSize(bm);
     Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, partial: det.partial, ms: performance.now() - t0 });
-    if (det.partial) App.toast('⚠ List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
+    if (det.partial) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
     const sc = bw / g.w;
     App.show('corners');
     Corners.open({
@@ -537,7 +537,7 @@ const Sweep = (() => {
     $('swShoot').addEventListener('click', shootOverview);
     $('swNative').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) nativeOverview(f); });
     $('swDone').addEventListener('click', finish);
-    $('swPause').addEventListener('click', () => { paused = !paused; $('swPause').textContent = paused ? '▶ Pokračovat' : '⏸ Pauza'; if (!paused) flow.reset(); });
+    $('swPause').addEventListener('click', () => { paused = !paused; $('swPause').textContent = paused ? 'Pokračovat' : 'Pauza'; $('swPause').dataset.icon = paused ? 'play' : 'pause'; if (!paused) flow.reset(); });
     $('swCancel').addEventListener('click', () => { stop(); App.show('home'); });
     $('swCancel2').addEventListener('click', () => { stop(); App.show('home'); });
     let torchOn = false;
