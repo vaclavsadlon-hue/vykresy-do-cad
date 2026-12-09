@@ -139,7 +139,7 @@ const ErrLog = (() => {
     const box = $('errActions'); box.innerHTML = '';
     dlgActions = opts.actions || [];
     for (const a of dlgActions) {
-      const b = document.createElement('button'); b.className = 'btn' + (a.primary ? ' primary' : ''); b.textContent = a.label;
+      const b = document.createElement('button'); b.className = 'btn' + (a.primary ? ' primary' : ''); b.textContent = a.label; if (a.icon) b.dataset.icon = a.icon;
       b.addEventListener('click', () => { close(); try { a.run(); } catch (e) { add('dialog', e); } });
       box.appendChild(b);
     }
@@ -198,8 +198,9 @@ const ErrLog = (() => {
     if ($('errClose')) $('errClose').addEventListener('click', close);
     if ($('errCopy')) $('errCopy').addEventListener('click', async () => {
       const r = await share($('errDlg').dataset.copy || '');
-      $('errCopy').textContent = r === 'copied' ? '✓ Zkopírováno' : r === 'downloaded' ? '✓ Staženo' : '📋 Kopírovat / Sdílet';
-      setTimeout(() => { $('errCopy').textContent = '📋 Kopírovat / Sdílet'; }, 3000);
+      $('errCopy').textContent = r === 'copied' ? 'Zkopírováno' : r === 'downloaded' ? 'Staženo' : 'Kopírovat / Sdílet';
+      $('errCopy').dataset.icon = r === 'copied' || r === 'downloaded' ? 'check' : 'copy';
+      setTimeout(() => { $('errCopy').textContent = 'Kopírovat / Sdílet'; $('errCopy').dataset.icon = 'copy'; }, 3000);
     });
     if ($('btnErrShow')) $('btnErrShow').addEventListener('click', () => {
       const p = $('errLogText'); p.hidden = !p.hidden; if (!p.hidden) p.textContent = text();

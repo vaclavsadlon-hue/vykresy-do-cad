@@ -237,7 +237,7 @@ const App = (() => {
       show('review');
       if (project.ai) {
         try { await reconstruct(false); }
-        catch (e) { renderReview(); error(e, 'rekonstrukce', 'Výpočet modelu selhal – přečtená data zůstala, zkuste „↻ Přepočítat“'); return; }
+        catch (e) { renderReview(); error(e, 'rekonstrukce', 'Výpočet modelu selhal – přečtená data zůstala, zkuste „Přepočítat“'); return; }
       }
       idle();
       renderReview();
@@ -329,8 +329,8 @@ const App = (() => {
         idle(); renderReview();
         ErrLog.report('rekonstrukce', e, {
           title: 'Čtení je uložené, ale výpočet modelu selhal',
-          hint: 'Přečtená data zůstala v projektu. Zkuste „↻ Přepočítat“ – Claude se znovu neplatí.' + (PY.isMemoryError(e) || e.crashed ? ' Příčinou byl nejspíš nedostatek paměti – přepočet poběží v úsporném režimu.' : ''),
-          actions: [{ label: '↻ Přepočítat', primary: true, run: recalc }],
+          hint: 'Přečtená data zůstala v projektu. Zkuste „Přepočítat“ – Claude se znovu neplatí.' + (PY.isMemoryError(e) || e.crashed ? ' Příčinou byl nejspíš nedostatek paměti – přepočet poběží v úsporném režimu.' : ''),
+          actions: [{ label: 'Přepočítat', icon: 'refresh', primary: true, run: recalc }],
         });
         return;
       }
@@ -339,7 +339,7 @@ const App = (() => {
       const w = project.result.warnings.filter(x => x.level !== 'info').length;
       const miss = r.failedKeys && r.failedKeys.length;
       if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
-        hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: '⏯ Dočíst chybějící části', primary: true, run: () => readDrawing('resume') }] });
+        hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: 'Dočíst chybějící části', icon: 'resume', primary: true, run: () => readDrawing('resume') }] });
       else toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
     } catch (e) {
       ErrLog.end();
@@ -354,7 +354,7 @@ const App = (() => {
         ErrLog.report('čtení', e, {
           title: 'Čtení se nedokončilo',
           hint: kept ? kept + 'Tlačítkem „Dokončit čtení“ navážete – zaplatí se jen chybějící části.' : 'Nic se nepřečetlo. Zkontrolujte internet a API klíč a zkuste to znovu.',
-          actions: rs2 && rs2.resumable && rs2.done ? [{ label: '⏯ Dokončit čtení', primary: true, run: () => readDrawing('resume') }] : [],
+          actions: rs2 && rs2.resumable && rs2.done ? [{ label: 'Dokončit čtení', icon: 'resume', primary: true, run: () => readDrawing('resume') }] : [],
         });
       }
     } finally {
@@ -419,8 +419,9 @@ const App = (() => {
   function renderReview() {
     $('projName').value = project ? project.name : '';
     const rs = project ? readState() : null;
-    $('btnRead').textContent = rs && rs.resumable ? (rs.st.finished === false && project.ai ? `⏯ Dočíst chybějící části (${rs.left})` : `⏯ Dokončit čtení (zbývá ${rs.left} z ${rs.total})`)
-      : project && project.ai ? '🔍 Přečíst znovu' : '🔍 Přečíst výkres';
+    $('btnRead').textContent = rs && rs.resumable ? (rs.st.finished === false && project.ai ? `Dočíst chybějící části (${rs.left})` : `Dokončit čtení (zbývá ${rs.left} z ${rs.total})`)
+      : project && project.ai ? 'Přečíst znovu' : 'Přečíst výkres';
+    $('btnRead').dataset.icon = rs && rs.resumable ? 'resume' : 'search';
     $('btnRecalc').disabled = !(project && project.ai); $('btnRecalc').classList.toggle('primary', dirty);
     const ai = project && project.ai, res = project && project.result;
     const info = [];
@@ -456,10 +457,10 @@ const App = (() => {
       const d = dims[i];
       const row = document.createElement('div');
       row.className = 'item' + (rankDim(d) ? ' low' : '');
-      row.innerHTML = `<button class="go" title="Ukázat na výkrese">◎</button>
+      row.innerHTML = `<button class="go" data-icon="target" title="Ukázat na výkrese" aria-label="Ukázat na výkrese"></button>
         <input class="v" value="${esc(d.value_text)}" aria-label="Text kóty">
         <input class="mm" inputmode="decimal" value="${d.value_mm == null ? '' : d.value_mm}" placeholder="auto" aria-label="Hodnota v mm"><span class="unit">mm</span>
-        <button class="del" title="Smazat kótu">✕</button>`;
+        <button class="del" data-icon="x" title="Smazat kótu" aria-label="Smazat kótu"></button>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(d.text_x, d.text_y, 30));
       row.querySelector('.v').addEventListener('change', (e) => { op('oprava_koty', `kóta „${d.value_text}“ → „${e.target.value.trim()}“`, { index: i, puvodni: d.value_text, nove: e.target.value.trim(), x: d.text_x, y: d.text_y }); d.value_text = e.target.value.trim(); d.value_mm = null; d.confidence = 'high'; row.querySelector('.mm').value = ''; markDirty(); Review.draw(); });
       row.querySelector('.mm').addEventListener('change', (e) => { const v = parseFloat(e.target.value.replace(',', '.')); op('oprava_koty', `kóta „${d.value_text}“: hodnota ${isFinite(v) ? v + ' mm' : 'auto'}`, { index: i, text: d.value_text, puvodni_mm: d.value_mm, nove_mm: isFinite(v) ? v : null }); d.value_mm = isFinite(v) ? v : null; d.confidence = 'high'; markDirty(); Review.draw(); });
@@ -480,7 +481,7 @@ const App = (() => {
     texts.forEach((t, i) => {
       const row = document.createElement('div');
       row.className = 'item' + (t.confidence === 'low' ? ' low' : '');
-      row.innerHTML = `<button class="go" title="Ukázat na výkrese">◎</button><input class="t" value="${esc(t.text)}" aria-label="Text"><span class="cat">${esc(t.category)}</span><button class="del" title="Smazat text">✕</button>`;
+      row.innerHTML = `<button class="go" data-icon="target" title="Ukázat na výkrese" aria-label="Ukázat na výkrese"></button><input class="t" value="${esc(t.text)}" aria-label="Text"><span class="cat">${esc(t.category)}</span><button class="del" data-icon="x" title="Smazat text" aria-label="Smazat text"></button>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(t.x, t.y, 30));
       row.querySelector('.t').addEventListener('change', (e) => { op('oprava_textu', `text „${t.text}“ → „${e.target.value}“`, { index: i, puvodni: t.text, nove: e.target.value, kategorie: t.category }); t.text = e.target.value; t.confidence = 'high'; markDirty(); Review.draw(); });
       row.querySelector('.del').addEventListener('click', () => { op('smazani_textu', `smazán text „${t.text}“`, { index: i, text: t }); texts.splice(i, 1); markDirty(); renderReview(); Review.draw(); });
@@ -495,7 +496,7 @@ const App = (() => {
       const calc = res && res.rooms.find(x => x.number === r.number && x.name === r.name);
       const row = document.createElement('div'); row.className = 'item';
       const diff = calc && calc.area_diff_pct != null ? ` <span class="${Math.abs(calc.area_diff_pct) > 3 ? 'bad' : 'ok'}">vypočteno ${calc.area_calc.toFixed(2)} m² (${calc.area_diff_pct > 0 ? '+' : ''}${calc.area_diff_pct.toFixed(1)} %)</span>` : '';
-      row.innerHTML = `<button class="go">◎</button><input class="n" value="${esc(r.number)}" style="width:3.5em" aria-label="Číslo"><input class="nm" value="${esc(r.name)}" aria-label="Název"><input class="a" inputmode="decimal" value="${r.area_m2 == null ? '' : r.area_m2}" style="width:4.5em" aria-label="Plocha"><span class="unit">m²</span><div class="sub">${diff}</div>`;
+      row.innerHTML = `<button class="go" data-icon="target" title="Ukázat na výkrese" aria-label="Ukázat na výkrese"></button><input class="n" value="${esc(r.number)}" style="width:3.5em" aria-label="Číslo"><input class="nm" value="${esc(r.name)}" aria-label="Název"><input class="a" inputmode="decimal" value="${r.area_m2 == null ? '' : r.area_m2}" style="width:4.5em" aria-label="Plocha"><span class="unit">m²</span><div class="sub">${diff}</div>`;
       row.querySelector('.go').addEventListener('click', () => Review.zoomTo(r.label_x, r.label_y, 60));
       const opRoom = (co, pred, po) => op('oprava_mistnosti', `místnost ${r.number} ${r.name}: ${co} ${pred ?? ''} → ${po ?? ''}`, { cislo: r.number, nazev: r.name, pole: co, puvodni: pred, nove: po });
       row.querySelector('.n').addEventListener('change', (e) => { opRoom('číslo', r.number, e.target.value); r.number = e.target.value; markDirty(); });
@@ -633,13 +634,13 @@ const App = (() => {
       const all = [...byId.values()].sort((a, b) => b.updated - a.updated);
       el.innerHTML = '';
       if (cloudErr) { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = 'Projekty z cloudu teď nejde načíst (' + cloudErr + ') – zobrazené jsou jen projekty v tomto zařízení.'; el.appendChild(n); }
-      if (!all.length) { el.insertAdjacentHTML('beforeend', '<p class="muted">Zatím žádné projekty.</p>'); return; }
+      if (!all.length) { el.insertAdjacentHTML('beforeend', '<p class="empty" data-icon="folder">Zatím žádné projekty. Začněte vyfocením listu.</p>'); return; }
       for (const p of all) {
         const d = document.createElement('div'); d.className = 'proj';
-        const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" title="Jen v cloudu – otevřením se stáhne">☁ v cloudu</span>'
-          : p.where === 'mistni' ? '<span class="tag local" title="Jen v tomto zařízení">jen zde</span>' : (p.inCloud ? '<span class="tag ok" title="Uloženo v účtu">☁ ✓</span>' : '<span class="tag" title="Čeká na nahrání">☁ …</span>');
+        const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" data-icon="cloud" title="Jen v cloudu – otevřením se stáhne">v cloudu</span>'
+          : p.where === 'mistni' ? '<span class="tag local" title="Jen v tomto zařízení">jen zde</span>' : (p.inCloud ? '<span class="tag ok" data-icon="cloud-check" title="Uloženo v účtu">v účtu</span>' : '<span class="tag" data-icon="cloud-up" title="Čeká na nahrání">čeká</span>');
         d.innerHTML = `<img src="${esc(p.thumb || '')}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.reading ? ' · čtení nedokončeno' : p.hasAi ? ` · ${p.warnings ?? '?'} upozornění` : ' · nepřečteno'} ${badge}</span></div>` +
-          (me && p.where === 'mistni' ? '<button class="up" title="Nahrát do účtu">☁↑</button>' : '') + '<button class="del" title="Smazat projekt">🗑</button>';
+          (me && p.where === 'mistni' ? '<button class="up" data-icon="cloud-up" title="Nahrát do účtu" aria-label="Nahrát do účtu"></button>' : '') + '<button class="del" data-icon="trash" title="Smazat projekt" aria-label="Smazat projekt"></button>';
         d.addEventListener('click', () => (p.where === 'cloud' ? openCloudProject(p.id) : openProject(p.id)));
         const up = d.querySelector('.up');
         if (up) up.addEventListener('click', async (e) => {
@@ -690,17 +691,17 @@ const App = (() => {
     $('acctIn').hidden = !s.user;
     chip.hidden = !s.configured;
     if (!s.configured) { $('acctBar').hidden = true; return; }
-    let txt, cls;
-    if (!s.user) { txt = '👤 Přihlásit'; cls = ''; }
-    else if (s.uploading) { txt = `☁ ${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; }
-    else if (s.pending) { txt = `☁ ${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; }
-    else { txt = '☁ ✓'; cls = 'ok'; }
-    chip.textContent = txt; chip.className = 'chip cloudchip ' + cls;
+    let txt, cls, ico;
+    if (!s.user) { txt = 'Přihlásit'; cls = ''; ico = 'user'; }
+    else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
+    else if (s.pending) { txt = `${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; ico = s.online ? 'cloud-up' : 'cloud-off'; }
+    else { txt = 'uloženo'; cls = 'ok'; ico = 'cloud-check'; }
+    chip.textContent = txt; chip.className = 'chip cloudchip ' + cls; chip.dataset.icon = ico;
     chip.title = s.user ? `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '') : 'Přihlásit se k účtu';
     const bar = $('acctBar');
     bar.hidden = false;
-    bar.innerHTML = s.user ? `<span>👤 <b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span><button class="btn small" data-go-acct>Účet</button>`
-      : `<span class="muted">Bez účtu – projekty jen v tomto zařízení.</span><button class="btn small primary" data-go-acct>Přihlásit / registrovat</button>`;
+    bar.innerHTML = s.user ? `<span data-icon="${s.pending ? 'cloud-up' : 'cloud-check'}"><span><b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span></span><button class="btn small" data-icon="user" data-go-acct>Účet</button>`
+      : `<span class="muted" data-icon="cloud-off">Bez účtu – projekty jen v tomto zařízení.</span><button class="btn small primary" data-go-acct>Přihlásit / registrovat</button>`;
     bar.querySelector('[data-go-acct]').onclick = () => show('account');
     if (s.user) {
       $('acctName').textContent = s.user.jmeno + (s.fake ? ' (testovací cloud)' : '');
@@ -881,7 +882,7 @@ const App = (() => {
       const n = p && p.read && p.read.parts ? Object.keys(p.read.parts).length : 0;
       ErrLog.dialog({ title: 'Čtení bylo přerušeno', message: `Aplikace se během čtení zavřela nebo ji telefon ukončil${p ? ` (projekt „${p.name}“)` : ''}.`,
         hint: n ? `${n} hotových částí je uložených – při dokončení se zaplatí jen chybějící.` : 'Žádná část se nestihla uložit.',
-        actions: p && n ? [{ label: '⏯ Otevřít a dokončit čtení', primary: true, run: async () => { if (await openProject(p.id)) readDrawing('resume'); } }] : [] });
+        actions: p && n ? [{ label: 'Otevřít a dokončit čtení', icon: 'resume', primary: true, run: async () => { if (await openProject(p.id)) readDrawing('resume'); } }] : [] });
     } else if (r.step === 'rekonstrukce') {
       if (p) { p.lowMem = true; try { await Store.put(p); } catch (e) { /* nic */ } }
       ErrLog.dialog({ title: 'Výpočet modelu minule spadl', message: 'Aplikace se při výpočtu modelu ukončila – na iPhonu je příčinou téměř vždy nedostatek paměti (velká fotka, vektorizace celé kresby).',
