@@ -142,7 +142,7 @@ b, strong { font-weight: var(--fw-semi); }
   box-shadow: 0 1px 0 rgba(255, 255, 255, .06), 0 6px 18px -10px rgba(0, 0, 0, .5);
 }
 .topbar h1 {
-  flex: 1; min-width: 0; margin: 0;
+  flex: 1 0 auto; margin: 0;        /* název se nezkracuje – ustupují čipy stavu */
   font-size: var(--fs-lg); font-weight: var(--fw-bold); letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -158,12 +158,11 @@ b, strong { font-weight: var(--fw-semi); }
 @media (max-width: 400px) {
   .topbar h1 { font-size: var(--fs-md); }
   .topbar h1::before { margin-right: 8px; }
-  .cloudchip { font-size: 0; gap: 0; padding: 4px 9px; }   /* jen ikona; stav je v title a v řádku účtu */
 }
 
 /* čipy stavu (jádro, cloud) */
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0;
   max-width: 46vw; min-height: 32px; padding: 4px 11px;
   font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -188,6 +187,11 @@ b, strong { font-weight: var(--fw-semi); }
 #pyStatus { max-width: 32vw; }
 .cloudchip { max-width: 30vw; }
 @keyframes pulse { 50% { opacity: .35; } }
+@media (max-width: 480px) {      /* úzký displej: čipy jen jako ikona/tečka, text stavu je v title a v řádku účtu */
+  .topbar .cloudchip { font-size: 0; gap: 0; padding: 4px 9px; }
+  .topbar #pyStatus.ok { font-size: 0; gap: 0; padding: 4px 11px; }
+}
+@media (max-width: 340px) { .topbar h1 { flex-shrink: 1; min-width: 0; } }
 
 /* ---------------- rozvržení ---------------- */
 main {

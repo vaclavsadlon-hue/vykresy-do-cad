@@ -19,7 +19,7 @@
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
 ## Další plánované sessions (2026-12-09)
-1. **Vzhled appky** – modernizace a sjednocení vizuálu pro telefon.
+1. ~~Vzhled appky~~ – hotovo a nasazeno 2026-12-09 ([15](2026-12-09_15_vzhled-appky.md)). Souběžně běží session *levnejsi-cteni* (zápis 16).
 2. **Spolehlivost čtení a hluboký test** – žádná chyba nesmí spálit tokeny (každý bod selhání: síť, 429, paměť, vadný JSON, zavření appky, výpadek cloudu; předběžná kontrola před placeným čtením), pak kompletní test celé appky v Chromu i automaticky, oprava a opakování do čistého výsledku.
 3. Rozpoznání zdí ve vektorizaci (spojování, vnější zdi, rohy, tloušťka z kót).
 

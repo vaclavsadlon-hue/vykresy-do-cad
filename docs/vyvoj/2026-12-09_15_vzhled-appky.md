@@ -55,3 +55,7 @@ Tlačítka min. 44 px (`--tap`), ikonová tlačítka v seznamech 44×44, ovlád�
   - Barvy kreslení v kanvasu (`review.js`, minimapa, schéma v `multishot.js`) zůstaly původní; v tmavém režimu by šly sladit s tokeny.
   - `#expSummary` je v HTML s třídou `muted` napevno; vzhled se teď řídí přes `:has(b)` (iOS 15.4+). Čistší by bylo, kdyby `renderExport()` třídu přepínal.
   - Supabase SDK se dál načítá z CDN (`index.html`) – mimo rozsah této session.
+
+## Doplněk hlavní session při sloučení (2026-12-09)
+- Horní lišta: název „Výkresy do CAD“ se na 375 px zkracoval na „Výkresy d…“. `css/style.css`: `.topbar h1` má `flex: 1 0 auto` (nezkracuje se), čipy `flex: 0 1 auto; min-width: 0`; do 480 px je čip účtu jen ikona a čip jádra po načtení jen tečka (text v `title`); pod 340 px se název smí zkrátit. Předchozí pravidlo `font-size: 0` pro čip účtu nefungovalo, protože ho přebíjelo pozdější `.chip`.
+- Ověřeno v prohlížeči 375×812, světlý i tmavý režim, konzole bez chyb. `sw.js` v11, `style.css?v=3`.
