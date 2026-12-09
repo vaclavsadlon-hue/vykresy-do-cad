@@ -1,7 +1,7 @@
 # Příprava pro další práci
 
 Živý dokument: co je rozpracované, co zbývá a jak navázat. Aktualizuje ho hlavní session po každé etapě.
-*Naposledy aktualizováno: 2026-12-07.*
+*Naposledy aktualizováno: 2026-12-09.*
 
 ## Stav
 | Část | Stav | Kde |
@@ -11,11 +11,17 @@
 | Rekonstrukce podle kót | 6/6 PASS do σ 0,6 % (zdi ≤ 13 mm, plochy ≤ 0,33 %) | `py/vykresy/reconstruct.py`, `tests/run_all.py` |
 | DXF (šrafy, kóty, dveře, okna, kontrola) | funguje, audit bez chyb | `py/vykresy/dxfout.py` |
 | Mobilní PWA + most k Pyodide + čtení Claudem | hotovo, ověřeno v prohlížeči na PC | `index.html`, `js/`, `py/vykresy/api.py` |
+| Účty a cloud (Supabase, RLS, fronta zápisů) | sloučeno a nasazeno 2026-12-09, ostré testy 13/13; uživatel si založí účet `terkymamka` | `js/cloud.js`, `js/config.js`, `supabase/migrace/`, [14](2026-12-08_14_ucty-cloud.md) |
 | Verzování | git, větev `main`, GitHub `vaclavsadlon-hue/vykresy-do-cad` | — |
 | Nasazení | https://vaclavsadlon-hue.github.io/vykresy-do-cad/ (push = aktualizace) | [05](2026-12-07_05_nasazeni-github-pages.md) |
 | Ověření na skutečném telefonu | čeká na uživatele (appka je nasazená) | — |
 | Ověření v AutoCADu | čeká, na tomto PC AutoCAD není | — |
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
+
+## Další plánované sessions (2026-12-09)
+1. **Vzhled appky** – modernizace a sjednocení vizuálu pro telefon.
+2. **Spolehlivost čtení a hluboký test** – žádná chyba nesmí spálit tokeny (každý bod selhání: síť, 429, paměť, vadný JSON, zavření appky, výpadek cloudu; předběžná kontrola před placeným čtením), pak kompletní test celé appky v Chromu i automaticky, oprava a opakování do čistého výsledku.
+3. Rozpoznání zdí ve vektorizaci (spojování, vnější zdi, rohy, tloušťka z kót).
 
 ## Zpětná vazba z prvního reálného testu (2026-12-07)
 - Čtení vynechává čáry, izolace, druhy šraf a vnější kóty. Uživatel požaduje „výstup v AutoCADu 1:1 s fotkou“, se vším, co je na papíře.
