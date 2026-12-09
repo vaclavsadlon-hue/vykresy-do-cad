@@ -4,7 +4,10 @@
 const App = (() => {
   const $ = (id) => document.getElementById(id);
   // výchozí čtení: 1 průchod + kontrola úplnosti (A3 = 25 částí); nejdetailnější (49 částí) trvá na telefonu desítky minut
-  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', paper: 'A3', testMode: false, vector: 'auto', settingsVer: 2 };
+  // saving: safe = prázdné výřezy se neposílají (výchozí) | off = posílat vše | eco = + úsporný výstup; batch: dávkové čtení (−50 %, do 24 h)
+  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', saving: 'safe', batch: '0', paper: 'A3', testMode: false, vector: 'auto', settingsVer: 2 };
+  /** nastavení čtení → cfg pro AI (úsporný výstup, dávka) */
+  const readCfg = (s) => ({ ...s, maxImage: 2400, output: s.saving === 'eco' ? 'compact' : 'full', batch: s.batch === '1' });
   let settings = { ...DEF };
   let project = null;       // {id, name, created, updated, sheet:{w,h,dpi,paper_mm,source}, ai, usage, result}
   let lastExport = null;    // {dxf, png, txt, name}
@@ -248,7 +251,7 @@ const App = (() => {
   /* ---------------- čtení a rekonstrukce ----------------
      Každá přečtená část se hned uloží do projektu (IndexedDB, project.read.parts). Po pádu, zavření appky
      nebo chybě jde čtení dokončit – pošlou se jen chybějící části. project.ai se uloží PŘED rekonstrukcí. */
-  const READ_KEYS = ['model', 'effort', 'tiles', 'depth'];
+  const READ_KEYS = ['model', 'effort', 'tiles', 'depth', 'output', 'batch', 'skip'];
   function readState() {
     const st = project && project.read;
     if (!st || !st.cfg) return null;
@@ -271,10 +274,23 @@ const App = (() => {
       else if (!confirm('Přečíst celý výkres ZNOVU od začátku? Uložené části se zahodí a zaplatí se znovu všechny.')) return;
     } else if (project.ai && mode !== 'new' && !settings.testMode && !confirm('Výkres už je přečtený. Přečíst ho celý znovu (znovu se zaplatí)?')) return;
     const cfg = resume ? { ...settings, ...rs.st.cfg, apiKey: settings.apiKey }
-      : { ...settings, maxImage: 2400 };
+      : readCfg(settings);
     if (!settings.testMode && !resume) {
+      // [úspora] výřezy bez kresby se Claudovi neposílají (Python jádro: linework.tile_content)
+      cfg.skip = [];
+      if (settings.saving !== 'off') {
+        try {
+          await ensureSheet();
+          busy('Hledám výřezy bez kresby (ty se Claudovi neposílají)…');
+          cfg.skip = await AI.emptyTiles(project.sheet, cfg);
+        } catch (e) { ErrLog.add('prázdné výřezy', e); cfg.skip = []; }
+        idle();
+      }
       const est = AI.estimate(project.sheet, cfg);
-      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\nBěhem čtení nechte aplikaci otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – když se čtení přeruší, dá se dokončit bez placení znovu. Spustit?`)) return;
+      const how = cfg.batch
+        ? 'Dávkové čtení: části se pošlou najednou a Anthropic je zpracuje obvykle do hodiny (nejvýš 24 h) za poloviční cenu. Appku můžete mezitím zavřít – po návratu dejte „Dokončit čtení“ (nic se neplatí znovu).'
+        : 'Během čtení nechte aplikaci otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – když se čtení přeruší, dá se dokončit bez placení znovu.';
+      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\n${how} Spustit?`)) return;
     }
     if (!settings.testMode && !resume) {
       const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
@@ -307,6 +323,8 @@ const App = (() => {
         ? await AI.fake(project.sheet)
         : await AI.analyze(project.sheet, cfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal, {
           saved: st.parts,
+          batch: st.batch,
+          onBatch: async (phase, info) => { st.batch = st.batch || {}; if (info) st.batch[phase] = info; else delete st.batch[phase]; st.updated = Date.now(); await saveProject(); },
           onPart: async (k, rec) => { st.parts[k] = rec; delete st.failed[k]; st.updated = Date.now(); await saveProject(); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id }); },
           onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts }); },
           onEvent: (type, info) => {
@@ -317,7 +335,7 @@ const App = (() => {
         });
       // 1) výsledek čtení uložit hned – rekonstrukce může spadnout, zaplacené čtení zůstane
       project.ai = r.result; project.usage = r.usage;
-      if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); }
+      if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); AI.recordUsage(st.parts, st.cfg); }
       project.result = null;
       cloud(C => C.saveRead(project, r, { test: settings.testMode }));
       op('cteni_hotovo', settings.testMode ? 'testovací výstup načten' : 'čtení dokončeno', { usage: r.usage, chybi: r.failedKeys ? r.failedKeys.length : 0, cteni_id: project.cteniId || null });
@@ -855,11 +873,14 @@ const App = (() => {
       el.addEventListener('change', () => { settings[key] = prop === 'checked' ? el.checked : el.value.trim(); saveSettings(); });
     };
     bindSet('setKey', 'apiKey'); bindSet('setModel', 'model'); bindSet('setEffort', 'effort'); bindSet('setTiles', 'tiles'); bindSet('setDepth', 'depth'); bindSet('setTest', 'testMode', 'checked'); bindSet('setVector', 'vector');
+    if ($('setSaving')) bindSet('setSaving', 'saving');
+    if ($('setBatch')) bindSet('setBatch', 'batch');
     estimateFn = () => {
       const sh = project ? project.sheet : { w: 4961, h: 3508, dpi: 300 };       // bez projektu: A3 při 300 DPI
-      $('estInfo').textContent = `Odhad pro ${project ? 'aktuální list' : 'list A3 (300 DPI)'}: ${AI.describeEstimate(AI.estimate(sh, { ...settings, maxImage: 2400 }))}.`;
+      $('estInfo').textContent = `Odhad pro ${project ? 'aktuální list' : 'list A3 (300 DPI)'}: ${AI.describeEstimate(AI.estimate(sh, readCfg(settings)))}.` +
+        `${settings.saving !== 'off' ? ' Prázdné výřezy (bez kresby) se při čtení vynechají – skutečná cena bývá nižší.' : ''}`;
     };
-    for (const id of ['setModel', 'setEffort', 'setTiles', 'setDepth']) $(id).addEventListener('change', estimateFn);
+    for (const id of ['setModel', 'setEffort', 'setTiles', 'setDepth', 'setSaving', 'setBatch']) if ($(id)) $(id).addEventListener('change', estimateFn);
     estimateFn();
     $('btnTestKey').addEventListener('click', async () => {
       $('keyInfo').textContent = 'Ověřuji…';

@@ -201,6 +201,12 @@ def c_tile_jpeg(x, y, w, h, max_side=2000, quality=88, clean=True):
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "scale": s, "out_w": crop.shape[1], "out_h": crop.shape[0]}, enc.tobytes()
 
 
+def c_tile_ink(tiles):
+    """kolik kresby je ve výřezech (prázdné výřezy se Claudovi neposílají) – viz linework.tile_content"""
+    from .linework import tile_content
+    return {"tiles": tile_content(_need_sheet(), S["dpi"], tiles)}
+
+
 # ---- průjezd
 def _cov_list():
     tr = S["tracker"]
