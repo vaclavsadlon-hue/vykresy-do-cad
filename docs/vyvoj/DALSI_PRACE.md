@@ -1,7 +1,7 @@
 # Příprava pro další práci
 
 Živý dokument: co je rozpracované, co zbývá a jak navázat. Aktualizuje ho hlavní session po každé etapě.
-*Naposledy aktualizováno: 2026-12-09.*
+*Naposledy aktualizováno: 2026-12-10.*
 
 ## Stav
 | Část | Stav | Kde |
@@ -23,7 +23,9 @@ Body uživatele, každý v samostatné session (zápisy 17–24): spolehlivost a
 
 ## Zásadní zjištění 2026-12-10: výstup ze skutečného výkresu je nepoužitelný
 Uživatel otevřel v AutoCADu DXF ze skutečné fotky (`IMG_3255`, `tests/test_real.py` = **bez čtení Claudem**): obtažené tahy tužky, nakřivo, rukopis jako tisíce čar, 14 zdí z ~4000 entit. Všechny „6/6“ byly na syntetickém výkresu. Hlavní koncept (porozumění → čisté překreslení z kót) na skutečném výkresu nikdy neproběhl (chybí ostré čtení). Rozhodnutí: předělat výstup na **čisté překreslení podle porozumění** (session *ciste-prekresleni*, zápis 25); obtažená kresba nesmí do tisku.
-Nasazení main čeká na migraci `20261210_03_historie_cteni.sql` na ostrém Supabase (Run v SQL Editoru zablokovala kontrola oprávnění – spustí uživatel).
+Migrace `20261210_03_historie_cteni.sql` aplikovaná na ostrém Supabase (RLS ověřeno), main nasazen (sw v19).
+**Čisté překreslení sloučeno a nasazeno** (zápis 25, sw v21): na ručně přepsaném modelu `IMG_3255` čistý výkres, AutoCAD 2027 otevře bez hlášky „Proxy informace – ISM“ (rastr už v DXF není; ezdxf zapisuje třídu RASTERVARIABLES vždy – `dxfout` ji maže). Testy po sloučení: run_all 6/6, tile_content 16/16, export_velke 8/8 (testy přepsány na sken přes `.scr`), historie pass, spolehlivost 33/33. Zbývá: ověřit `*_sken_pripojit.scr` v AutoCADu, ostré čtení z telefonu.
+**Běží (2026-12-10):** *autocad-mcp* (kreslení přímo v AutoCADu + DWG, zápis 26; zastaveno limitem, pokračuje po obnovení) navazuje na model výkresu `docs/model-vykresu.md`; *audit-vylepseni* (zápis 27, plán vylepšení po balících = budoucí sessions).
 Při slučování 2026-12-10: `dxfout` nově maže prázdné pomocné hladiny (LEGACY_EMPTY) → `tests/test_pipeline.py` vypíná při vykreslení jen existující hladiny.
 Navazující etapa z 19/20: rozšíření schématu čtení (nové `drawing.type`, `views[]` s vlastním měřítkem, `not_to_scale`, nové `lines.kind` a šrafy, údaje oken) v `js/ai.js` + `reconstruct.py` + `dxfout.py` – až po sloučení `historie-cteni`.
 Čeká na uživatele: účet Resend + secrets `RESEND_API_KEY`, `OWNER_EMAIL`, `WEBHOOK_SECRET` a nasazení funkce `zadost-o-pristup` (postup v zápisu 18).

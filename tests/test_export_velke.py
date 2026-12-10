@@ -60,6 +60,14 @@ def _audit(dxf_bytes):
     return doc, len(aud.errors), imgs
 
 
+def _scr_attach(scr_bytes):
+    """Z .scr skriptu: (soubor, bod vložení, šířka) – sken se připojuje skriptem, DXF je bez rastru (zápis 25)."""
+    L = scr_bytes.decode("utf-8").splitlines()
+    i = L.index("_ATTACH")
+    x, y = map(float, L[i + 2].split(","))
+    return L[i + 1].strip('"'), (x, y), float(L[i + 3])
+
+
 def _img_world(img_ent):
     u, v = img_ent.dxf.u_pixel, img_ent.dxf.v_pixel
     w, h = tuple(img_ent.dxf.image_size)[:2]
@@ -78,15 +86,16 @@ def test_cista_funkce():
 
 def test_png_soubory():
     meta, f = _package(image="png", pack="files")
-    assert meta["pack"] == "files" and set(f) == {"dxf", "img", "txt"}
+    assert meta["pack"] == "files" and set(f) == {"dxf", "img", "txt", "scr"}   # scr = připojení skenu (DXF je bez rastru)
     doc, err, imgs = _audit(f["dxf"][1])
     assert err == 0 and meta["report"]["errors"] == 0
     png = cv2.imdecode(np.frombuffer(f["img"][1], np.uint8), cv2.IMREAD_GRAYSCALE)
-    assert len(imgs) == 1
-    idef = imgs[0].image_def
-    assert idef.dxf.filename == "vykres_sken.png" and tuple(idef.dxf.image_size)[:2] == (png.shape[1], png.shape[0])
+    assert len(imgs) == 0                                        # bez rastru → AutoCAD nehlásí proxy ISM
+    assert not any(c.dxf.name in ("IMAGE", "IMAGEDEF", "RASTERVARIABLES", "IMAGEDEF_REACTOR") for c in doc.classes)
+    fn, ins, width = _scr_attach(f["scr"][1])
+    assert fn == "vykres_sken.png" and width > 0
     assert "vykres_sken.png" in meta["protocol"]
-    _state["world_png"] = _img_world(imgs[0])
+    _state["world_png"] = (round(width, 3), round(width * png.shape[0] / png.shape[1], 3), ins)
 
 
 def test_zip_jde_otevrit():
@@ -94,7 +103,7 @@ def test_zip_jde_otevrit():
     assert meta["pack"] == "zip" and meta["share"] == ["vykres.zip"]
     z = zipfile.ZipFile(io.BytesIO(f["zip"][1]))
     assert z.testzip() is None
-    assert sorted(z.namelist()) == ["vykres.dxf", "vykres_protokol.txt", "vykres_sken.png"]
+    assert sorted(z.namelist()) == ["vykres.dxf", "vykres_protokol.txt", "vykres_sken.png", "vykres_sken_pripojit.scr"]
     assert z.getinfo("vykres_sken.png").compress_type == zipfile.ZIP_STORED
     assert z.getinfo("vykres.dxf").compress_type == zipfile.ZIP_DEFLATED
     dxf = z.read("vykres.dxf")
@@ -112,10 +121,11 @@ def test_maly_jpeg_stejna_velikost_podkladu():
     meta, f = _package(image="jpg_small", pack="files")
     assert meta["image"]["fmt"] == "jpg" and abs(meta["image"]["dpi"] - 200) < 1
     _, err, imgs = _audit(f["dxf"][1])
-    assert err == 0 and imgs[0].image_def.dxf.filename == "vykres_sken.jpg"
+    fn, ins, width = _scr_attach(f["scr"][1])
+    assert err == 0 and not imgs and fn == "vykres_sken.jpg"
     jpg = cv2.imdecode(np.frombuffer(f["img"][1], np.uint8), cv2.IMREAD_GRAYSCALE)
-    assert tuple(imgs[0].image_def.dxf.image_size)[:2] == (jpg.shape[1], jpg.shape[0])
-    wp, wj = _state["world_png"], _img_world(imgs[0])
+    wp, wj = _state["world_png"], (width, width * jpg.shape[0] / jpg.shape[1])
+    assert abs(wp[2][0] - ins[0]) < 1 and abs(wp[2][1] - ins[1]) < 1, (wp, ins)
     assert abs(wp[0] - wj[0]) < 0.01 * wp[0] and abs(wp[1] - wj[1]) < 0.01 * wp[1], (wp, wj)
 
 
