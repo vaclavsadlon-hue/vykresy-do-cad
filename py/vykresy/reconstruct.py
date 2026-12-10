@@ -1389,6 +1389,22 @@ class Reconstructor:
                 loops = self.trace_loops(c["grid"] == k + 1, c["xs"], c["ys"])
                 m["walls"][mat] = loops
             m["outlines"] = self.wall_outlines()
+        # jednotlivé zdi (osa, tloušťka, materiál) – pro kreslení jinde než v DXF (model výkresu, docs/model-vykresu.md)
+        m["wall_items"] = []
+        for r in self.rects:
+            wl = self.walls_by_i[r["i"]]
+            src = wl.get("src") or {}
+            it = {"id": r["i"], "o": r["o"], "material": r["material"], "evidence": wl.get("evidence", "ai"),
+                  "thickness_given": src.get("thickness_mm"), "label": src.get("label") or src.get("note") or ""}
+            if r["o"] == "h":
+                yc = (r["y0"] + r["y1"]) / 2
+                it.update(thickness=r["y1"] - r["y0"], p1=(r["x0"], yc), p2=(r["x1"], yc), rect=(r["x0"], r["y0"], r["x1"], r["y1"]))
+            elif r["o"] == "v":
+                xc = (r["x0"] + r["x1"]) / 2
+                it.update(thickness=r["x1"] - r["x0"], p1=(xc, r["y0"]), p2=(xc, r["y1"]), rect=(r["x0"], r["y0"], r["x1"], r["y1"]))
+            else:
+                it.update(thickness=r["t"], p1=r["p1"], p2=r["p2"], rect=None)
+            m["wall_items"].append(it)
         for r in self.rects:
             if r["o"] == "d":
                 (x1, y1), (x2, y2), t = r["p1"], r["p2"], r["t"]

@@ -42,7 +42,8 @@ Skutečná fotka `IMG_3255` dávala v AutoCADu 2027 nepoužitelný výsledek. By
 
 ## Soubory
 - `py/vykresy/scan.py`: `straighten`, `_long_lines`, `whiten_outside`
-- `py/vykresy/api.py`: `_straighten`, `c_export_podklad`, `uncertain` a `scale_real` ve výsledku, protokol „NEJISTÁ MÍSTA“
+- `py/vykresy/model.py` (nový): model výkresu jako JSON
+- `py/vykresy/api.py`: `_straighten`, `c_export_podklad`, `c_model_json`, `uncertain` a `scale_real` ve výsledku, protokol „NEJISTÁ MÍSTA“
 - `py/vykresy/reconstruct.py`: `STD_SCALES`/`std_scale`, `prep_axes`, `_tiny_dims`, `solve_axis(virt, commit)`, `_extras`, `uncertain`, `px_affine`
 - `py/vykresy/dxfout.py`: nový `export`, `export_podklad` a pomocné funkce `_wall_polylines`, `_dims`, `_axes`, `_marks`, `_levels`, `_podklad`, `_image`, `_layout_ext`
 - `tests/cistota.py` (nový, metrika čistoty), `tests/test_pipeline.py`, `tests/run_all.py` (7. kritérium), `tests/test_real.py` (přepsán), `tests/vector_metrics.py`
@@ -84,6 +85,22 @@ Nejistých míst k potvrzení je 9: měřítko, rozpor svislých kót a vodorovn
 UI je ověřené v prohlížeči: záložka K potvrzení (9 položek) a blokace exportu s rámečkem.
 
 **AutoCAD 2027:** zatím neověřeno. Soubor `IMG_3255_cisty_vykres.dxf` a `_sken.png` jsou v kořeni projektu (gitignorováno) a čekají, až je uživatel otevře.
+
+## Model výkresu jako samostatný JSON (na žádost hlavní session)
+Model je teď samostatný JSON, oddělený od kreslení. Kreslit z něj může i souběžná session „Kreslení přímo v AutoCADu a výstup DWG“ (AutoCAD nativně → DWG).
+- **Kód:**
+  - nový `py/vykresy/model.py` (`dumps`/`loads`, formát `vykresy-model` verze 1)
+  - příkaz jádra `model_json`
+  - `Reconstructor.run()` nově vrací i `wall_items` (osa, tloušťka, materiál a opora každé zdi)
+  - `model.py` je přidaný do `PY_FILES` ve workeru a do precache v `sw.js`
+- **Popis formátu:** [`docs/model-vykresu.md`](../model-vykresu.md).
+- **Testovací model IMG_3255:** `tests/data/real/IMG_3255_model.json` (75 kB, bez podkladu 35 kB). Je lokální a gitignorovaný. Vytváří ho `tests/test_real.py`.
+- **Ověření:** DXF z načteného JSON se po hladinách a typech entit shoduje s DXF kresleným přímo. Shoda je součástí podmínky PASS v `test_real`.
+- **Verze:**
+  - `PY_VERSION 2026-12-10-model-vykresu`
+  - `worker.js?v=17`
+  - `sw.js v20`
+  - `pyrt.js?v=12`
 
 ## Příprava pro další práci
 - Až bude k dispozici skutečná záloha čtení od hlavní session, nahradit ruční přepis v `tests/data/real/IMG_3255_cteni.json` a zopakovat `tests/test_real.py`.

@@ -129,6 +129,20 @@ def main():
     aud = ezdxf.readfile(path).audit()
     print(f"[3] DXF {len(text) / 1024:.0f} kB, entit {rep['entities']} (tiskne se {rep['plotted']}, v PODKLAD {rep['podklad']}), "
           f"rozvržení {rep['layout']}, audit chyb {len(aud.errors) + rep['errors']}")
+    # model výkresu jako samostatný JSON (docs/model-vykresu.md): uložit, načíst zpět, DXF z načteného musí být stejný
+    from vykresy import model as mdl
+    mjson = mdl.dumps(model)
+    mpath = os.path.join(os.path.dirname(ai_path), f"{stem}_model.json")
+    open(mpath, "w", encoding="utf-8").write(mjson)
+    text2, rep2 = dxfout.export(mdl.loads(open(mpath, encoding="utf-8").read()), f"{stem}_cisty_vykres_sken.png", (W, H))
+    import io
+    from collections import Counter
+
+    def per_layer(t):
+        return Counter((e.dxf.layer, e.dxftype()) for e in ezdxf.read(io.StringIO(t)).modelspace())
+    same_model = rep2["plotted"] == rep["plotted"] and per_layer(text2) == per_layer(text)
+    print(f"    model výkresu: {mpath} ({len(mjson) / 1024:.0f} kB, bez podkladu {len(mdl.dumps(model, underlay=False)) / 1024:.0f} kB); "
+          f"DXF z načteného JSON stejný: {same_model}")
     c = cleanliness(path, model)
     du_med, du_max = underlay_offset(r, model)
     print(f"[4] čistota: ze skenu v tisku {c['sken_v_tisku']}, nepravoúhlé hrany zdí {c['zdi_nepravouhle']}/{c['zdi_hran']}, "
@@ -142,7 +156,7 @@ def main():
     shutil.copy(path, dst)
     cv2.imwrite(os.path.join(ROOT, f"{stem}_cisty_vykres_sken.png"), sheet)
     print(f"[6] pro AutoCAD: {dst} (+ {stem}_cisty_vykres_sken.png)  (celkem {time.time() - t0:.1f}s)")
-    ok = (len(aud.errors) + rep["errors"]) == 0 and clean_ok(c)
+    ok = (len(aud.errors) + rep["errors"]) == 0 and clean_ok(c) and same_model
     print("VÝSLEDEK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

@@ -563,6 +563,16 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     return _clean({"report": rep, "files": meta, "share": [f[0] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
+def c_model_json(underlay=False):
+    """model výkresu jako samostatný JSON (docs/model-vykresu.md) – pro kreslení jinde než v DXF (AutoCAD → DWG)"""
+    from . import model as mdl
+
+    if not S.get("model"):
+        raise ValueError("Nejdřív spusťte rekonstrukci.")
+    text = mdl.dumps(S["model"], underlay=bool(underlay))
+    return {"chars": len(text), "format": mdl.FORMAT, "version": mdl.VERSION}, text.encode("utf-8")
+
+
 def c_check_dxf(_buf):
     """nezávislé načtení DXF a audit (pro ověření)"""
     import io
