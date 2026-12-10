@@ -1,6 +1,6 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v18-2026-12-10-spolehlivost-historie';
+const VERSION = 'v19-2026-12-10-vse';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 const CDN_CACHE = 'vykresy-cdn-v1';        // Pyodide, balíčky, SDK – neměnné verze, drží se přes aktualizace
 const APP_FILES = [
