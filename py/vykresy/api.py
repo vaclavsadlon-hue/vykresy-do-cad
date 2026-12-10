@@ -378,7 +378,7 @@ def c_reconstruct(ai, options=None):
                    "n_unexplained": len(unexpl), "s": round(time.time() - t, 2)})
 
 
-def _protocol(name, rep):
+def _protocol(name, rep, image_name=None):
     m = S["model"]
     tb = m.get("title_block") or {}
     dr = m.get("drawing") or {}
@@ -411,8 +411,11 @@ def _protocol(name, rep):
     for wn in m["warnings"]:
         mark = {"error": "!!", "warn": "! ", "info": "  "}.get(wn.get("level"), "  ")
         L.append(f" {mark} {wn.get('text')}")
-    L += ["", "Pozn.: Geometrie je přichycená na čáry ve skenu a řízená kótami. Sken je v DXF jako podklad (hladina SKEN) –",
-          "soubor PNG musí ležet ve stejné složce jako DXF."]
+    L += ["", "Pozn.: Geometrie je přichycená na čáry ve skenu a řízená kótami."]
+    if image_name:
+        L += [f"Sken je v DXF jako podklad (hladina SKEN) – soubor {image_name} musí ležet ve stejné složce jako DXF."]
+    else:
+        L += ["Sken není přiložený (export bez obrázku) – hladina SKEN je prázdná."]
     return "\n".join(L)
 
 
@@ -424,8 +427,69 @@ def c_export(name="vykres", image_name=None):
     H, W = S["sheet"].shape
     _report("export", 0, 1, "Zapisuji DXF…")
     text, rep = dxfout.export(S["model"], image_name or f"{name}_sken.png", (W, H))
-    proto = _protocol(name, rep)
+    proto = _protocol(name, rep, image_name or f"{name}_sken.png")
     return _clean({"report": rep, "protocol": proto, "chars": len(text)}), text.encode("utf-8")
+
+
+def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85):
+    """
+    Celý export pro sdílení e-mailem: DXF (odkaz na obrázek se správným názvem a rozměrem), obrázek skenu
+    ve zvolené kvalitě, protokol a případně ZIP. Binární výstup = soubory za sebou, offsety v meta["files"].
+      image: auto | png | jpg | jpg_small | none   (auto = nejlepší kvalita, která se vejde do limitu e-mailu)
+      pack:  auto | files | zip                     (auto = ZIP, když samostatné soubory přesáhnou bezpečný limit)
+    """
+    from . import balik, dxfout
+
+    if S.get("model") is None:
+        raise ValueError("Nejdřív spusťte rekonstrukci.")
+    if pack not in ("auto", "files", "zip"):
+        raise ValueError(f"Neznámé balení {pack}")
+    budget = int(budget_b or balik.SAFE_B)
+    sheet = _need_sheet()
+    H, W = sheet.shape
+    _report("export", 0, 3, "Připravuji obrázek skenu…")
+    clean = normalize(sheet, S["dpi"])
+    # rozpočet pro obrázek: zbytek limitu po DXF (zabaleném, ~18 % původní velikosti) a protokolu
+    est_dxf = S.get("_dxf_len") or 600_000
+    other = (est_dxf if pack == "files" else est_dxf // 5) + 5_000
+    img_b, img = balik.choose_image(clean, S["dpi"], image, budget_b=max(200_000, budget - other), quality=quality)
+    del clean
+    img_name = f"{name}_sken.{img['ext']}" if img else None
+    _report("export", 1, 3, "Zapisuji DXF…")
+    text, rep = dxfout.export(S["model"], img_name, (img["w"], img["h"]) if img else None)
+    dxf_b = text.encode("utf-8")
+    del text
+    S["_dxf_len"] = len(dxf_b)
+    proto = _protocol(name, rep, img_name)
+    txt_b = proto.encode("utf-8")
+    files = [(f"{name}.dxf", "application/dxf", dxf_b)]
+    if img:
+        files.append((img_name, img["mime"], img_b))
+    files.append((f"{name}_protokol.txt", "text/plain", txt_b))
+    total_files = sum(len(f[2]) for f in files)
+    zip_b = None
+    if pack == "zip" or (pack == "auto" and total_files > budget):
+        _report("export", 2, 3, "Balím ZIP…")
+        zip_b = balik.make_zip([(n, b) for n, _, b in files])
+    shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else files
+    sizes = [len(b) for _, _, b in shared]
+    total = sum(sizes)
+    out, meta, off = [], [], 0
+    for role, (n, mime, b) in zip(["dxf", "img", "txt"] if img else ["dxf", "txt"], files):
+        meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
+        out.append(b)
+        off += len(b)
+    if zip_b is not None:
+        meta.append({"role": "zip", "name": f"{name}.zip", "type": "application/zip", "offset": off, "size": len(zip_b)})
+        out.append(zip_b)
+    _report("export", 3, 3, "Hotovo")
+    res = {
+        "report": rep, "protocol": proto, "files": meta, "image": img, "pack": "zip" if zip_b is not None else "files",
+        "share": [f[0] for f in shared], "total": total, "mail": balik.mail_size(total), "verdict": balik.verdict(total),
+        "parts": balik.split_parts(sizes, balik.MAX_B) if total > balik.MAX_B else [list(range(len(shared)))],
+        "limits": {"safe": balik.SAFE_B, "max": balik.MAX_B},
+    }
+    return _clean(res), b"".join(out)
 
 
 def c_check_dxf(_buf):

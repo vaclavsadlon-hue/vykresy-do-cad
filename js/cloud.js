@@ -141,6 +141,12 @@ const Cloud = (() => {
         if (r.error) throw new CloudError('Stažení souboru selhalo: ' + (r.error.message || path), r.error.status || r.error.statusCode || 0);
         return r.data;
       },
+      /** podepsaný odkaz ke stažení (soukromý bucket – odkaz platí jen do expirace) */
+      async signedUrl(path, seconds, downloadName) {
+        const r = await sb.storage.from(BUCKET).createSignedUrl(path, seconds, downloadName ? { download: downloadName } : undefined);
+        if (r.error || !r.data) throw new CloudError('Odkaz ke stažení nejde vytvořit: ' + ((r.error && r.error.message) || path), (r.error && (r.error.status || r.error.statusCode)) || 0);
+        return r.data.signedUrl;
+      },
       async removeFiles(paths) {
         for (let i = 0; i < paths.length; i += 100) {
           const r = await sb.storage.from(BUCKET).remove(paths.slice(i, i + 100));
@@ -256,6 +262,12 @@ const Cloud = (() => {
         await gate(); const me = uid();
         if (path.split('/')[0] !== me) throw new CloudError('Object not found', 400);
         const b = await kget('file:' + path); if (!b) throw new CloudError('Object not found', 404); return b;
+      },
+      async signedUrl(path) {
+        await gate(); const me = uid();
+        if (path.split('/')[0] !== me) throw new CloudError('Object not found', 400);
+        const b = await kget('file:' + path); if (!b) throw new CloudError('Object not found', 404);
+        return URL.createObjectURL(b);                     // testovací režim: místní odkaz místo podepsané URL
       },
       async removeFiles(paths) { await gate(); const me = uid(); for (const p of paths) if (p.split('/')[0] === me) await kdel('file:' + p); },
       async _files() { const d = await db(); return new Promise(res => { const r = d.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result.filter(k => String(k).startsWith('file:'))); }); },
@@ -564,10 +576,27 @@ const Cloud = (() => {
     if (!mine(p) || !ex) return;
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
     for (const [druh, f] of [['dxf', ex.dxf], ['png', ex.png], ['protokol', ex.txt]]) {
+      if (!f) continue;                    // export bez obrázku skenu
       const path = `${base(p.id)}/export/${stamp}_${safe(f.name)}`;
       enqueue({ kind: 'upload', path, blob: f, label: f.name, table: 'vysledky',
         row: { id: `${p.id}_${stamp}_${druh}`, projekt_id: p.id, druh, cesta: path, velikost: f.size, vytvoreno: nowIso(), data: druh === 'dxf' ? ex.report || null : null } });
     }
+  }
+  /**
+   * Velký export jako odkaz ke stažení: soubor se hned nahraje (mimo frontu – odkaz je potřeba teď)
+   * a vrátí se podepsaný odkaz s expirací. Bucket je soukromý, bez odkazu se k souboru nikdo nedostane.
+   */
+  async function shareLink(p, file, days = 7, onProgress) {
+    if (!user || !st.ready) throw new Error('Odkaz ke stažení potřebuje přihlášení k účtu (soubor se nahraje do cloudu).');
+    if (!st.online) throw new Error('Odkaz ke stažení potřebuje připojení k internetu.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('Soubor je větší než 50 MB (limit úložiště). Zmenšete obrázek skenu.');
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+    const path = `${base(p.id)}/odkazy/${stamp}_${safe(file.name)}`;
+    await be.upload(path, file, onProgress);
+    const url = await be.signedUrl(path, Math.round(days * 86400), file.name);
+    const expires = Date.now() + days * 86400000;
+    op('odkaz', `odkaz ke stažení ${file.name} (${(file.size / 1e6).toFixed(1)} MB, platí ${days} dní)`, { cesta: path, velikost: file.size, platnost_dni: days }, p.id);
+    return { url, path, expires };
   }
   function deleteProject(pid) {
     if (!user) return;
@@ -622,7 +651,7 @@ const Cloud = (() => {
   return {
     init, status, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
     register, login, logout, deleteAccount, normName, requestAccess,
-    op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, deleteProject, adopt,
+    op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, shareLink, deleteProject, adopt,
     listProjects, fetchProject, history, flush, kick: () => kick(0), newId,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,
     _debug: { get be() { return be; }, classify, enqueue, run },
