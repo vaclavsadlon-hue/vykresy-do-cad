@@ -25,7 +25,7 @@ Normy ČSN nejsou obecně závazné. Starší výkresy se od nich mohou lišit. 
 | Délkové kóty | **mm** (dnešní i většina konstrukčních výkresů) | bez jednotky: `9630`, `2140` | Staré stavební výkresy mohou mít **cm** s horním indexem pro mm (`31⁵` = 315 mm). **Jednotku urči z výkresu** (velikosti místností, tloušťky zdí 150/300/450, poznámka „kóty v mm“), nikdy ji nepředpokládej. |
 | Výškové kóty | **m**, 3 desetinná místa | `+5,830`, `−0,150`, `±0,000` | Desetinná čárka. ±0,000 = obvykle čistá podlaha 1. NP. Absolutní výšky (m n. m., Bpv) mívají 2–3 desetinná místa. |
 | Dvojí hodnota | — | `1500(870)`, `750(1620)` | Číslo v závorce je druhý údaj (např. jiná varianta/podlaží/výška parapetu). Čti **obě** hodnoty: `value_mm` = první, závorka do `note`/`value_text`. |
-| Otvory | mm nebo cm | `900/1970`, `80/197` | šířka/výška zlomkem; parapet zvlášť (`p=900`, `P 0,850`). |
+| Otvory | mm nebo cm | `900/1970`, `80/197` | šířka/výška zlomkem; parapet zvlášť (`p=900`, `P 0,850`). V půdorysu u otvoru: **nad** kótovací čarou šířka (kóta řetězce), **pod** ní výška otvoru a v závorce parapet (`1750(850)`) – to není délková kóta. Viz [knowhow/cteni/03](knowhow/cteni/03_koty-a-jednotky.md). |
 | Úhly | ° | `3°15'` | jednotka se píše vždy |
 | Sklony | % nebo 1:x | `2 %`, `1:12` | šipka po spádu, u schodů a ramp ve směru stoupání |
 
