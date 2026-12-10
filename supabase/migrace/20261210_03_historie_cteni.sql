@@ -1,5 +1,5 @@
 -- Výkresy do CAD – historie čtení (verze) k projektu a účtu
--- Navazuje na 20261209_01_ucty_cloud.sql. Jen přidává sloupce (nic nemaže, nic nepřepisuje), idempotentní.
+-- Navazuje na 20261209_01_ucty_cloud.sql a 20261209_02_zadosti_o_pristup.sql. Jen přidává sloupce (nic nemaže, nic nepřepisuje), idempotentní.
 --
 -- Každé čtení je řádek v public.cteni (id = id čtení z klienta). Historie k němu přidává:
 --   cislo        pořadí verze v projektu (#1, #2, …)

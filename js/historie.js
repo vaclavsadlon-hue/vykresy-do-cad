@@ -4,7 +4,7 @@
  * přečetl, upozornění, odkaz na sken (cesta + SHA-256 srovnaného listu), pozdější ruční opravy a exporty.
  * Verze se ukládají hned do IndexedDB (vlastní databáze „vykresy-historie“, funguje offline) a do cloudu
  * přes stávající frontu zápisů (Cloud – tabulka `cteni`, RLS: každý jen svoje). Sloupce historie přidává
- * migrace supabase/migrace/20261209_02_historie_cteni.sql; bez ní se do cloudu posílá jen to, co unese
+ * migrace supabase/migrace/20261210_03_historie_cteni.sql; bez ní se do cloudu posílá jen to, co unese
  * původní schéma (sloučené verze jako čtení s modelem „shoda“), zbytek zůstane v zařízení.
  *
  * Napojení na app.js (háčky): afterRead, afterReconstruct, afterExport, ensure, render; z panelu „Verze“

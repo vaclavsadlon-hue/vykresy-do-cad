@@ -32,7 +32,7 @@ Verze = záznam v IndexedDB `vykresy-historie` (store `verze`, index `projekt`).
 - **Sken:** verze odkazuje na srovnaný list projektu (`list.png`, nahraný jednou) a nese jeho SHA-256. Nový sken dnes vždy založí nový projekt. Kdyby se list projektu někdy změnil (jiný otisk než u dřívější verze), nahraje se kopie listu k verzi do `…/verze/<id>_list.png` (`skeny`, druh `list`).
 - **Aktivní verze** = `project.verze`, zároveň `project.cteniId` → `projekty.cteni_id`. Cloud ji tak zná bez úpravy `cloud.js`.
 
-### Migrace `supabase/migrace/20261209_02_historie_cteni.sql`
+### Migrace `supabase/migrace/20261210_03_historie_cteni.sql`
 Přidává do `public.cteni` sloupce `cislo, zdroj, opravy, opravy_pocet, upozorneni, sken, slouceno_z, pokryti, shoda, exporty`. Dál přidává kontrolu hodnot `zdroj` a index `(user_id, projekt_id, cislo)`. Nic nemaže a je idempotentní. RLS platí stávající politika `vlastni` (každý jen svoje řádky).
 **Na ostrý projekt jsem migraci neaplikoval.** Session neměla přístup k Supabase v Chromu. Až do aplikace appka zjistí, že sloupce chybí (`checkCols`), a posílá jen to, co unese původní schéma: sloučené verze jako řádky `cteni` s modelem `shoda`. Opravy, exporty a otisk verze pak zůstávají v zařízení.
 
@@ -48,7 +48,7 @@ Přidává do `public.cteni` sloupce `cislo, zdroj, opravy, opravy_pocet, upozor
 - `js/shoda.js` (nový): sloučení a porovnání (popis níže).
 - `js/app.js` (háčky): `hist.ensure` v `openProject`; `readDrawing(mode, opts)` přijme `opts.cfg` (skip, depth, overview, focus) a `opts.label`; `READ_KEYS` doplněno o `overview`, `focus` (navázání přerušeného dočtení); po čtení `hist.afterRead`; v `reconstruct(save)` `hist.afterReconstruct`; v `buildExport` `hist.afterExport`; v `renderReview` `hist.render`. Nové `applyAi(ai, msg)` (obnova, sloučení → přepočet a uložení) a export `App.applyAi`, `App.readDrawing`, `App.readCfg`. Potvrzení „Přečíst znovu“ říká, že dosavadní čtení zůstane ve Verzích.
 - `js/ai.js` (2 řádky): `cfg.overview === false` → plán bez přehledu celého listu. Do `planSig` se přidá `bez-prehledu`. Prompt beze změny.
-- `css/style.css`: styly panelu Verze. `index.html`: skripty `shoda.js`, `historie.js`, `?v=` zvýšeno (ai 7, app 9, style 4). `sw.js`: `VERSION = 'v13-2026-12-09-historie-cteni'`, nové soubory v cache.
+- `css/style.css`: styly panelu Verze. `index.html`: skripty `shoda.js`, `historie.js`, `?v=` zvýšeno (po sloučení s main: ai 8, app 10, style 5). `sw.js`: `VERSION` zvýšena (nakonec `v15-2026-12-10-historie-cteni`), nové soubory v cache.
 
 ## 3. Dvojité čtení – sloučení (`Shoda.merge`)
 - Vstup: čtení `{data, cover}`. `cover = null` znamená celý list, jinak jádra dočtených výřezů.
@@ -125,7 +125,8 @@ Závěry:
   - historii: verze #1 s otiskem SHA-256, oprava a export k verzi, druhé čtení → #2 + sloučená #3, dočtení → #4 + #5 (nejistých 12 → 4), opakované dočtení → jen sloučit, obnova s opravami i bez nich, porovnání, starý projekt dostane verzi, panel v DOM.
 - Regrese po úpravě `ai.js`: `test_cteni.html` 42/42, `test_uspora.html` 28/28.
 - Prohlížeč, `?cloud=fake`, testovací režim. Tok registrace → sken → čtení → „Přečíst podruhé a sloučit“ → oprava kóty → přepočet → export proběhl celý. Fronta se vyprázdnila a falešný cloud má 3 řádky `cteni` (`cislo` 1–3, zdroj test/test/slouceni, `sken.sha256`, `opravy_pocet` 1 a `exporty` 1 u sloučené verze). `projekty.cteni_id` = sloučená verze. Porovnání #1 → #3 v UI: „změněné 1: „1245“ → „999““. „Použít“ u #1 vrátil kótu 1245 a #1 je aktivní. Konzole bez chyb.
-- `tests/run_all.py`: výsledek viz commit (běží s `PYTHONUTF8=1` a venv Pythonem).
+- `tests/run_all.py`: **PASS 6/6** před sloučením s main i po něm (zdi ≤ 14 mm, otvory ≤ 32 mm, plochy ≤ 0,32 %, pokrytí vektory ≥ 98,9 %).
+- Po sloučení s main (povinné přihlášení, knowhow čtení): migrace přejmenována na `20261210_03_historie_cteni.sql` (číslo 02 obsadila `zadosti_o_pristup`), `sw.js` `VERSION = 'v15-2026-12-10-historie-cteni'`, `?v=`: ai 8, app 10, style 5. Test historie 32/32 a tok v appce (`?cloud=fake`) znovu ověřeny.
 - Ostré API: nevoláno (bez klíče uživatele se nic neplatilo).
 
 ## Příprava pro budoucí práci / návrhy pro hlavní session
