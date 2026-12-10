@@ -1,11 +1,11 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v16-2026-12-10-sken-autocad';
+const VERSION = 'v17-2026-12-10-historie';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 const CDN_CACHE = 'vykresy-cdn-v1';        // Pyodide, balíčky, SDK – neměnné verze, drží se přes aktualizace
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css', 'css/ikony.css',
-  'js/config.js', 'js/errlog.js', 'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/cloud.js', 'js/ai.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/app.js',
+  'js/config.js', 'js/errlog.js', 'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/cloud.js', 'js/ai.js', 'js/shoda.js', 'js/historie.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/app.js',
   'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py', 'py/vykresy/vectorize.py', 'py/vykresy/classify.py', 'py/vykresy/kontrola.py', 'py/vykresy/zdi.py', 'py/vykresy/balik.py',
   'ikony/ikona.svg', 'ikony/ikona-180.png', 'ikony/ikona-192.png', 'ikony/ikona-512.png',
 ];

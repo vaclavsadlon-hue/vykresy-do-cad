@@ -20,6 +20,7 @@ const App = (() => {
   /* ---------------- cloud (účet) ---------------- */
   const op = (typ, popis, par, pid) => { try { if (typeof Cloud !== 'undefined') Cloud.op(typ, popis, par, pid === undefined ? (project ? project.id : null) : pid); } catch (e) { /* nic */ } };
   const cloud = (fn) => { try { if (typeof Cloud !== 'undefined' && Cloud.user) fn(Cloud); } catch (e) { ErrLog.add('cloud', e); } };
+  const hist = typeof Historie !== 'undefined' ? Historie : null;      // historie verzí čtení (js/historie.js)
   function resetOriginals() { pendingOrig = []; lastRectify = null; }
   /** originál skenu (fotka, PDF, přehled, část) – nahraje se k projektu, který z něj vznikne */
   function addOriginal(file, druh, meta) {
@@ -235,6 +236,7 @@ const App = (() => {
       const info = await PY.call('set_sheet', { encoded: true, dpi: p.sheet.dpi, paper_mm: p.sheet.paper_mm, source: p.sheet.source }, buf);
       project = p; project.sheet = { ...p.sheet, ...info, source: p.sheet.source };
       op('otevreni', `otevřen projekt „${p.name}“`, {}, p.id);
+      if (hist) await hist.ensure(project);
       sheetGen = PY.generation;
       lastExport = null;
       await loadPreview();
@@ -252,7 +254,7 @@ const App = (() => {
   /* ---------------- čtení a rekonstrukce ----------------
      Každá přečtená část se hned uloží do projektu (IndexedDB, project.read.parts). Po pádu, zavření appky
      nebo chybě jde čtení dokončit – pošlou se jen chybějící části. project.ai se uloží PŘED rekonstrukcí. */
-  const READ_KEYS = ['model', 'effort', 'tiles', 'depth', 'output', 'batch', 'skip'];
+  const READ_KEYS = ['model', 'effort', 'tiles', 'depth', 'output', 'batch', 'skip', 'overview', 'focus'];   // overview/focus: dočtení výřezů (historie)
   function readState() {
     const st = project && project.read;
     if (!st || !st.cfg) return null;
@@ -264,7 +266,8 @@ const App = (() => {
   }
 
   let readSeq = 0;
-  async function readDrawing(mode) {
+  /** opts (historie): {cfg: přepíše nastavení čtení (skip, depth, overview, focus), label: text do potvrzení} */
+  async function readDrawing(mode, opts = {}) {
     if (!project) return toast('Nejdřív naskenujte výkres.');
     if (!settings.testMode && !settings.apiKey) { show('settings'); return toast('Zadejte API klíč Anthropic (nebo zapněte testovací režim).', 6000); }
     const rs = settings.testMode ? null : readState();
@@ -273,25 +276,26 @@ const App = (() => {
       if (mode === 'resume') resume = true;
       else if (confirm(`Rozpracované čtení: hotovo ${rs.done} z ${rs.total} částí, zbývá ${rs.left}.\n\nOK = DOKONČIT (zaplatí se jen chybějící části)\nZrušit = další možnosti`)) resume = true;
       else if (!confirm('Přečíst celý výkres ZNOVU od začátku? Uložené části se zahodí a zaplatí se znovu všechny.')) return;
-    } else if (project.ai && mode !== 'new' && !settings.testMode && !confirm('Výkres už je přečtený. Přečíst ho celý znovu (znovu se zaplatí)?')) return;
+    } else if (project.ai && mode !== 'new' && !settings.testMode && !confirm('Výkres už je přečtený. Přečíst ho celý znovu (znovu se zaplatí)? Dosavadní čtení zůstane v záložce Verze.')) return;
     const cfg = resume ? { ...settings, ...rs.st.cfg, apiKey: settings.apiKey }
-      : readCfg(settings);
+      : { ...readCfg(settings), ...(opts.cfg || {}) };
     if (!settings.testMode && !resume) {
       // [úspora] výřezy bez kresby se Claudovi neposílají (Python jádro: linework.tile_content)
-      cfg.skip = [];
-      if (settings.saving !== 'off') {
+      if (opts.cfg && opts.cfg.skip) { /* dočtení: výřezy vybrala historie */ }
+      else if (settings.saving !== 'off') {
+        cfg.skip = [];
         try {
           await ensureSheet();
           busy('Hledám výřezy bez kresby (ty se Claudovi neposílají)…');
           cfg.skip = await AI.emptyTiles(project.sheet, cfg);
         } catch (e) { ErrLog.add('prázdné výřezy', e); cfg.skip = []; }
         idle();
-      }
+      } else cfg.skip = [];
       const est = AI.estimate(project.sheet, cfg);
       const how = cfg.batch
         ? 'Dávkové čtení: části se pošlou najednou a Anthropic je zpracuje obvykle do hodiny (nejvýš 24 h) za poloviční cenu. Appku můžete mezitím zavřít – po návratu dejte „Dokončit čtení“ (nic se neplatí znovu).'
         : 'Během čtení nechte aplikaci otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – když se čtení přeruší, dá se dokončit bez placení znovu.';
-      if (!confirm(`Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\n${how} Spustit?`)) return;
+      if (!confirm(`${opts.label ? opts.label + '\n\n' : ''}Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\n${how} Spustit?`)) return;
     }
     if (!settings.testMode && !resume) {
       const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
@@ -339,6 +343,8 @@ const App = (() => {
       if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); AI.recordUsage(st.parts, st.cfg); }
       project.result = null;
       cloud(C => C.saveRead(project, r, { test: settings.testMode }));
+      // historie: čtení jako nová verze; dočtení / druhé čtení se rovnou sloučí (project.ai = sloučený výsledek)
+      const hv = hist ? await hist.afterRead(project, r, { test: settings.testMode, cfg: settings.testMode ? cfg : (st && st.cfg) || cfg }) : null;
       op('cteni_hotovo', settings.testMode ? 'testovací výstup načten' : 'čtení dokončeno', { usage: r.usage, chybi: r.failedKeys ? r.failedKeys.length : 0, cteni_id: project.cteniId || null });
       await saveProject();
       ErrLog.end();
@@ -359,6 +365,7 @@ const App = (() => {
       const miss = r.failedKeys && r.failedKeys.length;
       if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
         hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: 'Dočíst chybějící části', icon: 'resume', primary: true, run: () => readDrawing('resume') }] });
+      else if (hv && hv.merged) toast(`Sloučeno s předchozím čtením (verze #${hv.merged.cislo}): shoda ${hv.merged.shoda.agree}, liší se ${hv.merged.shoda.conflict}, jen v části čtení ${hv.merged.shoda.single}. Nejistá místa jsou v upozorněních.`, 8000);
       else toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
     } catch (e) {
       ErrLog.end();
@@ -417,6 +424,7 @@ const App = (() => {
     project.result = res;
     if (save) {
       cloud(C => C.saveResult(project, res));
+      if (hist) hist.afterReconstruct(project);
       op('rekonstrukce', `měřítko 1:${Math.round(res.scale_den)}, upozornění ${res.warnings.length}`, { scale_den: res.scale_den, stats: res.stats, upozorneni: res.warnings.length, vektorizace: full && !project.lowMem });
     }
     lastExport = null; dirty = false;
@@ -424,6 +432,15 @@ const App = (() => {
     try { segs = (await PY.call('linework')).segments; } catch (e) { /* jen vrstva náhledu */ }
     Review.setData({ ai: project.ai, segs, warnings: res.warnings });
     if (save) await saveProject();
+  }
+
+  /** historie: použít jiná data výkresu (obnova verze, sloučení) – přepočet a uložení */
+  async function applyAi(ai, msg) {
+    if (!project) return;
+    project.ai = ai; project.result = null; lastExport = null;
+    await saveProject();
+    try { await reconstruct(true); idle(); renderReview(); if (msg) toast(msg, 6000); }
+    catch (e) { idle(); renderReview(); error(e, 'rekonstrukce', 'Data verze jsou uložená, ale výpočet modelu selhal – zkuste „Přepočítat“'); }
   }
 
   async function recalc() {
@@ -452,6 +469,7 @@ const App = (() => {
         `${u.usd ? `, ≈ $${u.usd.toFixed(2)}` : ''}${u.seconds ? `, ${Math.round(u.seconds / 60)} min` : ''}`);
     }
     $('readInfo').textContent = info.join(' · ');
+    if (hist) hist.render(project);
 
     // upozornění
     const lw = $('listWarn'); lw.innerHTML = '';
@@ -561,7 +579,10 @@ const App = (() => {
       dxf: files.dxf, png: files.img || null, txt: files.txt, zip: files.zip || null,
       share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
-    if (!onlyOpts) cloud(C => C.saveExport(project, lastExport));
+    if (!onlyOpts) {
+      cloud(C => C.saveExport(project, lastExport));
+      if (hist) hist.afterExport(project, lastExport);
+    }
     op('export', `DXF ${ex.report.entities} entit, chyb kontroly ${ex.report.errors}, příloha ${fmtMB(ex.total)}`,
       { report: ex.report, dxf_b: files.dxf.size, img_b: files.img ? files.img.size : 0, obrazek: ex.image ? `${ex.image.fmt} ${Math.round(ex.image.dpi)} DPI` : 'zadny',
         baleni: ex.pack, celkem_b: ex.total, verdikt: ex.verdict, casti: ex.parts.length });
@@ -1116,7 +1137,7 @@ const App = (() => {
   }
 
   return {
-    init, show, busy, idle, progress, toast, error, saveSettings, addOriginal,
+    init, show, busy, idle, progress, toast, error, saveSettings, addOriginal, applyAi, readDrawing, readCfg: () => readCfg(settings),
     get settings() { return settings; }, get project() { return project; },
     _debug: { buildExport, readDrawing, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, get pendingOrig() { return pendingOrig; } },
   };

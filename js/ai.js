@@ -365,6 +365,7 @@ ${TEMPLATE}`;
 
   /** úlohy čtení pro list: [{phase, pass, tile|null, ti}]
    *  [úspora] cfg.skip = indexy prázdných výřezů (bez kresby, viz emptyTiles) → neposílají se.
+   *  [historie] cfg.overview === false → bez přehledu celého listu (dočtení jen nejistých výřezů).
    *  Více průchodů na výřez (max): pořadí po skupinách 3 výřezů (geom t0–t2, kóty t0–t2, texty t0–t2, …),
    *  aby další průchod téhož výřezu začal do 5 min od prvního a obrázek výřezu se četl z cache. */
   function plan(sheet, cfg) {
@@ -374,7 +375,7 @@ ${TEMPLATE}`;
     const skip = new Set(tiles.length > 1 ? (cfg.skip || []) : []);
     const live = tiles.map((t, ti) => ti).filter(ti => !skip.has(ti));
     const jobs = [];
-    if (tiles.length > 1) jobs.push({ phase: 1, pass: 'overview', tile: { x: 0, y: 0, w: W, h: H, core: { x0: 0, y0: 0, x1: W, y1: H }, label: 'celý list' }, ti: -1 });
+    if (tiles.length > 1 && cfg.overview !== false) jobs.push({ phase: 1, pass: 'overview', tile: { x: 0, y: 0, w: W, h: H, core: { x0: 0, y0: 0, x1: W, y1: H }, label: 'celý list' }, ti: -1 });
     const G = depth.passes.length > 1 ? 3 : live.length || 1;
     for (let g = 0; g < live.length; g += G)
       for (const p of depth.passes) for (const ti of live.slice(g, g + G)) jobs.push({ phase: 1, pass: p, tile: tiles[ti], ti, cacheImage: depth.passes.length > 1 });
@@ -1021,7 +1022,7 @@ ${TEMPLATE}`;
   const jobKey = (j) => `${j.pass}:${j.ti}`;
   function planSig(sheet, cfg) {
     return [Math.round(sheet.w), Math.round(sheet.h), Math.round(sheet.dpi || 300), cfg.tiles || 'auto', cfg.depth || 'max', cfg.maxImage || 2400]
-      .concat(cfg.skip && cfg.skip.length ? ['s' + cfg.skip.join('.')] : []).join('|');
+      .concat(cfg.skip && cfg.skip.length ? ['s' + cfg.skip.join('.')] : []).concat(cfg.overview === false ? ['bez-prehledu'] : []).join('|');
   }
 
   /**
