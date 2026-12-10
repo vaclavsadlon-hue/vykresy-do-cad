@@ -284,6 +284,8 @@ const Cloud = (() => {
     if (!n) throw new Error('Neplatné jméno.');
     try { const u = await be.signIn(emailOf(n), heslo); user = { id: u.id, jmeno: nameOf(u) || n }; }
     catch (e) { throw new Error(authMessage(e)); }
+    st.authExpired = false;
+    try { for (const q of await Store.queue.all()) if (q.user === user.id && q.next) { q.next = 0; q.attempts = 0; await Store.queue.put(q); } } catch (e) { /* nic */ }   // zápisy čekající po vypršení přihlášení hned odeslat
     emit(); op('ucet', 'přihlášení', {}); kick(0);
     return user;
   }
@@ -354,12 +356,23 @@ const Cloud = (() => {
         try {
           await exec(it);
           await serial(() => Store.queue.del(it.seq));
-          st.online = true;
+          st.online = true; st.authExpired = false;
         } catch (e) {
           const c = classify(e);
           if (c.status === 401 && it.attempts < 2) { it.attempts++; await serial(() => Store.queue.put(it)); continue; }   // obnova tokenu
           it.attempts++;
           st.lastError = c.message;
+          if (c.status === 401) {
+            /* [spolehlivost] přihlášení vypršelo (token nejde obnovit): zápisy NEZAHAZOVAT – počkají ve frontě
+               v telefonu, dokud se uživatel znovu nepřihlásí (nebo se token neobnoví sám) */
+            if (!st.authExpired) ErrLog.add('cloud – přihlášení vypršelo', e, { kind: it.kind, table: it.table });
+            st.authExpired = true;
+            st.lastError = 'Přihlášení vypršelo – přihlaste se znovu, změny zatím počkají v telefonu';
+            it.next = Date.now() + 60000;
+            await serial(() => Store.queue.put(it));
+            kick(60000);
+            break;
+          }
           if (!c.net && it.attempts >= 4) {                        // trvalá chyba (RLS, neplatná data) → zahodit se záznamem
             ErrLog.add('cloud – zápis zahozen', e, { kind: it.kind, table: it.table, path: it.path });
             await serial(() => Store.queue.del(it.seq));

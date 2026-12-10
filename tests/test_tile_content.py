@@ -6,6 +6,7 @@ Kritéria:
      jakákoli kresba (inkoust z pravdy = tmavší než papír), se nesmí vynechat;
   2. čistý papír s rámečkem listu → všechny výřezy prázdné; rámeček + razítko → výřez s razítkem není prázdný;
   3. na prázdném papíře jedna malá slabá kóta (výška písma 2,5 mm, kontrast 15 %, 10 %) → výřez není prázdný;
+  3b. samotné kritérium „pravdy“ (truth_ink): skvrna, přehyb a stín se nepočítají jako kresba, slabý tah tužky ano;
   4. syntetický list zmenšený do rohu (velké okraje) → prázdné výřezy se najdou (úspora), plné se nevynechají.
 
 python tests/test_tile_content.py
@@ -39,12 +40,30 @@ def plan_tiles(W, H, dpi, cols=None, rows=None):
     return tiles
 
 
-def truth_ink(gray, t, contrast=0.08):
-    """pravda: je ve výřezu cokoli tmavšího než papír (medián) o víc než `contrast`? (bez rámečku listu)"""
+_BG = {}
+
+
+def truth_ink(gray, t, contrast=0.08, dpi=300.0):
+    """pravda: počet pixelů TAHŮ (čáry, písmo) ve výřezu – tmavších než MÍSTNÍ papír o víc než `contrast`.
+
+    Místní papír = morfologické uzavření s jádrem 3 mm: tenké tmavé tahy (≤ ~1,5 mm) zmizí, plošné skvrny,
+    přehyby, stíny a zažloutnutí zůstanou → do pravdy se nepočítají (dřívější verze je počítala a hlásila
+    falešně „ztracené“ výřezy, přestože v nich žádná kresba nebyla). Tečky menší než 0,5 mm se nepočítají
+    (prach, zrno papíru – nejsou prvkem výkresu)."""
+    key = (id(gray), gray.shape, float(dpi))
+    if key not in _BG:
+        k = max(5, int(mm2px(3.0, dpi)) | 1)
+        bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(np.float32)
+        ink = (gray.astype(np.float32) < bg * (1 - contrast)).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        mn = mm2px(0.5, dpi)
+        keep = np.zeros(n, np.uint8)
+        keep[1:] = (np.maximum(st[1:, cv2.CC_STAT_WIDTH], st[1:, cv2.CC_STAT_HEIGHT]) >= mn).astype(np.uint8)
+        _BG.clear()
+        _BG[key] = keep[lab]
+    m = _BG[key]
     x0, y0, x1, y1 = int(t["x"]), int(t["y"]), int(t["x"] + t["w"]), int(t["y"] + t["h"])
-    crop = gray[y0:y1, x0:x1].astype(np.float32)
-    paper = np.percentile(gray, 90)
-    return int(((crop < paper * (1 - contrast)).sum()))
+    return int(m[y0:y1, x0:x1].sum())
 
 
 def blank(W, H, paper=238, seed=0):
@@ -86,7 +105,7 @@ def main():
         d = dpi * W / (420 / 25.4 * 300)
         tiles = plan_tiles(W, H, d)
         res = tile_content(img, d, tiles)
-        lost = [i for i, (t, r) in enumerate(zip(tiles, res)) if r["blobs"] == 0 and truth_ink(img, t) > 200]
+        lost = [i for i, (t, r) in enumerate(zip(tiles, res)) if r["blobs"] == 0 and truth_ink(img, t, dpi=d) > 200]
         empty = [i for i, r in enumerate(res) if r["blobs"] == 0]
         ok(f"{name}: žádný výřez s kresbou se nevynechá", not lost, f"{len(tiles)} výřezů, prázdných {len(empty)}, ztracených {lost}")
 
@@ -115,6 +134,29 @@ def main():
             ok(f"kóta „31“ 2,5 mm, kontrast {int(contrast * 100)} %, {where} → výřezy s ní nejsou prázdné",
                all(res3[i]["blobs"] > 0 for i in hit), f"výřezy {hit}: blobs {[res3[i]['blobs'] for i in hit]}")
 
+    # 3b. kontrola samotného kritéria: skvrna / přehyb / stín NENÍ kresba, slabý tah tužky ano
+    im = blank(W, H, seed=7).astype(np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    im -= 60 * np.exp(-(((xx - W * 0.3) / mm2px(25, dpi)) ** 2 + ((yy - H * 0.4) / mm2px(18, dpi)) ** 2))    # skvrna −25 %
+    im -= 12 * np.exp(-(((xx - W * 0.7) / mm2px(2.5, dpi)) ** 2))                                          # přehyb: úzký mělký (−5 %)
+    im -= 35 * np.exp(-(((xx - W * 0.6) / mm2px(8, dpi)) ** 2))                                            # přehyb: široký hluboký (−15 %)
+    # (úzký A hluboký pruh – pod ~3 mm a přes 8 % – je od čáry tužky nerozeznatelný; skutečný přehyb má ~2 %, viz make_scan_data.py)
+    im -= 25 * (xx > W * 0.85)                                                                                 # stín u okraje
+    im = np.clip(im, 0, 255).astype(np.uint8)
+    stain = [truth_ink(im, t, dpi=dpi) for t in tiles]
+    ok("kritérium: skvrna, přehyb ani stín se nepočítají jako kresba", max(stain) <= 200, f"max {max(stain)} px")
+    im2 = im.copy()
+    cv2.line(im2, (int(W * 0.3), int(H * 0.4)), (int(W * 0.3) + int(mm2px(60, dpi)), int(H * 0.4)), int(178 * 0.7), max(2, int(mm2px(0.3, dpi))))   # tužka 30 % přes skvrnu
+    hit = [i for i, t in enumerate(tiles) if t["x"] <= W * 0.3 + 5 < t["x"] + t["w"] and t["y"] <= H * 0.4 < t["y"] + t["h"]]
+    ok("kritérium: slabý tah tužky přes skvrnu se pozná jako kresba", all(truth_ink(im2, tiles[i], dpi=dpi) > 200 for i in hit),
+       f"výřezy {hit}: {[truth_ink(im2, tiles[i], dpi=dpi) for i in hit]} px")
+    syn0 = cv2.imread(os.path.join(HERE, "data/vykres_300dpi.png"), cv2.IMREAD_GRAYSCALE)
+    if syn0 is not None:
+        t0 = plan_tiles(syn0.shape[1], syn0.shape[0], dpi)
+        r0 = tile_content(syn0, dpi, t0)
+        miss = [i for i, (t, r) in enumerate(zip(t0, r0)) if r["blobs"] > 0 and truth_ink(syn0, t, dpi=dpi) <= 200]
+        ok("kritérium: každý výřez syntetického listu, kde detektor vidí kresbu, ji má i v pravdě", not miss, f"rozpor {miss}")
+
     # 4. kresba jen v části listu → úspora
     syn = cv2.imread(os.path.join(HERE, "data/vykres_300dpi.png"), cv2.IMREAD_GRAYSCALE)
     if syn is not None:
@@ -123,7 +165,7 @@ def main():
         sx, sy = int(mm2px(20, dpi)), int(mm2px(20, dpi))
         im[sy:sy + small.shape[0], sx:sx + small.shape[1]] = np.minimum(im[sy:sy + small.shape[0], sx:sx + small.shape[1]], small)
         res4 = tile_content(frame(im.copy(), dpi), dpi, tiles)                 # pravda bez rámečku, čte se s rámečkem
-        lost = [i for i, (t, r) in enumerate(zip(tiles, res4)) if r["blobs"] == 0 and truth_ink(im, t) > 200]
+        lost = [i for i, (t, r) in enumerate(zip(tiles, res4)) if r["blobs"] == 0 and truth_ink(im, t, dpi=dpi) > 200]
         ne = sum(r["blobs"] == 0 for r in res4)
         ok("kresba v levé horní čtvrtině → prázdné výřezy nalezeny, žádný s kresbou nevynechán", ne >= 4 and not lost,
            f"prázdných {ne} z {len(tiles)}, ztracených {lost}")

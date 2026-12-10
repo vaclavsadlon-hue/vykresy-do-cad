@@ -580,6 +580,14 @@ body.fullscreen main { padding: 0; max-width: none; }
 .badge { display: inline-block; min-width: 1.5em; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: var(--fw-semi); line-height: 1.6; text-align: center; color: var(--c-ink-2); background: var(--c-line); }
 .badge:empty { display: none; }
 .tabs button.on .badge { color: var(--c-primary-ink); background: var(--c-primary); }
+/* úzký telefon (375 px): všechny 4 záložky kontroly se vejdou – posuvník je skrytý, uříznutou záložku by nikdo nenašel */
+@media (max-width: 420px) {
+  .tabs { gap: 2px; }
+  .tabs button { padding: 6px 6px; gap: 4px; }
+}
+@media (max-width: 350px) {
+  .tabs button { font-size: var(--fs-xs); padding: 6px 4px; }
+}
 .tabpane { display: none; padding: var(--sp-3) 0 var(--sp-4); }
 .tabpane.on { display: block; }
 .list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
