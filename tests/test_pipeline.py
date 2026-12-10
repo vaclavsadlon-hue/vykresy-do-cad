@@ -169,7 +169,8 @@ def run(src="foto", sigma=0.3, seed=1, verbose=True, render=True, write_dxf=True
         if render:
             from ezdxf.addons.drawing import matplotlib as ezmpl  # noqa: E402
             for lay in ("SKEN", "PODKLAD_CARY", "PODKLAD_NEZARAZENO", "MISTNOSTI_OBRYS"):
-                doc.layers.get(lay).off()
+                if lay in doc.layers:          # prázdné pomocné hladiny dxfout maže (LEGACY_EMPTY)
+                    doc.layers.get(lay).off()
             ezmpl.qsave(doc.modelspace(), os.path.join(OUT, "vystup_render.png"), bg="#FFFFFF", dpi=170, size_inches=(16, 11.3))
             log(f"[9] vykresleno: {os.path.join(OUT, 'vystup_render.png')}  (celkem {time.time() - t0:.1f}s)")
     return ev, model, r
