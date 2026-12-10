@@ -104,3 +104,9 @@ Snímky (vykreslení tisknutých hladin přes ezdxf) leží mimo repozitář ve 
 - **Hláška „Proxy informace – chybějící aplikace ISM“:** v DXF nejsou žádné proxy objekty. ISM je modul AutoCADu pro rastrové obrázky (třídy IMAGE / RASTERVARIABLES). Hláška se týká jen podkladu skenu v hladině `SKEN`. Stačí potvrdit výchozí „Zobrazovat proxy grafiku“, výkres se tím nemění. **Zbývá** ověřit, proč tato instalace AutoCADu ISM při otevření DXF nenačte. Kdyby to vadilo, dá se sken vynechat z DXF a vkládat ho až v AutoCADu (příkaz PŘIPOJIT / ATTACH).
 - **DXF nebo DWG:** appka běží v prohlížeči telefonu (ezdxf v Pyodide) a umí zapsat jen DXF, protože DWG je uzavřený formát Autodesku. AutoCAD otevře DXF beze ztrát. Pro další práci stačí po otevření jednou *Uložit jako → DWG*.
 - Pozor na zkratky v české verzi: `Z` není ZOOM, ale EKVIDISTANTA. Psaní příkazů s podtržítkem otevírá našeptávač, který nástroj pro ovládání přeruší.
+
+### Ověření opravy v AutoCADu (KONTROLA_po2.dxf)
+- **Rozvržení `A3 1-100`:** celý list A3 na papíru, výřez v měřítku 1:100. Opraveno.
+- **Náhled tisku** (Výstup → Náhled): černobíle podle monochrome.ctb, tloušťky čar odpovídají hladinám. Netiskne se `KONTROLA`, `KOTY_DOPLNENE`, `SKEN` ani okraj papíru. Na tisku je kresba, kóty, šrafy a osové kroužky jednou. Vyhovuje.
+- **Model:** zapnuté `$LWDISPLAY 1` dělalo z textů ze skenu šedé skvrny. AutoCAD kreslí tloušťku v pixelech nezávisle na přiblížení, takže při pohledu na celý výkres se tahy slijí. **Opraveno:** `$LWDISPLAY 0`, tloušťky se uplatní při tisku a v náhledu. Tlačítkem „Tloušťka čáry“ ve stavovém řádku si je uživatel může kdykoli zapnout.
+- **Zbývá:** černé rohy na okraji listu jsou okraj papíru na fotce, které vektorizace přenesla jako plochy (`KRESBA_PLOCHY`). Chce to ořez kresby na hranici listu ve scan/vectorize.
