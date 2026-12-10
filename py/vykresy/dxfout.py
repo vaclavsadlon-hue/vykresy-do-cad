@@ -143,7 +143,7 @@ def _header(doc, S):
     h["$LTSCALE"] = S                    # typy čar jsou v mm papíru → × měřítko
     h["$PSLTSCALE"] = 1                  # ve výřezu rozvržení se přepočte měřítkem výřezu
     h["$CELTSCALE"] = 1.0
-    h["$LWDISPLAY"] = 1                  # tloušťky čar viditelné
+    h["$LWDISPLAY"] = 0                  # tloušťky na obrazovce vypnuté: v modelu je AutoCAD kreslí v pixelech a text ze skenu slévá do skvrn (ověřeno v AutoCADu); tisk je s tloušťkami
     h["$TEXTSTYLE"] = "CZ"
     h["$DIMSTYLE"] = "KOTY"
     h["$CLAYER"] = "0"
