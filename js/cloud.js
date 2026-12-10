@@ -4,7 +4,9 @@
  * - Každý zápis jde přes trvalou frontu v IndexedDB (Store.queue) → appka funguje offline a po připojení
  *   se vše dopíše. Zápisy jsou idempotentní (upsert podle klíče z klienta), opakované pokusy nevadí.
  * - Velké soubory se nahrávají přes XHR s průběhem a opakováním (exponenciální čekání).
- * - Bez konfigurace (js/config.js) nebo bez přihlášení se nic neposílá – appka funguje jen lokálně.
+ * - Appka jde používat jen po přihlášení (jeden společný účet, registrace je v Supabase vypnutá).
+ *   Přihlášení se drží v localStorage (session Supabase) – přežije zavření appky a funguje i offline
+ *   (i s prošlým přístupovým tokenem, dokud ho Supabase výslovně nezneplatní → SIGNED_OUT = „vypršelo“).
  * - ?cloud=fake → lokální falešný backend (testy bez Supabase, stejné chování RLS i Storage).
  */
 'use strict';
@@ -17,7 +19,9 @@ const Cloud = (() => {
   let be = null;            // backend (Supabase nebo falešný)
   let user = null;          // {id, jmeno}
   const subs = new Set();
-  const st = { configured: false, ready: false, online: navigator.onLine, pending: 0, uploading: null, lastError: '', lastSync: 0, syncing: false };
+  const AUTH_KEY = 'vykresy.auth';
+  let loggingOut = false;
+  const st = { inited: false, expired: '', configured: false, ready: false, online: navigator.onLine, pending: 0, uploading: null, lastError: '', lastSync: 0, syncing: false };
 
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const nowIso = () => new Date().toISOString();
@@ -50,11 +54,20 @@ const Cloud = (() => {
   }
   class CloudError extends Error { constructor(message, status) { super(message); this.status = status; this.name = 'CloudError'; } }
 
+  /** uložená session Supabase (i s prošlým tokenem) → uživatel; offline se tak dá pokračovat */
+  function storedUser() {
+    try {
+      const s = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null');
+      const ses = s && (s.currentSession || s);
+      return ses && ses.refresh_token && ses.user && ses.user.id ? ses.user : null;
+    } catch (e) { return null; }
+  }
+
   /* ================================================================ Supabase backend */
   function supabaseBackend() {
     const url = CFG.url.replace(/\/+$/, '');
     const sb = window.supabase.createClient(url, CFG.anonKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'vykresy.auth' },
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: AUTH_KEY },
     });
     const chk = (r) => { if (r.error) throw new CloudError(r.error.message || 'chyba databáze', r.status || r.error.status || 0); return r.data; };
     async function token() {
@@ -65,7 +78,11 @@ const Cloud = (() => {
     const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
     return {
       kind: 'supabase',
-      async session() { const { data } = await sb.auth.getSession(); return data.session ? data.session.user : null; },
+      async session() {
+        // offline s prošlým tokenem vrací getSession null, ale session v úložišti zůstává (obnoví se po připojení)
+        try { const { data } = await sb.auth.getSession(); if (data.session) return data.session.user; } catch (e) { /* offline */ }
+        return storedUser();
+      },
       onAuth(fn) { sb.auth.onAuthStateChange((ev, s) => fn(ev, s ? s.user : null)); },
       async signUp(email, password, meta) {
         const r = await sb.auth.signUp({ email, password, options: { data: meta } });
@@ -93,6 +110,8 @@ const Cloud = (() => {
         chk(await b);
       },
       async rpc(name, args) { return chk(await sb.rpc(name, args || {})); },
+      /** žádost o přístup – anonymní vložení (RLS: jen insert, bez čtení zpět) */
+      async request(row) { chk(await sb.from('zadosti_o_pristup').insert(row)); },
       /** nahrání s průběhem (XHR – fetch průběh odesílání neumí) */
       async upload(path, blob, onProgress) {
         const tok = await token();
@@ -121,6 +140,12 @@ const Cloud = (() => {
         const r = await sb.storage.from(BUCKET).download(path);
         if (r.error) throw new CloudError('Stažení souboru selhalo: ' + (r.error.message || path), r.error.status || r.error.statusCode || 0);
         return r.data;
+      },
+      /** podepsaný odkaz ke stažení (soukromý bucket – odkaz platí jen do expirace) */
+      async signedUrl(path, seconds, downloadName) {
+        const r = await sb.storage.from(BUCKET).createSignedUrl(path, seconds, downloadName ? { download: downloadName } : undefined);
+        if (r.error || !r.data) throw new CloudError('Odkaz ke stažení nejde vytvořit: ' + ((r.error && r.error.message) || path), (r.error && (r.error.status || r.error.statusCode)) || 0);
+        return r.data.signedUrl;
       },
       async removeFiles(paths) {
         for (let i = 0; i < paths.length; i += 100) {
@@ -161,6 +186,8 @@ const Cloud = (() => {
       kind: 'fake', F,
       async session() { const s = cur(); return s ? { id: s.id, email: s.email, user_metadata: { jmeno: s.jmeno } } : null; },
       onAuth(fn) { authFns.push(fn); },
+      /** test: server zneplatnil přihlášení (jako SIGNED_OUT ze Supabase po neplatném refresh tokenu) */
+      _expire() { localStorage.removeItem(SKEY); for (const f of authFns) f('SIGNED_OUT', null); },
       async signUp(email, password, meta) {
         await gate();
         const users = (await kget('users')) || [];
@@ -210,6 +237,14 @@ const Cloud = (() => {
         if (table === 'projekty') for (const c of ['skeny', 'cteni', 'vysledky']) t[c] = (t[c] || []).filter(r => !(r.user_id === me && (eq.id == null || r.projekt_id === eq.id)));
         await kput('tables', t);
       },
+      async request(row) {
+        await gate();
+        const t = await tables(); const a = t.zadosti_o_pristup = t.zadosti_o_pristup || [];
+        const now = Date.now(), k = row.kontakt.toLowerCase();
+        if (a.some(z => z.kontakt.toLowerCase() === k && now - z.t < 864e5)) throw new CloudError('zadost_duplicitni', 400);
+        if (a.filter(z => now - z.t < 36e5).length >= 10) throw new CloudError('zadost_limit', 400);
+        a.push({ ...row, t: now, stav: 'nova' }); await kput('tables', t);
+      },
       async rpc(name) {
         await gate(); const me = uid();
         if (name !== 'smazat_muj_ucet') throw new CloudError('unknown rpc', 404);
@@ -228,6 +263,12 @@ const Cloud = (() => {
         if (path.split('/')[0] !== me) throw new CloudError('Object not found', 400);
         const b = await kget('file:' + path); if (!b) throw new CloudError('Object not found', 404); return b;
       },
+      async signedUrl(path) {
+        await gate(); const me = uid();
+        if (path.split('/')[0] !== me) throw new CloudError('Object not found', 400);
+        const b = await kget('file:' + path); if (!b) throw new CloudError('Object not found', 404);
+        return URL.createObjectURL(b);                     // testovací režim: místní odkaz místo podepsané URL
+      },
       async removeFiles(paths) { await gate(); const me = uid(); for (const p of paths) if (p.split('/')[0] === me) await kdel('file:' + p); },
       async _files() { const d = await db(); return new Promise(res => { const r = d.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result.filter(k => String(k).startsWith('file:'))); }); },
       async _tables() { return tables(); },
@@ -237,19 +278,26 @@ const Cloud = (() => {
   /* ================================================================ start a účet */
   async function init() {
     st.configured = isFake || !!(CFG.url && CFG.anonKey);
-    if (!st.configured) { emit(); return status(); }
+    if (!st.configured) { st.inited = true; emit(); return status(); }
     try {
       if (isFake) be = fakeBackend();
       else if (window.supabase && window.supabase.createClient) be = supabaseBackend();
-      else throw new Error('Knihovna Supabase se nenačetla (offline při prvním spuštění?)');
+      else {                              // knihovna se nenačetla (offline) → přihlášený uživatel pokračuje lokálně
+        const su = storedUser();
+        if (su) user = { id: su.id, jmeno: nameOf(su) };
+        throw new Error('Knihovna Supabase se nenačetla (offline při prvním spuštění?)');
+      }
       const u = await be.session();
       user = u ? { id: u.id, jmeno: nameOf(u) } : null;
       be.onAuth((ev, u2) => {
-        if (ev === 'SIGNED_OUT') { user = null; emit(); }
-        else if (u2 && (!user || user.id !== u2.id)) { user = { id: u2.id, jmeno: nameOf(u2) }; emit(); kick(); }
+        if (ev === 'SIGNED_OUT') {
+          if (user && !loggingOut) st.expired = user.jmeno || 'účet';   // zneplatněno serverem → znovu přihlásit
+          user = null; emit();
+        } else if (u2 && (!user || user.id !== u2.id)) { user = { id: u2.id, jmeno: nameOf(u2) }; st.expired = ''; emit(); kick(); }
       });
       st.ready = true;
     } catch (e) { st.lastError = e.message; ErrLog.add('cloud – start', e); }
+    st.inited = true;
     window.addEventListener('online', () => { st.online = true; emit(); kick(0); });
     window.addEventListener('offline', () => { st.online = false; emit(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(0); });
@@ -270,6 +318,7 @@ const Cloud = (() => {
     return m;
   }
   async function register(jmeno, heslo) {
+    if (!isFake) throw new Error('Registrace je vypnutá – appka má jen jeden společný účet.');
     if (!st.ready) throw new Error('Cloud není dostupný.');
     const n = normName(jmeno);
     if (!n) throw new Error('Jméno: 3–32 znaků, písmena bez diakritiky, číslice, tečka, pomlčka nebo podtržítko.');
@@ -282,19 +331,24 @@ const Cloud = (() => {
     if (!st.ready) throw new Error('Cloud není dostupný.');
     const n = normName(jmeno);
     if (!n) throw new Error('Neplatné jméno.');
-    try { const u = await be.signIn(emailOf(n), heslo); user = { id: u.id, jmeno: nameOf(u) || n }; }
+    try { const u = await be.signIn(emailOf(n), heslo); user = { id: u.id, jmeno: nameOf(u) || n }; st.expired = ''; }
     catch (e) { throw new Error(authMessage(e)); }
     st.authExpired = false;
-    try { for (const q of await Store.queue.all()) if (q.user === user.id && q.next) { q.next = 0; q.attempts = 0; await Store.queue.put(q); } } catch (e) { /* nic */ }   // zápisy čekající po vypršení přihlášení hned odeslat
+    try { for (const q of await Store.queue.all()) if (q.user === user.id && q.next) { q.next = 0; q.attempts = 0; q.auth = 0; await Store.queue.put(q); } } catch (e) { /* nic */ }   // zápisy čekající po vypršení přihlášení hned odeslat
     emit(); op('ucet', 'přihlášení', {}); kick(0);
     return user;
   }
   async function logout() {
     if (!user) return;
-    await op('ucet', 'odhlášení', {});
-    await flush(4000).catch(() => {});
-    await be.signOut();
-    user = null; await countPending(); emit();
+    loggingOut = true;
+    try {
+      if (be) {
+        await op('ucet', 'odhlášení', {});
+        await flush(4000).catch(() => {});
+        await be.signOut();
+      } else localStorage.removeItem(AUTH_KEY);          // offline bez knihovny
+    } finally { loggingOut = false; }
+    user = null; st.expired = ''; await countPending(); emit();
   }
   /** smaže všechna data účtu v cloudu (soubory, řádky) a účet; místní mezipaměť účtu taky */
   async function deleteAccount() {
@@ -309,6 +363,25 @@ const Cloud = (() => {
     for (const q of await Store.queue.all()) if (q.user === me) await Store.queue.del(q.seq);
     for (const p of await Store.list()) if (p.owner === me) await Store.del(p.id);
     user = null; await countPending(); emit();
+  }
+
+  /** žádost o přístup (bez účtu): jméno, kontakt, důvod; limity proti spamu hlídá i databáze */
+  async function requestAccess(d) {
+    if (!st.ready || !be) throw new Error('Server teď není dostupný – zkuste to později.');
+    const jmeno = String(d.jmeno || '').trim(), kontakt = String(d.kontakt || '').trim(), duvod = String(d.duvod || '').trim();
+    if (jmeno.length < 2 || jmeno.length > 80) throw new Error('Vyplňte jméno (2–80 znaků).');
+    if (kontakt.length < 5 || kontakt.length > 120) throw new Error('Vyplňte kontakt – e-mail nebo telefon (5–120 znaků).');
+    if (duvod.length > 1000) throw new Error('Důvod je moc dlouhý (nejvýš 1000 znaků).');
+    const pj = d.pozadovane ? normName(d.pozadovane) : null;
+    if (d.pozadovane && !pj) throw new Error('Přihlašovací jméno: 3–32 znaků, písmena bez diakritiky, číslice, tečka, pomlčka nebo podtržítko.');
+    try { await be.request({ jmeno, kontakt, duvod, pozadovane_jmeno: pj, zarizeni: device() }); }
+    catch (e) {
+      const m = (e && e.message) || '';
+      if (/zadost_duplicitni/.test(m)) throw new Error('Z tohoto kontaktu už žádost přišla – vyčkejte prosím na vyřízení.');
+      if (/zadost_limit/.test(m)) throw new Error('Teď přišlo příliš mnoho žádostí – zkuste to prosím později.');
+      if (classify(e).net) throw new Error('Bez spojení se serverem – zkontrolujte internet.');
+      throw new Error('Žádost se nepodařilo odeslat: ' + m);
+    }
   }
 
   /* ================================================================ fronta */
@@ -359,20 +432,20 @@ const Cloud = (() => {
           st.online = true; st.authExpired = false;
         } catch (e) {
           const c = classify(e);
-          if (c.status === 401 && it.attempts < 2) { it.attempts++; await serial(() => Store.queue.put(it)); continue; }   // obnova tokenu
-          it.attempts++;
-          st.lastError = c.message;
-          if (c.status === 401) {
-            /* [spolehlivost] přihlášení vypršelo (token nejde obnovit): zápisy NEZAHAZOVAT – počkají ve frontě
-               v telefonu, dokud se uživatel znovu nepřihlásí (nebo se token neobnoví sám) */
+          if (c.status === 401) {          // token se obnovuje / přihlášení vypršelo → zápis nikdy nezahazovat, počkat
+            it.auth = (it.auth || 0) + 1;
+            if (it.auth <= 2) { await serial(() => Store.queue.put(it)); continue; }
+            // [spolehlivost] uživatel to musí vidět (čip „přihlásit znovu“) a v protokolu stačí jeden záznam
             if (!st.authExpired) ErrLog.add('cloud – přihlášení vypršelo', e, { kind: it.kind, table: it.table });
             st.authExpired = true;
             st.lastError = 'Přihlášení vypršelo – přihlaste se znovu, změny zatím počkají v telefonu';
-            it.next = Date.now() + 60000;
+            it.next = Date.now() + 30000;
             await serial(() => Store.queue.put(it));
-            kick(60000);
+            kick(30000);
             break;
           }
+          it.attempts++;
+          st.lastError = c.message;
           if (!c.net && it.attempts >= 4) {                        // trvalá chyba (RLS, neplatná data) → zahodit se záznamem
             ErrLog.add('cloud – zápis zahozen', e, { kind: it.kind, table: it.table, path: it.path });
             await serial(() => Store.queue.del(it.seq));
@@ -508,10 +581,27 @@ const Cloud = (() => {
     if (!mine(p) || !ex) return;
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
     for (const [druh, f] of [['dxf', ex.dxf], ['png', ex.png], ['protokol', ex.txt]]) {
+      if (!f) continue;                    // export bez obrázku skenu
       const path = `${base(p.id)}/export/${stamp}_${safe(f.name)}`;
       enqueue({ kind: 'upload', path, blob: f, label: f.name, table: 'vysledky',
         row: { id: `${p.id}_${stamp}_${druh}`, projekt_id: p.id, druh, cesta: path, velikost: f.size, vytvoreno: nowIso(), data: druh === 'dxf' ? ex.report || null : null } });
     }
+  }
+  /**
+   * Velký export jako odkaz ke stažení: soubor se hned nahraje (mimo frontu – odkaz je potřeba teď)
+   * a vrátí se podepsaný odkaz s expirací. Bucket je soukromý, bez odkazu se k souboru nikdo nedostane.
+   */
+  async function shareLink(p, file, days = 7, onProgress) {
+    if (!user || !st.ready) throw new Error('Odkaz ke stažení potřebuje přihlášení k účtu (soubor se nahraje do cloudu).');
+    if (!st.online) throw new Error('Odkaz ke stažení potřebuje připojení k internetu.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('Soubor je větší než 50 MB (limit úložiště). Zmenšete obrázek skenu.');
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+    const path = `${base(p.id)}/odkazy/${stamp}_${safe(file.name)}`;
+    await be.upload(path, file, onProgress);
+    const url = await be.signedUrl(path, Math.round(days * 86400), file.name);
+    const expires = Date.now() + days * 86400000;
+    op('odkaz', `odkaz ke stažení ${file.name} (${(file.size / 1e6).toFixed(1)} MB, platí ${days} dní)`, { cesta: path, velikost: file.size, platnost_dni: days }, p.id);
+    return { url, path, expires };
   }
   function deleteProject(pid) {
     if (!user) return;
@@ -541,6 +631,7 @@ const Cloud = (() => {
   }
   /** projekt z cloudu → objekt projektu pro IndexedDB (stáhne srovnaný list a poslední čtení) */
   async function fetchProject(pid, onProgress) {
+    if (!be || !user) throw new Error('Cloud teď není dostupný (offline) – otevřít jde jen projekty uložené v tomto zařízení.');
     const [row] = await be.select('projekty', { eq: { id: pid } });
     if (!row) throw new Error('Projekt v cloudu nenalezen.');
     if (!row.list_cesta) throw new Error('Projekt v cloudu ještě nemá nahraný list (nahrává se z jiného zařízení?).');
@@ -564,8 +655,8 @@ const Cloud = (() => {
 
   return {
     init, status, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    register, login, logout, deleteAccount, normName,
-    op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, deleteProject, adopt,
+    register, login, logout, deleteAccount, normName, requestAccess,
+    op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, shareLink, deleteProject, adopt,
     listProjects, fetchProject, history, flush, kick: () => kick(0), newId,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,
     _debug: { get be() { return be; }, classify, enqueue, run },

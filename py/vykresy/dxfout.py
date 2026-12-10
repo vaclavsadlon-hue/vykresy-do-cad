@@ -30,7 +30,7 @@ LAYERS = [
     ("SYMBOLY", 6, "Continuous", 18, True),
     ("CARY_OSTATNI", 3, "Continuous", 18, True),
     ("SKRYTE", 8, "DASHED", 18, True),
-    ("OSY", 1, "DASHDOT", 18, True),
+    ("OSY", 1, "CENTER", 18, True),          # ČSN: tenká čerchovaná s dlouhými čárkami (CENTER), ne krátká DASHDOT
     ("RAZITKO", 8, "Continuous", 25, True),
     ("RAM_LISTU", 9, "Continuous", 13, True),
     ("KONTROLA", 1, "Continuous", 35, True),
@@ -72,6 +72,20 @@ LAYERS = [
     ("SRAFA_OCEL", 8, "Continuous", 13, True),
     ("SRAFA_OSTATNI", 8, "Continuous", 13, True),
     ("KOTY_DOPLNENE", 1, "Continuous", 18, True),
+    # druhy výkresů (docs/knowhow/druhy-vykresu/pro-dxf.md); prázdné hladiny nevadí, kresba do nich přijde podle druhu prvku
+    ("REZY_ROVINY", 7, "CENTER", 50, True),       # stopa roviny řezu: tlustá čerchovaná + šipky a písmena
+    ("TEREN", 7, "Continuous", 50, True),         # rostlý / upravený terén v řezech a pohledech
+    ("HRANICE_POZEMKU", 6, "DIVIDE", 35, True),   # situace: čerchovaná se dvěma tečkami
+    ("STAV_BOURANE", 40, "DASHED", 35, True),     # bourací práce (na papíře žlutě, čárkovaně nebo křížkováno)
+    ("STAV_NOVE", 10, "Continuous", 50, True),    # nové konstrukce ve stavebních úpravách (na papíře červeně)
+    ("KROV", 32, "Continuous", 35, True),
+    ("VYZTUZ", 1, "Continuous", 50, True),        # pruty výztuže tlustou čarou
+    ("TZB_ZTI", 5, "Continuous", 35, True),
+    ("TZB_UT", 1, "Continuous", 35, True),
+    ("TZB_VZT", 3, "Continuous", 35, True),
+    ("TZB_ELEKTRO", 6, "Continuous", 25, True),
+    ("TZB_PLYN", 2, "Continuous", 35, True),
+    ("SITE", 4, "Continuous", 35, True),          # inženýrské sítě v situaci
 ]
 
 # materiál → (vzor šrafy, měřítko vzoru na 1:100, úhel)
@@ -457,7 +471,8 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
             msp.add_lwpolyline(lp, close=True, dxfattribs={"layer": "MISTNOSTI_OBRYS"})
 
     # ---------------- ostatní čáry, schody, symboly
-    lay_of = {"hidden": "SKRYTE", "axis": "OSY", "stairs": "SCHODY"}
+    lay_of = {"hidden": "SKRYTE", "axis": "OSY", "stairs": "SCHODY", "hidden_above": "HRANY_NAD", "section_line": "REZY_ROVINY",
+              "terrain": "TEREN", "slab_diagonal": "OTVORY_PROSTUPY", "penetration_cross": "OTVORY_PROSTUPY"}
     for ln in model.get("lines", []):
         msp.add_line(ln["p1"], ln["p2"], dxfattribs={"layer": lay_of.get(ln["kind"], "CARY_OSTATNI")})
     for st in model.get("stairs", []):

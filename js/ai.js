@@ -227,28 +227,31 @@ POSTUP: (1) druh výkresu, měřítko a JEDNOTKY kót; (2) razítko, legenda, po
 
 SOUŘADNICE: v pixelech PŘILOŽENÉHO obrázku, počátek vlevo nahoře, x doprava, y dolů. Rozměr obrázku je v zadání. Body [x, y]. Výkres může být na obrázku natočený (texty svisle) – souřadnice jsou vždy v pixelech obrázku.
 
-JEDNOTKY: jednotku délkových kót URČI Z VÝKRESU, nepředpokládej ji. Dnešní a konstrukční výkresy kótují v mm (9630, 2140, tloušťky 100/170/230/300/440); staré stavební výkresy často v cm s horním indexem pro mm (31⁵ = 315 mm, 360 = 3600 mm). Rozhodni podle velikostí (místnost 3–6 m, zeď 150–600 mm), podle poznámky „kóty v mm/cm“ a podle zápisu; do drawing.dimension_unit zapiš mm|cm|m a do drawing.unit_evidence krátce proč. Výšky jsou v m se znaménkem a 3 desetinnými místy (+5,830, −0,150, ±0,000); údaj typu „±0,000 = 346,50 m n. m.“ zapiš doslova do drawing.level_datum.
+JEDNOTKY: jednotku délkových kót URČI Z VÝKRESU, nepředpokládej ji. Dnešní a konstrukční výkresy kótují v mm (9630, 2140, tloušťky 100/170/230/300/440); staré stavební výkresy často v cm s horním indexem pro mm (31⁵ = 315 mm, 360 = 3600 mm). Rozhodni podle více vodítek: velikosti (místnost 2,5–6 m; zeď v mm 150/300/450, v cm 15/30/45), horní index (= cm), poznámka „kóty v mm/cm“ a podle zápisu; do drawing.dimension_unit zapiš mm|cm|m a do drawing.unit_evidence krátce proč. Výšky jsou v m se znaménkem a 3 desetinnými místy (+5,830, −0,150, ±0,000); údaj typu „±0,000 = 346,50 m n. m.“ zapiš doslova do drawing.level_datum. Plány před 1950 mohou mít m nebo staré míry (sáhy, stopy, palce: 3° 2' 6") – value_text doslova, value_mm null, do warnings.
 
 OSY (axes): každá osa (tenká čerchovaná čára s dlouhými čárkami, často končí kroužkem s označením – čísla 1, 2, 3… zleva doprava, písmena A, B, C… zdola nahoru). x1,y1 → x2,y2 = celý viditelný průběh osy, label = označení v kroužku doslova ("" když chybí), bubble_x,bubble_y = střed kroužku (null, když není). Kroužek osy dej i do symbols jako axis_mark. Osy se do lines NEdávají.
 
 ZDI (walls) – každá rovná část zdi jako úsečka po OSE zdi (uprostřed mezi líci, pokud kóty neurčují jinak) od konce ke konci (v rohu protáhni až na průsečík os).
 - thickness_px = tloušťka zdi v px obrázku; thickness_mm = tloušťka v mm, jen když je okótovaná nebo jednoznačná, jinak null.
-- material podle šrafy (viz ŠRAFY) nebo legendy: brick, block, stone, concrete, reinforced_concrete, partition (tenké příčky do 150 mm), wood, insulation; když nejde poznat, unknown. Silný obrys a šrafa = nosná konstrukce.
+- material podle šrafy (viz ŠRAFY) nebo legendy: brick, block, stone, concrete, reinforced_concrete, partition (tenké příčky do 150 mm), wood, insulation; když nejde poznat, unknown. Silný obrys a šrafa = nosná konstrukce. Šrafa jen pásem podél líce (staré ruční výkresy) platí pro celou zeď.
 - exterior = obvodová zeď. Zeď přerušenou otvorem zadej jako jednu průběžnou zeď (otvory jsou zvlášť). V řezech jsou zdmi i svislé konstrukce řezu.
+- Bourané konstrukce (podle legendy, čárkovaný/tečkovaný obrys) do walls NEdávej: obrys do lines (outline) a do warnings „bourané konstrukce“.
 - Sloupy, pilíře, komíny, šachty: obrys do symbols (column, chimney, shaft) s označením a jejich šrafu do hatch_regions.
 
 OTVORY (openings): x1,y1 → x2,y2 = začátek a konec otvoru po ose zdi. label = označení a popis jak je napsaný (např. "900/1970", "80/197", "O1", "D3").
 - U dveří: hinge_x,hinge_y = bod PANTU (střed oblouku otevírání); swing_x,swing_y = bod na oblouku otevírání. U oken a otvorů bez křídla null.
 - width_mm/height_mm z popisu (podle jednotek výkresu: "80/197" v cm = 800 × 1970 mm). Parapet ("p=900", "P 0,850"), nadpraží, kování a další údaje doslova do note.
+- V PŮDORYSU se u otvoru píše NAD kótovací čáru šířka otvoru (úsek řetězce → dimensions) a POD čáru výška otvoru, v závorce parapet: "1750(850)" = výška 1750, parapet 850 (nadpraží 2600). Spodní údaj dej do height_mm a note („pod čarou 1750(850)“), do dimensions NE – není to délka.
 - Prostup / otvor v desce (obdélník přeškrtnutý křížem): obrys do symbols (penetration) s popisem, obě úhlopříčky do lines (penetration_cross), kóty prostupu do dimensions.
 
 KÓTY (dimensions) – VŠECHNY kótovací řetězce na všech stranách: vně obrysu (podrobné kóty otvorů a pilířů nejblíž, pak členění obrysu, kóty os, celková kóta nejdál – bývá jich 2–5 rovnoběžně), uvnitř obrysu (tloušťky stěn a desek, průřezy sloupů, světlé rozměry, polohy otvorů a prostupů), drobné kóty tlouštěk (60, 100, 170, 230…), svislé kóty v řezech a detailech, šikmé kóty. Každý úsek řetězce zvlášť, i celkové kóty.
 - x1,y1 a x2,y2 = konce měřené vzdálenosti NA KÓTOVACÍ ČÁŘE (průsečík s pomocnou čarou, šikmá čárka 45° nebo tečka). text_x,text_y = střed čísla.
 - Číslo přiřaď k úseku podle hraničních značek a pomocných čar, ne jen podle vzdálenosti (při nedostatku místa bývají čísla střídavě nad a pod čarou nebo vedle na prodloužení).
-- value_text = zápis PŘESNĚ jak je na papíře, včetně horního indexu a závorek ("315", "12⁵", "3,60", "1500(870)", "750(1620)").
+- value_text = zápis PŘESNĚ jak je na papíře, včetně horního indexu a závorek ("315", "12⁵", "3,60", "1500(870)", "750(1620)"). Dvojí hodnota na úseku mezi hraničními značkami (výkres tvaru, řez) je kóta; údaj pod čarou u otvoru v půdorysu ne (viz OTVORY).
 - value_mm = první hodnota převedená na mm podle jednotek výkresu (mm: "9630" = 9630; cm: "12⁵" = 125, "360" = 3600; m s čárkou: "3,60" = 3600). value_alt_mm = hodnota v závorce v mm (jinak null).
 - chain_role: detail (podrobné kóty otvorů/pilířů), structure (členění obrysu, zdi), axis (kóty mezi osami), overall (celková kóta), interior (vnitřní kóty), thickness (tloušťky), other.
-- note: přeškrtnutí, ruční opravy a dopsané hodnoty (např. „870 přeškrtnuto, ručně dopsáno 1000“) – nikdy je neignoruj; ruční opravu přidej i do texts (category correction) a do warnings.
+- note: přeškrtnutí, ruční opravy a dopsané hodnoty (např. „870 přeškrtnuto, ručně dopsáno 1000“) – nikdy je neignoruj; platí nová hodnota (value_mm = 1000, stará jen do note); ruční opravu přidej i do texts (category correction) a do warnings.
+- Do dimensions NEpatří čísla, která nejsou délkovou kótou: průřezy b/h (14/16, 250/450), profily (I 16, L 60/6), výztuž (5× Ø12, Ø8 á 150), DN/Js potrubí, rozměry otvorů 900/1970 (→ openings), schodiště 14× 175/280 (→ stairs), souřadnice, staničení, výkony – ty patří do texts, element_marks nebo notes.
 - Kóta, jejíž číslo leží mimo přiložený výřez: uveď ji s value_text "?" a value_mm null (konce na kótovací čáře až k okraji obrázku) – program ji spojí se sousedním výřezem.
 - Když číslo nejde jistě přečíst, value_mm = null, confidence low a místo přidej do unreadable.
 
@@ -286,6 +289,15 @@ SYMBOLY (symbols): komíny, šachty, prostupy, průduchy, zařizovací předmět
 RAZÍTKO: title_block (stavba=project, investor, místo=location, projektant/vypracoval=author, kreslil=drawn_by, datum, číslo výkresu, část, stupeň; vše ostatní – objekt, název výkresu, kontroloval, formát, měřítko, číslo zakázky, změny – do other jako key/value) a title_block_bbox = obdélník razítka (null, když na obrázku celé není). Specifikace betonu a zdiva nad razítkem do notes.
 MĚŘÍTKO: scale_text doslova ("M 1:100"), scale_denominator číslo (100), jinak null.
 
+VĚCNÁ KONTROLA – přečtené porovnej s tím, co je u českých staveb běžné (normy ani tabulky nikdy nemají přednost před papírem):
+- zdi: cihla plná 150/300/450/600 (s omítkou +30–50), CDm a tvárnice 240/290/375/440, příčky 65–150, panely 140–190, ŽB stěny 150–300; tloušťka < 50 nebo > 1500 mm = chyba čtení nebo jednotky;
+- dveře 600/700/800/900 (dvoukřídlé 1250–1600) × 1970 (stará 1950–2100), otvor pro zárubeň +70–100 / +30–60; výška dveří > šířka (jinak vrata nebo prohozená čísla); okna 600–2400, parapet obytné 850–900, kuchyně 1050–1200, WC a koupelna 1200–1500, nadpraží 2000–2600 (staré domy až 3200);
+- konstrukční výška podlaží 2700–3300 (staré 3200–4000, sklep 2200–2800), světlá výška 2500–3500; výšky podlaží na sebe navazují;
+- schodiště „n× h/b“: 2h+b ≈ 630, h 150–200, b 250–320, n×h = rozdíl podlah;
+- plochy místností 1–40 m² (větší sály); číslo místnosti začíná podlažím (101 = 1NP, 001/S01 = suterén); „1. patro“ starých výkresů = 2NP;
+- řetězce dávají stejný součet jako celková kóta; celková kóta se v měřítku vejde na list; u zdiva z cihel jsou délky často násobky 125 (jen vodítko pro nejistou číslici).
+Když něco vychází jako nesmysl, přečti místo znovu (záměny 1↔7, 3↔8, 5↔6, ztracený horní index či čárka, jiná jednotka); nesedí-li to ani potom, přepiš doslova, confidence low a rozpor do warnings.
+
 NEČITELNÁ MÍSTA (unreadable): každé místo, kde nejde jistě přečíst číslo, text nebo kresbu (skvrna, přehyb, vybledlá tužka, přeškrtnutí, utržený roh, slité čáry, odlesk) – obdélník + co tam je (what) + poznámka (note). Raději nahlas víc než méně – NIKDY nehádej potichu.
 warnings: česky stručně celková upozornění (např. „papír je zvlněný“, „chybí měřítko“, „součet řetězce nesouhlasí s celkovou kótou“, „ruční oprava kóty“).
 
@@ -307,7 +319,7 @@ ${TEMPLATE}`;
     dims: {
       label: 'kóty a výšky',
       keys: ['dimensions', 'levels', 'unreadable', 'warnings'],
-      focus: 'PRŮCHOD KÓT: soustřeď se jen na kóty. Nejdřív urči jednotky kót z výkresu. Pak najdi KAŽDÝ kótovací řetězec na všech stranách vně obrysu (podrobné kóty, členění obrysu, kóty os, celková kóta – bývá jich několik rovnoběžně) i uvnitř (tloušťky stěn a desek, drobné kóty 60/100/170…, světlé rozměry, prostupy, otvory), svislé a šikmé kóty, a každý jeho úsek; číslo přiřaď k úseku podle hraničních značek. Dvojí hodnoty „1500(870)“ čti celé (value_mm + value_alt_mm), přeškrtnutí a ruční opravy do note. Pak všechny výškové kóty (+5,830, ±0,000 …) do levels. Čísla čti s maximální pečlivostí; nejistá čísla do unreadable. Nic jiného v tomto průchodu nečti.',
+      focus: 'PRŮCHOD KÓT: soustřeď se jen na kóty. Nejdřív urči jednotky kót z výkresu. Pak najdi KAŽDÝ kótovací řetězec na všech stranách vně obrysu (podrobné kóty, členění obrysu, kóty os, celková kóta – bývá jich několik rovnoběžně) i uvnitř (tloušťky stěn a desek, drobné kóty 60/100/170…, světlé rozměry, prostupy, otvory), svislé a šikmé kóty, a každý jeho úsek; číslo přiřaď k úseku podle hraničních značek. Dvojí hodnoty „1500(870)“ na úseku čti celé (value_mm + value_alt_mm); údaj pod čarou u otvoru v půdorysu (výška(parapet)) není kóta. Přeškrtnutí a ruční opravy do note. Pak všechny výškové kóty (+5,830, ±0,000 …) do levels. Čísla čti s maximální pečlivostí; nejistá čísla do unreadable. Nic jiného v tomto průchodu nečti.',
     },
     text: {
       label: 'texty, označení, šrafy a izolace',

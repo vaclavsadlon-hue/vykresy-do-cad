@@ -128,3 +128,17 @@ Prošlo se na mobilu (375×812) i na desktopu, ve světlém i tmavém režimu:
 - Ve skrytém panelu „Vrstvy“ přetékají tři popisky (82/65 px). Mimo obrazovku to nevadí, ale vyplatí se zkontrolovat při otevřeném panelu.
 - Skutečné chování proti ostrému API (streaming, `max_tokens` u Opus 5.5, dávky) ověřené není. Všechny testy používají falešné API. První ostré čtení doporučuji sledovat v protokolu (`ErrLog`).
 - Sloučení: `js/app.js` mění souběžně i jiné sessions (povinné přihlášení, export e-mailem, historie čtení). Změny této větve jsou označené `[spolehlivost]`.
+
+## 8. Sloučení main (2026-12-10)
+Do větve se sloučil `main` (60d0bbf), tedy `jeden-ucet` (povinné přihlášení, žádost o přístup místo registrace) a export velkých projektů. Konflikty a jak se vyřešily:
+- **`js/cloud.js`:** main už sám řeší 401 tak, že zápisy nezahazuje (`it.auth`, čeká 30 s). Můj samostatný blok pro 401 by byl nedosažitelný, proto jsem ho odstranil. Do větve z main jsem přesunul jen to, co v ní chybělo:
+  - `st.authExpired` (čip „přihlásit znovu“);
+  - jeden záznam v `ErrLog`;
+  - srozumitelný text `lastError`.
+  `login()` po přihlášení nuluje i `auth` čekajících zápisů.
+- **`js/app.js` (čip účtu):** zůstala struktura z main (bez uživatele je čip skrytý), přibyl jen stav `authExpired`.
+- **Verze:**
+  - `sw.js` VERSION `v16-2026-12-10-spolehlivost`;
+  - `index.html`: style 6, errlog 5, pyrt 8 (z main), cloud 4, ai 9, app 12.
+
+Testy po sloučení: odolnost 63/63, úspora 28/28, čtení 43/43, spolehlivost (v appce, se sloučeným přihlašováním) 33/33, tok 15/15 (DXF 1,1 MB, audit 0 chyb), tile_content 16/16, export_velke 8/8, vecnost v pořádku, run_all PASS 6/6.

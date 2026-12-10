@@ -10,7 +10,7 @@ const App = (() => {
   const readCfg = (s) => ({ ...s, maxImage: 2400, output: s.saving === 'eco' ? 'compact' : 'full', batch: s.batch === '1' });
   let settings = { ...DEF };
   let project = null;       // {id, name, created, updated, sheet:{w,h,dpi,paper_mm,source}, ai, usage, result}
-  let lastExport = null;    // {dxf, png, txt, name}
+  let lastExport = null;    // {name, sig, dxf, png, txt, zip, share, parts, part, link, meta}
   let dirty = false;
   let abortCtl = null;
   let estimateFn = null;   // odhad čtení v Nastavení
@@ -717,33 +717,56 @@ const App = (() => {
   const rankDim = (d) => (d.value_mm == null && !/\d/.test(d.value_text || '')) || d.confidence === 'low' ? 1 : 0;
 
   /* ---------------- export ---------------- */
+  // Volby přílohy pro e-mail (obrázek skenu, ZIP) – viz py/vykresy/balik.py a docs/vyvoj/2026-12-09_21_export-velke.md
+  const EXP_KEY = 'vykresy.export';
+  const EXP_DEF = { image: 'auto', pack: 'auto' };
+  let expOpts = (() => { try { return { ...EXP_DEF, ...JSON.parse(localStorage.getItem(EXP_KEY) || '{}') }; } catch (e) { return { ...EXP_DEF }; } })();
+  const optsSig = () => expOpts.image + '/' + expOpts.pack;
+  const fmtMB = (b) => { if (b < 0.95e6) return Math.max(1, Math.round(b / 1e3)) + ' kB'; const d = b < 10e6 ? 1 : 0; return (b / 1e6).toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' MB'; };
+  const canLink = () => typeof Cloud !== 'undefined' && !!Cloud.user && Cloud.ready;
+
+  /** jádro vytvoří DXF + obrázek skenu + protokol (+ ZIP) najednou; binární výstup se rozřeže na soubory */
+  async function exportPackage(name, opts) {
+    const ex = await PY.call('export_package', { name, image: opts.image, pack: opts.pack });
+    const bin = ex._bin;
+    const files = {};
+    for (const f of ex.files) files[f.role] = new File([bin.subarray(f.offset, f.offset + f.size)], f.name, { type: f.type });
+    return { ex, files };
+  }
+
   async function buildExport() {
     if (!project || !project.result) throw new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).');
     if (dirty || !PY.isReady || sheetGen !== PY.generation) await reconstruct(true);   // po restartu jádra je model pryč
-    if (lastExport && lastExport.name === safeName(project.name)) return lastExport;
-    const name = safeName(project.name);
-    busy('Zapisuji DXF…');
-    const ex = await PY.call('export', { name, image_name: name + '_sken.png' });
-    busy('Připravuji vyčištěný sken…');
-    const png = await PY.call('sheet_png', { clean: true });
-    idle();
+    const name = safeName(project.name), sig = optsSig(), opts = { ...expOpts };
+    if (lastExport && lastExport.name === name && lastExport.sig === sig) return lastExport;
+    const onlyOpts = !!(lastExport && lastExport.name === name);       // stejný model, jen jiné volby → do cloudu znovu neukládat
+    busy('Připravuji soubory exportu…');
+    let r;
+    try { r = await exportPackage(name, opts); } finally { idle(); }
+    const { ex, files } = r;
+    const all = [files.dxf, files.img, files.txt, files.zip].filter(Boolean);
     lastExport = {
-      name, report: ex.report,
-      dxf: new File([ex._bin], name + '.dxf', { type: 'application/dxf' }),
-      png: new File([png._bin], name + '_sken.png', { type: 'image/png' }),
-      txt: new File([ex.protocol], name + '_protokol.txt', { type: 'text/plain' }),
-      protocol: ex.protocol,
+      name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
+      dxf: files.dxf, png: files.img || null, txt: files.txt, zip: files.zip || null,
+      share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
-    cloud(C => C.saveExport(project, lastExport));
-    op('export', `DXF ${ex.report.entities} entit, chyb kontroly ${ex.report.errors}`, { report: ex.report, dxf_b: lastExport.dxf.size, png_b: lastExport.png.size });
+    if (!onlyOpts) cloud(C => C.saveExport(project, lastExport));
+    op('export', `DXF ${ex.report.entities} entit, chyb kontroly ${ex.report.errors}, příloha ${fmtMB(ex.total)}`,
+      { report: ex.report, dxf_b: files.dxf.size, img_b: files.img ? files.img.size : 0, obrazek: ex.image ? `${ex.image.fmt} ${Math.round(ex.image.dpi)} DPI` : 'zadny',
+        baleni: ex.pack, celkem_b: ex.total, verdikt: ex.verdict, casti: ex.parts.length });
     renderExport();
     return lastExport;
   }
 
   function renderExport() {
     const has = !!(project && project.result);
-    for (const id of ['btnShare', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has;
+    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has;
+    if (lastExport && !lastExport.png && exportFresh()) $('btnDlPng').disabled = true;
     $('btnBackup').disabled = !project;
+    $('expOpts').hidden = !has;
+    $('expImage').value = expOpts.image; $('expPack').value = expOpts.pack;
+    $('expLinkBox').hidden = !(has && canLink());
+    renderSize(); renderLink();
     if (!project) { $('expSummary').textContent = 'Nejdřív naskenujte a přečtěte výkres.'; return; }
     const r = project.result;
     $('expSummary').innerHTML = `<b>${esc(project.name)}</b><br>` + (r
@@ -754,19 +777,65 @@ const App = (() => {
     $('expProto').hidden = !lastExport; if (lastExport) $('expProto').textContent = lastExport.protocol;
   }
 
+  /** velikost přílohy a upozornění – uživatel ji vidí před odesláním */
+  function renderSize() {
+    const el = $('expSize');
+    const ex = project && project.result && exportFresh() ? lastExport : null;
+    $('btnShareTitle').textContent = 'Sdílet / odeslat';
+    $('btnShareSub').textContent = 'DXF + vyčištěný sken + protokol (e-mail, Disk, WhatsApp…)';
+    if (!ex) {
+      el.hidden = !(project && project.result);
+      el.className = 'exp-size';
+      el.textContent = preparing ? 'Připravuji soubory a počítám velikost přílohy…' : 'Velikost přílohy se ukáže po přípravě souborů.';
+      return;
+    }
+    const m = ex.meta, n = ex.parts.length;
+    const partBytes = (p) => p.reduce((s, i) => s + ex.share[i].size, 0);
+    const partsFit = ex.parts.every(p => partBytes(p) <= m.limits.max);
+    const img = m.image ? `obrázek ${m.image.fmt === 'png' ? 'PNG' : 'JPEG'} ${Math.round(m.image.dpi)} DPI` : 'bez obrázku skenu';
+    const msg = {
+      ok: 'Projde do každé běžné schránky (Gmail, Seznam, Outlook, iCloud i firemní pošta).',
+      big: 'Gmail, Seznam, Outlook i iCloud ho přijmou, firemní pošta s limitem 10 MB ho může odmítnout. Menší příloha: obrázek „Automaticky“ nebo „JPEG“.',
+      too_big: partsFit
+        ? `Do jednoho e-mailu se nevejde – odešle se ve ${n} e-mailech (každé klepnutí na „Sdílet“ = další část). Nebo zmenšete obrázek skenu${canLink() ? ' či pošlete odkazem ke stažení' : ''}.`
+        : `Na e-mail je to moc velké – zmenšete obrázek skenu${canLink() ? ', nebo pošlete odkazem ke stažení' : ''}.`,
+    }[m.verdict];
+    el.innerHTML = `<b>Příloha celkem ${fmtMB(m.total)}</b> (v e-mailu ≈ ${fmtMB(m.mail)}) · ${img}` +
+      `<ul>${ex.share.map(f => `<li>${esc(f.name)} – ${fmtMB(f.size)}</li>`).join('')}</ul>${msg}`;
+    el.className = 'exp-size ' + m.verdict;
+    el.hidden = false;
+    const cur = ex.parts[ex.part] || ex.parts[0];
+    if (n > 1) $('btnShareTitle').textContent = `Sdílet / odeslat – část ${ex.part + 1} z ${n}`;
+    $('btnShareSub').textContent = `${cur.map(i => ex.share[i].name.replace(/^.*?(_sken|_protokol)?\.(\w+)$/, (_, s, e) => e === 'zip' ? 'ZIP' : s === '_sken' ? 'sken' : s === '_protokol' ? 'protokol' : 'DXF')).join(' + ')} · ${fmtMB(partBytes(cur))} (e-mail, Disk, WhatsApp…)`;
+  }
+
   /** soubory exportu připravit hned po otevření obrazovky Export – sdílení pak proběhne okamžitě */
   let preparing = null;
-  function exportFresh() { return lastExport && !dirty && lastExport.name === safeName(project.name); }
+  function exportFresh() { return !!(lastExport && !dirty && project && lastExport.name === safeName(project.name) && lastExport.sig === optsSig()); }
   function prepareExport() {
     if (!project || !project.result || exportFresh() || preparing) return preparing;
-    preparing = buildExport().catch(e => { error(e, 'export'); return null; }).finally(() => { preparing = null; });
+    const sig = optsSig();
+    preparing = buildExport().catch(e => { error(e, 'export'); return null; }).finally(() => {
+      preparing = null;
+      if (sig !== optsSig() && project && project.result && $('scr-export').classList.contains('active')) prepareExport();   // volba se mezitím změnila
+      else renderSize();
+    });
+    renderSize();
     return preparing;
+  }
+  function setExportOpt(key, val) {
+    if (expOpts[key] === val) return;
+    expOpts[key] = val;
+    try { localStorage.setItem(EXP_KEY, JSON.stringify(expOpts)); } catch (e) { /* nic */ }
+    renderExport();
+    prepareExport();
   }
 
   /**
    * Sdílení (e-mail, Disk, WhatsApp…). iPhone povolí sdílení souborů jen PŘÍMO po klepnutí:
    * mezi klepnutím a navigator.share() proto nesmí být žádné dlouhé čekání (generování DXF).
    * Když soubory ještě nejsou připravené, připraví se a uživatel klepne znovu.
+   * Android Chrome nepovolí sdílet .dxf ani .zip (jen obrázky, PDF, text…) → ty se stáhnou do zařízení.
    */
   async function share() {
     if (!project || !project.result) { error(new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).')); return; }
@@ -775,38 +844,100 @@ const App = (() => {
       if (exportFresh()) toast('Soubory jsou připravené – klepněte znovu na „Sdílet / odeslat“.', 6000);
       return;
     }
-    const ex = lastExport;
-    op('sdileni', 'sdílení / odeslání exportu', { soubory: [ex.dxf.name, ex.png.name, ex.txt.name] });
-    // .dxf jako obecný soubor (typ application/dxf iPhone i Android odmítají)
-    const dxfBin = new File([ex.dxf], ex.dxf.name, { type: 'application/octet-stream' });
-    const dxfTxt = new File([ex.dxf], ex.dxf.name, { type: 'text/plain' });
-    const sets = [[dxfBin, ex.png, ex.txt], [dxfTxt, ex.png, ex.txt], [dxfBin], [dxfTxt]];
+    const ex = lastExport, n = ex.parts.length;
+    const files = (ex.parts[ex.part] || ex.parts[0]).map(i => ex.share[i]);
+    op('sdileni', 'sdílení / odeslání exportu' + (n > 1 ? ` – část ${ex.part + 1} z ${n}` : ''), { soubory: files.map(f => f.name), velikost: files.reduce((s, f) => s + f.size, 0) });
+    // .dxf jako obecný soubor (typ application/dxf iPhone i Android odmítají); bez title/text
+    const types = (f) => /\.dxf$/i.test(f.name) ? ['application/octet-stream', 'text/plain'] : /\.zip$/i.test(f.name) ? ['application/zip', 'application/octet-stream'] : [f.type];
+    const as = (f, t) => (f.type === t ? f : new File([f], f.name, { type: t }));
+    const sets = [0, 1].map(k => files.map(f => { const t = types(f); return as(f, t[Math.min(k, t.length - 1)]); }));
+    const main = files.find(f => /\.(dxf|zip)$/i.test(f.name));
+    if (main && files.length > 1) for (const t of types(main)) sets.push([as(main, t)]);
+    const next = () => { if (n > 1) { ex.part = (ex.part + 1) % n; renderSize(); } };
     if (navigator.share && navigator.canShare) {
-      const ok = sets.find(files => { try { return navigator.canShare({ files }); } catch { return false; } });
+      const ok = sets.find(fs => { try { return navigator.canShare({ files: fs }); } catch (e) { return false; } });
       if (ok) {
         try {
           await navigator.share({ files: ok });            // bez title/text – jinak Mail na iPhonu někdy vloží jen text
-          if (ok.length === 1) toast('Odeslán jen DXF. Sken a protokol stáhnete tlačítky níže.', 6000);
+          if (ok.length < files.length) toast(`Odeslán jen ${ok[0].name}. Ostatní stáhnete tlačítky níže.`, 6000);
+          else if (n > 1) toast(ex.part + 1 < n ? `Část ${ex.part + 1} z ${n} předána. Pro další část klepněte znovu na „Sdílet / odeslat“.` : `Poslední část (${n} z ${n}) předána.`, 7000);
+          next();
           return;
         } catch (e) {
           if (e && e.name === 'AbortError') return;          // uživatel sdílení zavřel
           console.warn('share', e);
         }
       }
-      // telefon soubor .dxf sdílet neumí (Android Chrome) → DXF stáhnout, obrázek a protokol sdílet
-      Img.download(ex.dxf, ex.dxf.name);
-      const rest = [ex.png, ex.txt];
-      let sharedRest = false;
-      try { if (navigator.canShare({ files: rest })) { await navigator.share({ files: rest }); sharedRest = true; } }
-      catch (e) { if (e && e.name === 'AbortError') sharedRest = true; }
-      toast(sharedRest ? 'DXF je ve Stažených souborech (telefon ho neumí sdílet). Přiložte ho do e-mailu odtud.'
-                       : 'DXF je ve Stažených souborech – přiložte ho do e-mailu odtud.', 8000);
+      // co telefon sdílet neumí (Android Chrome: .dxf, .zip), stáhnout; zbytek sdílet
+      const can = (fs) => { try { return navigator.canShare({ files: fs }); } catch (e) { return false; } };
+      const rest = files.filter(f => can([f]));
+      const down = files.filter(f => !rest.includes(f));
+      for (const f of down) Img.download(f, f.name);
+      if (rest.length && can(rest)) { try { await navigator.share({ files: rest }); } catch (e) { /* zavřeno / odmítnuto */ } }
+      const names = down.map(f => f.name).join(', ');
+      if (down.length) toast(`${names} ${down.length > 1 ? 'jsou' : 'je'} ve Stažených souborech (telefon ${down.length > 1 ? 'je' : 'ho'} neumí sdílet). Přiložte do e-mailu odtud${canLink() ? ', nebo pošlete odkazem ke stažení' : ''}.`, 9000);
+      next();
       return;
     }
-    for (const f of [ex.dxf, ex.png, ex.txt]) Img.download(f, f.name);
+    for (const f of files) Img.download(f, f.name);
     toast('Soubory staženy.');
+    next();
   }
-  async function dl(kind) { try { const ex = await buildExport(); Img.download(ex[kind], ex[kind].name); op('stazeni', 'staženo ' + ex[kind].name, { druh: kind, velikost: ex[kind].size }); } catch (e) { error(e, 'export'); } }
+
+  /** ZIP s celým exportem (i když se sdílí samostatné soubory) – pro stažení a odkaz */
+  async function zipOf(ex) {
+    if (ex.zip) return ex.zip;
+    if (ex.zipExtra) return ex.zipExtra;
+    busy('Balím ZIP…');
+    try { ex.zipExtra = (await exportPackage(ex.name, { ...expOpts, pack: 'zip' })).files.zip; } finally { idle(); }
+    return ex.zipExtra;
+  }
+  async function dl(kind) {
+    try {
+      const ex = await buildExport();
+      const f = kind === 'zip' ? await zipOf(ex) : ex[kind];
+      if (!f) { toast('Export je bez obrázku skenu (Obrázek skenu → jiná volba).'); return; }
+      Img.download(f, f.name);
+      op('stazeni', 'staženo ' + f.name, { druh: kind, velikost: f.size });
+    } catch (e) { error(e, 'export'); }
+  }
+
+  /** velký export: odkaz ke stažení ze soukromého úložiště (podepsaný, platí 7 dní) */
+  async function makeLink() {
+    try {
+      const ex = await buildExport();
+      const zip = await zipOf(ex);
+      busy(`Nahrávám ${fmtMB(zip.size)} do cloudu…`);
+      let r;
+      try { r = await Cloud.shareLink(project, zip, 7, (l, t) => { const b = $('busyText'); if (b) b.textContent = `Nahrávám do cloudu… ${Math.round(l / t * 100)} %`; }); }
+      finally { idle(); }
+      ex.link = r;
+      renderLink();
+      toast('Odkaz je připravený – klepněte na „Sdílet odkaz“.', 5000);
+    } catch (e) { error(e, 'export'); }
+  }
+  function renderLink() {
+    const l = exportFresh() && lastExport.link;
+    $('expLinkReady').hidden = !l;
+    if (l) { $('expLinkUrl').value = l.url; $('expLinkExp').textContent = ` (platí do ${new Date(l.expires).toLocaleDateString('cs-CZ')})`; }
+  }
+  async function shareLinkNow() {
+    const l = lastExport && lastExport.link;
+    if (!l) return;
+    const text = `„${project.name}“ – výkres pro AutoCAD (ZIP: DXF + sken + protokol), ke stažení do ${new Date(l.expires).toLocaleDateString('cs-CZ')}:\n${l.url}`;
+    if (navigator.share) {
+      try { await navigator.share({ text }); op('odkaz_sdilen', 'odkaz ke stažení sdílen'); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    copyLink();
+  }
+  async function copyLink() {
+    const l = lastExport && lastExport.link;
+    if (!l) return;
+    try { await navigator.clipboard.writeText(l.url); }
+    catch (e) { const i = $('expLinkUrl'); i.select(); try { document.execCommand('copy'); } catch (x) { /* nic */ } }
+    toast('Odkaz zkopírován – vložte ho do e-mailu.');
+  }
 
   async function backup() {
     try {
@@ -843,6 +974,17 @@ const App = (() => {
       el.innerHTML = '';
       if (cloudErr) { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = 'Projekty z cloudu teď nejde načíst (' + cloudErr + ') – zobrazené jsou jen projekty v tomto zařízení.'; el.appendChild(n); }
       if (!all.length) { el.insertAdjacentHTML('beforeend', '<p class="empty" data-icon="folder">Zatím žádné projekty. Začněte vyfocením listu.</p>'); return; }
+      const loose = me ? list.filter(p => !p.owner) : [];
+      if (loose.length) {                  // projekty z doby bez účtu → nabídnout nahrání do účtu
+        const n = document.createElement('div'); n.className = 'acctbar';
+        n.innerHTML = `<span data-icon="cloud-up"><span>${loose.length === 1 ? '1 projekt je' : loose.length < 5 ? loose.length + ' projekty jsou' : loose.length + ' projektů je'} jen v tomto zařízení (z doby bez účtu).</span></span><button class="btn small primary">Nahrát do účtu</button>`;
+        n.querySelector('button').onclick = async () => {
+          try { for (const lp of loose) { const full = await Store.get(lp.id); if (full && !full.owner && Cloud.adopt(full)) await Store.put(full); } toast('Projekty se nahrávají do účtu.'); }
+          catch (err) { error(err, 'nahrání do účtu'); }
+          renderProjects();
+        };
+        el.appendChild(n);
+      }
       for (const p of all) {
         const d = document.createElement('div'); d.className = 'proj';
         const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" data-icon="cloud" title="Jen v cloudu – otevřením se stáhne">v cloudu</span>'
@@ -890,27 +1032,42 @@ const App = (() => {
 
   /* ---------------- účet ---------------- */
   let regMode = false;
+  /** bez přihlášení je appka zamčená: přihlašovací obrazovka překryje vše, ostatní je nedostupné (inert) */
+  function setLocked(on) {
+    document.body.classList.toggle('locked', on);
+    for (const el of document.querySelectorAll('.screen:not(#scr-account), .tabbar, #cloudChip')) el.inert = on;
+    $('scr-account').setAttribute('aria-modal', on ? 'true' : 'false');
+  }
   function renderAccount(stt) {
     if (typeof Cloud === 'undefined') return;
     const s = stt || Cloud.status();
     const chip = $('cloudChip');
-    $('acctNoCloud').hidden = s.configured;
-    $('acctOut').hidden = !s.configured || !!s.user;
+    const wasLocked = document.body.classList.contains('locked');
+    setLocked(!s.user);
+    if (!s.user && !wasLocked && s.expired) toast('Přihlášení vypršelo – přihlaste se znovu. Rozpracovaná práce zůstává.', 8000);
+    if (s.user && wasLocked) { if (document.querySelector('#scr-account.active')) show('home'); else if (document.querySelector('#scr-home.active')) renderProjects(); }
+    $('acctTitle').textContent = s.user ? 'Účet' : 'Přihlášení';
+    $('acctWait').hidden = s.inited;
+    $('acctNoCloud').hidden = !s.inited || s.configured;
+    $('acctOut').hidden = !s.inited || !s.configured || !!s.user;
     $('acctIn').hidden = !s.user;
-    chip.hidden = !s.configured;
-    if (!s.configured) { $('acctBar').hidden = true; return; }
+    $('btnRegister').hidden = !s.fake;
+    $('delAcctBox').hidden = !s.fake;     // jediný společný účet se z appky mazat nedá
+    $('acctIntro').textContent = s.expired ? `Přihlášení účtu ${s.expired} vypršelo. Přihlaste se znovu – rozpracovaná práce i hotová čtení zůstávají v tomto zařízení a po přihlášení se dopíšou do cloudu.`
+      : 'Appka je jen pro přihlášené. Přihlaste se společným účtem – každý sken, čtení, oprava i export se pak ukládá do cloudu a projekty otevřete i v jiném zařízení.';
+    $('acctIntro').className = 'small ' + (s.expired ? 'bad' : 'muted');
+    chip.hidden = !s.user;
+    if (!s.user) { $('acctBar').hidden = true; return; }
     let txt, cls, ico;
-    if (!s.user) { txt = 'Přihlásit'; cls = ''; ico = 'user'; }
-    else if (s.authExpired) { txt = 'přihlásit znovu'; cls = 'bad'; ico = 'user'; }
+    if (s.authExpired) { txt = 'přihlásit znovu'; cls = 'bad'; ico = 'user'; }
     else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
     else if (s.pending) { txt = `${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; ico = s.online ? 'cloud-up' : 'cloud-off'; }
     else { txt = 'uloženo'; cls = 'ok'; ico = 'cloud-check'; }
     chip.textContent = txt; chip.className = 'chip cloudchip ' + cls; chip.dataset.icon = ico;
-    chip.title = s.user ? `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '') : 'Přihlásit se k účtu';
+    chip.title = `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '');
     const bar = $('acctBar');
     bar.hidden = false;
-    bar.innerHTML = s.user ? `<span data-icon="${s.pending ? 'cloud-up' : 'cloud-check'}"><span><b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span></span><button class="btn small" data-icon="user" data-go-acct>Účet</button>`
-      : `<span class="muted" data-icon="cloud-off">Bez účtu – projekty jen v tomto zařízení.</span><button class="btn small primary" data-go-acct>Přihlásit / registrovat</button>`;
+    bar.innerHTML = `<span data-icon="${s.pending ? 'cloud-up' : 'cloud-check'}"><span><b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span></span><button class="btn small" data-icon="user" data-go-acct>Účet</button>`;
     bar.querySelector('[data-go-acct]').onclick = () => show('account');
     if (s.user) {
       $('acctName').textContent = s.user.jmeno + (s.fake ? ' (testovací cloud)' : '');
@@ -929,7 +1086,7 @@ const App = (() => {
     $('loginPass2Row').hidden = !on;
     $('loginPass').autocomplete = on ? 'new-password' : 'current-password';
     $('btnLogin').textContent = on ? 'Založit účet' : 'Přihlásit';
-    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat';
+    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat (testovací cloud)';
     $('loginMsg').textContent = on ? 'Nový účet: zvolte jméno (3–32 znaků, bez diakritiky) a heslo (aspoň 6 znaků).' : '';
     $('loginMsg').className = 'small';
   }
@@ -938,7 +1095,20 @@ const App = (() => {
     Cloud.subscribe((s) => { renderAccount(s); });
     $('cloudChip').addEventListener('click', () => show('account'));
     $('btnRegister').addEventListener('click', () => setRegMode(!regMode));
-    $('btnNoAcct').addEventListener('click', () => { try { localStorage.setItem('vykresy.noAccount', '1'); } catch (e) { /* nic */ } show('home'); });
+    let askOpened = 0;
+    const askShow = (on) => { $('loginForm').hidden = on; $('askForm').hidden = !on; if (on) { askOpened = Date.now(); $('askMsg').textContent = ''; $('askName').focus(); } };
+    $('btnAskAccess').addEventListener('click', () => askShow(true));
+    $('btnAskBack').addEventListener('click', () => askShow(false));
+    $('askForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('askMsg');
+      const done = () => { $('askForm').reset(); askShow(false); $('loginMsg').textContent = 'Žádost odeslána. Majitel appky se vám ozve.'; $('loginMsg').className = 'small ok'; };
+      if ($('askWeb').value || Date.now() - askOpened < 3000) return done();     // robot: tvářit se, že prošlo
+      msg.textContent = 'Odesílám…'; msg.className = 'small'; $('btnAskSend').disabled = true;
+      try { await Cloud.requestAccess({ jmeno: $('askName').value, kontakt: $('askContact').value, pozadovane: $('askUser').value, duvod: $('askReason').value }); done(); }
+      catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+      finally { $('btnAskSend').disabled = false; }
+    });
     $('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = $('loginName').value, pass = $('loginPass').value;
@@ -951,17 +1121,24 @@ const App = (() => {
         const u = wasReg ? await Cloud.register(name, pass) : await Cloud.login(name, pass);
         $('loginPass').value = ''; $('loginPass2').value = ''; setRegMode(false);
         toast(wasReg ? `Účet ${u.jmeno} založen.` : `Přihlášen(a) jako ${u.jmeno}.`);
-        show('home');
+        if (project && project.owner && project.owner !== u.id) project = null;    // jiný účet → jeho projekt zavřít
+        else if (project && project.owner === u.id) cloud(C => C.saveProject(project));   // po vypršení dopsat, co vzniklo mezitím
+        if (document.querySelector('#scr-account.active')) show('home');
       } catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
       finally { $('btnLogin').disabled = false; }
     });
     $('btnLogout').addEventListener('click', async () => {
       const s = Cloud.status();
-      if (s.pending && !confirm(`Ještě se neodeslalo ${s.pending} změn${s.online ? '' : ' (jste offline)'}. Zůstanou v tomto zařízení a odešlou se po dalším přihlášení. Odhlásit?`)) return;
+      let loose = 0; try { loose = (await Store.list()).filter(p => !p.owner).length; } catch (e) { /* nic */ }
+      const warn = ['Po odhlášení půjde appka používat až po novém přihlášení.',
+        'Projekty v tomto zařízení zůstanou uložené (nic se nemaže) a po přihlášení se znovu zobrazí.'];
+      if (s.pending) warn.push(`Ještě se neodeslalo ${s.pending} změn${s.online ? '' : ' (jste offline)'} – odešlou se po dalším přihlášení.`);
+      if (loose) warn.push(`${loose} projekt(ů) je jen v tomto zařízení a není v účtu – zálohu udělá „Nahrát do účtu“.`);
+      if (!confirm(warn.join('\n\n') + '\n\nOdhlásit?')) return;
       busy('Odhlašuji…');
       try { await Cloud.logout(); } catch (e) { ErrLog.add('cloud – odhlášení', e); }
       if (project && project.owner) project = null;
-      idle(); renderProjects(); show('account');
+      idle(); show('home'); renderAccount();
     });
     $('btnSyncNow').addEventListener('click', () => { Cloud.kick(); toast('Synchronizuji…'); });
     $('btnHistory').addEventListener('click', async () => {
@@ -983,7 +1160,7 @@ const App = (() => {
       if (!confirm(`Smazat účet „${u.jmeno}“ a VŠECHNA jeho data v cloudu? Nejde vrátit.`)) return;
       if (prompt(`Pro potvrzení napište jméno účtu (${u.jmeno}):`) !== u.jmeno) return toast('Smazání zrušeno.');
       busy('Mažu účet a data…');
-      try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('account'); }
+      try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('home'); renderAccount(); }
       catch (e) { error(e, 'smazání účtu', 'Účet se nepodařilo smazat'); }
     });
   }
@@ -1055,6 +1232,12 @@ const App = (() => {
     $('btnShare').addEventListener('click', share);
     $('btnDlDxf').addEventListener('click', () => dl('dxf'));
     $('btnDlPng').addEventListener('click', () => dl('png'));
+    $('btnDlZip').addEventListener('click', () => dl('zip'));
+    $('expImage').addEventListener('change', (e) => setExportOpt('image', e.target.value));
+    $('expPack').addEventListener('change', (e) => setExportOpt('pack', e.target.value));
+    $('btnLink').addEventListener('click', makeLink);
+    $('btnLinkShare').addEventListener('click', shareLinkNow);
+    $('btnLinkCopy').addEventListener('click', copyLink);
     $('btnDlTxt').addEventListener('click', () => dl('txt'));
     $('btnBackup').addEventListener('click', backup);
 
@@ -1110,11 +1293,10 @@ const App = (() => {
     bindAccount();
     show('home');
     startCore();
-    if (typeof Cloud !== 'undefined') Cloud.init().then((cs) => {
-      renderAccount(cs);
-      if (cs.configured && !cs.user && !localStorage.getItem('vykresy.noAccount') && document.querySelector('#scr-home.active')) show('account');
-      else if (cs.user) renderProjects();
-    }).catch(e => ErrLog.add('cloud – start', e));
+    if (typeof Cloud !== 'undefined') {
+      renderAccount();                    // do ověření přihlášení zamčeno („Ověřuji přihlášení…“)
+      Cloud.init().then((cs) => { renderAccount(cs); if (cs.user) renderProjects(); }).catch(e => ErrLog.add('cloud – start', e));
+    }
     Store.persist();
     afterCrash();
     if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení.', 8000);

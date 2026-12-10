@@ -12,7 +12,7 @@ Skener není potřeba, stačí fotoaparát telefonu.
 | 2. Čtení | Claude přečte zdi a materiál podle šrafy, okna a dveře (pant, směr otevírání), kóty (cm, horní index), texty, místnosti, razítko, měřítko a nahlásí nečitelná místa | **Claude AI** |
 | 3. Rekonstrukce | zdi a otvory se přichytí na čáry ve skenu, rozměry se dopočítají z kót, ověří se plochy místností | telefon |
 | 4. Kontrola | seznam upozornění (klepnutí = přiblížení na místo), oprava textů a kót, přepočítání | **člověk** |
-| 5. Export | DXF (AutoCAD 2013+), vyčištěný sken PNG, protokol – sdílení e-mailem, na Disk, WhatsApp… | telefon |
+| 5. Export | DXF (AutoCAD 2013+), vyčištěný sken (PNG/JPEG), protokol, volitelně ZIP – sdílení e-mailem, na Disk, WhatsApp…, u velkých odkaz ke stažení | telefon |
 
 Výpočty běží přímo v telefonu (Python v prohlížeči – Pyodide). Na internet jde jen obrázek výkresu
 do Anthropic (Claude). Projekty se ukládají v telefonu.
@@ -87,10 +87,20 @@ nejisté věci růžově, nečitelná místa vyšrafovaná). Prsty posun a zoom,
 
 ## Export do AutoCADu
 
-**Export → Sdílet** pošle 3 soubory: `název.dxf`, `název_sken.png`, `název_protokol.txt`.
-(Na Androidu Chrome neumí sdílet .dxf – DXF se uloží do *Stažených souborů*, zbytek se sdílí.)
+**Export → Sdílet** pošle 3 soubory: `název.dxf`, `název_sken.png` (nebo `.jpg`), `název_protokol.txt` – nebo jeden `název.zip`.
+(Na Androidu Chrome neumí sdílet .dxf ani .zip – ty se uloží do *Stažených souborů*, zbytek se sdílí.)
 
-V AutoCADu: PNG dejte **do stejné složky** jako DXF. Výkres je v mm v měřítku 1:1, kóty a texty jsou nastavené
+**Velké výkresy a e-mail.** Nad tlačítkem Sdílet je vidět, jak velká bude příloha a jestli ji schránka přijme
+(zelená = projde všude, i do firemní pošty; oranžová = Gmail, Seznam, Outlook, iCloud ano, firemní pošta možná ne;
+červená = na jeden e-mail moc). Volby:
+- **Obrázek skenu:** *Automaticky* (doporučeno) vybere nejlepší kvalitu, která se vejde do 7 MB. *PNG* = nejlepší kvalita,
+  *JPEG* = asi 4× menší, *JPEG 200 DPI* = nejmenší, *Bez obrázku* = jen DXF a protokol.
+- **Balení:** *ZIP* zmenší DXF asi 5× a drží DXF a sken pohromadě (rozbalte vše do jedné složky).
+- Když je export pořád moc velký, odešle se **po částech** (každé klepnutí na Sdílet = další e-mail),
+  nebo s účtem **Poslat odkazem ke stažení** – ZIP se nahraje do vašeho soukromého úložiště a do e-mailu
+  se vloží odkaz, který platí 7 dní.
+
+V AutoCADu: obrázek skenu dejte **do stejné složky** jako DXF. Výkres je v mm v měřítku 1:1, kóty a texty jsou nastavené
 pro tisk v měřítku výkresu. Hladiny:
 
 | Hladina | Obsah |
