@@ -1,0 +1,5 @@
+# výstupy kreslení a kontrol (nikdy necommitovat skutečné výkresy)
+*.dwg
+*.bak
+*.pdf
+priklady/*.png
