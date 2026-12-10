@@ -1,0 +1,443 @@
+{
+ "format": "vykresy-acad",
+ "verze": 1,
+ "nazev": "Půdorys 1.NP",
+ "druh": "pudorys",
+ "meritko": 100,
+ "list": {
+  "format": "A3"
+ },
+ "razitko": {
+  "akce": "Rodinný dům (syntetický test)",
+  "vykres": "Půdorys 1.NP",
+  "datum": "2026-12-10",
+  "cislo": "D.1.1-01"
+ },
+ "zdi": [
+  {
+   "id": "Z1",
+   "osa": [
+    [
+     225.0,
+     9225.0
+    ],
+    [
+     12225.0,
+     9225.0
+    ]
+   ],
+   "tloustka": 450,
+   "material": "cihla",
+   "nosna": true
+  },
+  {
+   "id": "Z2",
+   "osa": [
+    [
+     225.0,
+     225.0
+    ],
+    [
+     12225.0,
+     225.0
+    ]
+   ],
+   "tloustka": 450,
+   "material": "cihla",
+   "nosna": true
+  },
+  {
+   "id": "Z3",
+   "osa": [
+    [
+     225.0,
+     225.0
+    ],
+    [
+     225.0,
+     9225.0
+    ]
+   ],
+   "tloustka": 450,
+   "material": "cihla",
+   "nosna": true
+  },
+  {
+   "id": "Z4",
+   "osa": [
+    [
+     12225.0,
+     225.0
+    ],
+    [
+     12225.0,
+     9225.0
+    ]
+   ],
+   "tloustka": 450,
+   "material": "cihla",
+   "nosna": true
+  },
+  {
+   "id": "Z5",
+   "osa": [
+    [
+     5550,
+     225.0
+    ],
+    [
+     5550,
+     9225.0
+    ]
+   ],
+   "tloustka": 300,
+   "material": "cihla",
+   "nosna": true
+  },
+  {
+   "id": "P1",
+   "osa": [
+    [
+     5550,
+     4875
+    ],
+    [
+     12225.0,
+     4875
+    ]
+   ],
+   "tloustka": 150,
+   "material": "cihla",
+   "nosna": false
+  },
+  {
+   "id": "P2",
+   "osa": [
+    [
+     225.0,
+     3375
+    ],
+    [
+     5550,
+     3375
+    ]
+   ],
+   "tloustka": 150,
+   "material": "cihla",
+   "nosna": false
+  }
+ ],
+ "otvory": [
+  {
+   "id": "O1",
+   "druh": "okno",
+   "zed": "Z1",
+   "od": 1275.0,
+   "sirka": 1200,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "120/150"
+  },
+  {
+   "id": "O2",
+   "druh": "okno",
+   "zed": "Z1",
+   "od": 7275.0,
+   "sirka": 1800,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "180/150"
+  },
+  {
+   "id": "O3",
+   "druh": "okno",
+   "zed": "Z2",
+   "od": 1775.0,
+   "sirka": 1200,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "120/150"
+  },
+  {
+   "id": "O4",
+   "druh": "okno",
+   "zed": "Z2",
+   "od": 7775.0,
+   "sirka": 1200,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "120/150"
+  },
+  {
+   "id": "O5",
+   "druh": "okno",
+   "zed": "Z3",
+   "od": 5525.0,
+   "sirka": 1200,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "120/150"
+  },
+  {
+   "id": "O6",
+   "druh": "okno",
+   "zed": "Z4",
+   "od": 2025.0,
+   "sirka": 1200,
+   "vyska": 1500,
+   "parapet": 900,
+   "popis": "120/150"
+  },
+  {
+   "id": "D1",
+   "druh": "dvere",
+   "zed": "Z5",
+   "od": 6825.0,
+   "sirka": 900,
+   "vyska": 1970,
+   "popis": "90/197",
+   "pant": "do",
+   "strana": "vpravo"
+  },
+  {
+   "id": "D2",
+   "druh": "dvere",
+   "zed": "P1",
+   "od": 4250,
+   "sirka": 800,
+   "vyska": 1970,
+   "popis": "80/197",
+   "pant": "od",
+   "strana": "vpravo"
+  },
+  {
+   "id": "D3",
+   "druh": "dvere",
+   "zed": "P2",
+   "od": 3275.0,
+   "sirka": 800,
+   "vyska": 1970,
+   "popis": "80/197",
+   "pant": "od",
+   "strana": "vpravo"
+  }
+ ],
+ "koty": [
+  {
+   "smer": "h",
+   "cara": 11450,
+   "body": [
+    [
+     0,
+     9450
+    ],
+    [
+     12450,
+     9450
+    ]
+   ]
+  },
+  {
+   "smer": "h",
+   "cara": 10650,
+   "body": [
+    [
+     0,
+     9450
+    ],
+    [
+     1500,
+     9450
+    ],
+    [
+     2700,
+     9450
+    ],
+    [
+     7500,
+     9450
+    ],
+    [
+     9300,
+     9450
+    ],
+    [
+     12450,
+     9450
+    ]
+   ]
+  },
+  {
+   "smer": "h",
+   "cara": -1200,
+   "body": [
+    [
+     0,
+     0
+    ],
+    [
+     2000,
+     0
+    ],
+    [
+     3200,
+     0
+    ],
+    [
+     8000,
+     0
+    ],
+    [
+     9200,
+     0
+    ],
+    [
+     12450,
+     0
+    ]
+   ]
+  },
+  {
+   "smer": "v",
+   "cara": -2000,
+   "body": [
+    [
+     0,
+     9450
+    ],
+    [
+     0,
+     0
+    ]
+   ]
+  },
+  {
+   "smer": "v",
+   "cara": -1200,
+   "body": [
+    [
+     0,
+     9450
+    ],
+    [
+     0,
+     6950
+    ],
+    [
+     0,
+     5750
+    ],
+    [
+     0,
+     0
+    ]
+   ]
+  },
+  {
+   "smer": "v",
+   "cara": 13650,
+   "body": [
+    [
+     12450,
+     9450
+    ],
+    [
+     12000,
+     4950
+    ],
+    [
+     12000,
+     4800
+    ],
+    [
+     12450,
+     3450
+    ],
+    [
+     12450,
+     2250
+    ],
+    [
+     12450,
+     0
+    ]
+   ]
+  }
+ ],
+ "mistnosti": [
+  {
+   "cislo": "101",
+   "nazev": "Obývací pokoj",
+   "plocha": 27.47,
+   "podlaha": "parkety",
+   "p": [
+    2900,
+    6450
+   ]
+  },
+  {
+   "cislo": "102",
+   "nazev": "Pokoj",
+   "plocha": 14.11,
+   "podlaha": "parkety",
+   "p": [
+    2900,
+    1950
+   ]
+  },
+  {
+   "cislo": "103",
+   "nazev": "Kuchyň",
+   "plocha": 25.52,
+   "podlaha": "dlažba",
+   "p": [
+    8800,
+    7050
+   ]
+  },
+  {
+   "cislo": "104",
+   "nazev": "Ložnice",
+   "plocha": 27.41,
+   "podlaha": "koberec",
+   "p": [
+    8800,
+    2650
+   ]
+  }
+ ],
+ "osy": [
+  {
+   "oznaceni": "B",
+   "p1": [
+    5550,
+    -2600
+   ],
+   "p2": [
+    5550,
+    12050
+   ],
+   "znacka": "p2"
+  }
+ ],
+ "texty": [
+  {
+   "text": "PŮDORYS 1.NP",
+   "p": [
+    6225.0,
+    -3200
+   ],
+   "vyska": 5.0
+  }
+ ],
+ "nejista": [
+  {
+   "p": [
+    13650,
+    4125
+   ],
+   "co": "kóta 135",
+   "poznamka": "pod skvrnou, ověřit na papíře"
+  }
+ ]
+}

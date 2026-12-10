@@ -170,3 +170,5 @@ Tyto položky nejsou součástí výkresu. Nikdy se netisknou, slouží jen pro 
 
 ## Změny formátu
 Přidání nového nepovinného klíče verzi nemění. Změna významu nebo tvaru existujícího klíče zvyšuje `VERSION` v `model.py` a mění tento popis. Doladění formátu se domlouvá přes hlavní session.
+
+> Pro kreslení přímo v AutoCADu (DWG) se tento model převede na formát `vykresy-acad` – viz [`model-acad.md`](model-acad.md) a `autocad/vykresy_acad/z_appky.py`.
