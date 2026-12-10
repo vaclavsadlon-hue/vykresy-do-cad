@@ -1,0 +1,92 @@
+# 25 – Čisté překreslení podle porozumění (místo obtažení)
+
+Datum: 2026-12-10 · větev `claude/ciste-prekresleni-b320a7` · vedlejší session (sdílené soubory slučuje hlavní session)
+
+## Cíl
+Skutečná fotka `IMG_3255` dávala v AutoCADu 2027 nepoužitelný výsledek. Bylo v něm asi 4100 obtažených entit: 1369 TEXT_KRESBA, 954 SRAFA_KRESBA a 419 KOTY_KRESBA. Zdi byly rozpadlé na tečky, list zkosený a okraje fotky černé. Projektant potřebuje výkres **čistě překreslený podle kót**:
+- zdi jako uzavřené obrysy se šrafou
+- skutečné kóty
+- osy s bublinami
+- rozvržení A3 v měřítku
+- sken jen jako vypnutý podklad
+
+## Postup (včetně slepých uliček)
+1. **Dorovnání listu.** `scan.straighten` hledá dlouhé čáry Houghovou transformací a skoro-identickou homografii řeší Gauss–Newtonem se 4 parametry, s robustním vyřazením odlehlých čar. Tmavé okraje dotýkající se kraje vybělí (`whiten_outside`).
+   - Odchylka čar klesla z 2,7° na 0,50° (90. percentil) a trvá asi 2,5–4 s.
+   - První verze s rozlišením π/3600 na 2400 px trvala 11,8 s, proto se přešlo na π/1800 na 1800 px.
+   - Zbytek asi 0,35° na levých svislicích není projektivní (objektiv nebo prohnutý papír). Ponecháno.
+   - Uložený list projektu se znovu nedorovnává, jinak by se posunuly souřadnice čtení. Dorovnává se jen při `set_sheet(straighten=True)`.
+2. **Model z čtení.** `Reconstructor` dostal:
+   - osy (`prep_axes`, přichycení k tenkým čarám skenu do 2 mm)
+   - `_extras`: osy s bublinami, výškové kóty, značky, poznámky, šrafy oblastí, izolace
+   - `px_affine` pro přesné vložení skenu
+   - odděleně měřítko popisu (normalizované 1:50) a skutečný poměr z kót (1:35)
+3. **Krátké kóty.** Kóta 30 mm se chytala špatné vynášecí čáry, protože rovnoběžky 527 a 539 px splývají. Pomohlo dvojí: `_tiny_dims` zkouší virtuální bod vzdálený o hodnotu kóty a nechá variantu s nižší cenou nejmenších čtverců, a v řetězu je povolena stejná čára pro drobnou kótu. Kót, jejichž geometrie nesedí s napsanou hodnotou o víc než 5 mm, bylo 9, nyní 5.
+   - Virtuální bod nemá vazbu na sken (`global` / `gap` řádky se pro něj vynechávají).
+   - Zbylých 5 (900/907, 1150/1157, 2330/2324, 230/236, 30/24) jsou skutečné nesoulady ve výkresu. Nehádá se. Nové **měkké nejisté místo** „kóty spolu nesouhlasí“ ukáže, o kolik a kde, a uživatel opraví nebo potvrdí.
+4. **Nejistá místa.** `Reconstructor.uncertain()` vrací položky se stabilními klíči: měřítko, nečitelná nebo nejistá kóta, tvrdý i měkký rozpor kót, zeď bez opory ve skenu, šikmá zeď, nezadaná tloušťka, nečitelné oblasti, nejisté texty, nesedící plocha a varování AI. Potvrzení se ukládá do `ai.confirmed`.
+5. **Čistý DXF** (`dxfout.export`, přepsán celý od `export` dál):
+   - zdi jako uzavřené `LWPOLYLINE` podle materiálu na ZDIVO_NOSNE a ZDIVO_PRICKY s **asociativní** šrafou; materiál „unknown“ se nešrafuje a nejde do legendy
+   - okna a dveře jako bloky s atributy
+   - skutečné `DIMENSION` ve stylu KOTY, krátké texty mimo čáru
+   - osy CENTER zkrácené k bublině a bubliny na OSY_ZNACKY
+   - značky, výškové kóty (blok), šrafy oblastí a legenda
+   - rozvržení: nejmenší ISO list na šířku, výřez 1:S na střed
+   - prázdné hladiny se vyčistí
+   - obtažená kresba jde **jen** do vypnuté netiskové hladiny `PODKLAD` (XDATA `VYKRESY_SKEN` s původní hladinou); sken jako `IMAGE` ve vypnuté hladině `SKEN`, přesně pod výkresem
+6. **Bez čtení Claude se hotový výkres neexportuje.** `export_podklad` vytvoří `*_PODKLAD.dxf` s výrazným nápisem „PODKLAD K PŘEKRESLENÍ – NENÍ HOTOVÝ VÝKRES“. V appce je k tomu tlačítko „Podklad k překreslení“.
+7. **Appka:**
+   - V Kontrole je první záložka **„K potvrzení“** s tlačítkem Potvrdit a přiblížením na místo.
+   - Export je zablokovaný rámečkem „N míst není potvrzeno“. Volby jsou „Projít na Kontrole“ a „Exportovat i tak“; výjimka se zapíše do historie operací.
+   - Vektorizace kresby je ve výchozím nastavení vypnutá (`settingsVer 3` s migrací).
+
+## Soubory
+- `py/vykresy/scan.py`: `straighten`, `_long_lines`, `whiten_outside`
+- `py/vykresy/api.py`: `_straighten`, `c_export_podklad`, `uncertain` a `scale_real` ve výsledku, protokol „NEJISTÁ MÍSTA“
+- `py/vykresy/reconstruct.py`: `STD_SCALES`/`std_scale`, `prep_axes`, `_tiny_dims`, `solve_axis(virt, commit)`, `_extras`, `uncertain`, `px_affine`
+- `py/vykresy/dxfout.py`: nový `export`, `export_podklad` a pomocné funkce `_wall_polylines`, `_dims`, `_axes`, `_marks`, `_levels`, `_podklad`, `_image`, `_layout_ext`
+- `tests/cistota.py` (nový, metrika čistoty), `tests/test_pipeline.py`, `tests/run_all.py` (7. kritérium), `tests/test_real.py` (přepsán), `tests/vector_metrics.py`
+- `index.html`, `js/app.js`, `css/style.css`
+- verze:
+  - `PY_VERSION 2026-12-10-ciste-prekresleni`
+  - `worker.js?v=16`
+  - `sw.js v19`
+  - `style.css?v=9`, `pyrt.js?v=11`, `app.js?v=14`
+
+## Výsledky
+**IMG_3255 s ručně přepsaným čtením** (`tests/data/real/`, gitignorováno, necommituje se):
+
+| | před (HEAD 3c3f8a6) | po |
+|---|---|---|
+| entit | 4110 | **622** (tiskne se 138, PODKLAD 475) |
+| DXF | 1435 kB | 249 kB |
+| zdi | 14 kusů obtažení, kótovaných 0 | 7 zdí, uzavřené obrysy, 0/58 nepravoúhlých hran |
+| kóty | 419 obtažených úseků | **53/53 DIMENSION** (5 nesedí > 5 mm, hlášeno k potvrzení) |
+| šrafy zdí | obtažené | asociativní 1/1 (cihla) |
+| ze skenu v tisku | vše | **0** |
+| rozvržení | – | A3 1:50 |
+| audit | 0 | 0 |
+| sken pod výkresem | – | odchylka medián 0,12 mm, max 0,86 mm papíru |
+
+Nejistých míst k potvrzení je 9: měřítko, rozpor svislých kót a vodorovné kóty 30, nezadaná tloušťka, nečitelné oblasti, nejistý text „1000“ a další. Srovnávací obrázek před/po zůstává mimo git, protože obsahuje skutečný výkres.
+
+**Syntetika `tests/run_all.py`: PASS 6/6.**
+- zdi 10–18 mm, plochy ≤ 0,36 %
+- pokrytí 98,91–99,31 %, falešné 0,75–0,80 %
+- čistota: 0 ze skenu v tisku, 0 nepravoúhlých hran; 1 kóta ≠ hodnota, a to záměrně chybná kóta 345 v syntetice
+
+**Testy appky** (lokální server, port 8771):
+- `test_odolnost` 63/63
+- `test_uspora` 28/28
+- `test_historie` 32/32
+- `test_spolehlivost` (`?cloud=fake`) 33/33, včetně exportu DXF s auditem po pádech
+
+UI je ověřené v prohlížeči: záložka K potvrzení (9 položek) a blokace exportu s rámečkem.
+
+**AutoCAD 2027:** zatím neověřeno. Soubor `IMG_3255_cisty_vykres.dxf` a `_sken.png` jsou v kořeni projektu (gitignorováno) a čekají, až je uživatel otevře.
+
+## Příprava pro další práci
+- Až bude k dispozici skutečná záloha čtení od hlavní session, nahradit ruční přepis v `tests/data/real/IMG_3255_cteni.json` a zopakovat `tests/test_real.py`.
+- Drobné překryvy textů: výškové kóty +5,600 a +5,830 u sebe, text kóty 230 přes značku DOB. Doplnit odsouvání textů od značek.
+- Nesoulady kót řešit přesnějším čtením. Model je teď hlásí, místo aby je skrýval.
+- Zbytkové zkosení asi 0,35° na okraji fotky (nelineární) by šlo řešit mřížkovou korekcí.

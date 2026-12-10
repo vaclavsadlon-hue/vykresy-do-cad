@@ -10,7 +10,9 @@ Kritéria („hotovo“):
   plochy místností ≤ 3 %, kóta 345 odhalená,
   žádná správná kóta neprávem vyřazená, DXF bez chyb auditu.
   Kresba v DXF (úplná vektorizace): pokrytí inkoustu ≥ 98 %, falešná kresba ≤ 2 %,
-  odchylka osy vektorů od skenu (95. percentil) ≤ 0,15 mm papíru.
+  odchylka osy vektorů od skenu (95. percentil) ≤ 0,15 mm papíru – měří se na obtažené kresbě ve vypnuté hladině PODKLAD.
+  Čistota (zápis 25, tests/cistota.py): v tisknutých hladinách 0 entit ze skenu, 0 nepravoúhlých hran zdí, všechny kóty jako
+  DIMENSION, PODKLAD a SKEN vypnuté. Sloupec „čistota“ = ze skenu v tisku / nepravoúhlé hrany / kóty s geometrií ≠ napsané hodnotě.
 """
 import argparse
 import os
@@ -80,7 +82,8 @@ def main():
                 ok_x = ev["audit_errors"] == 0
                 vm = ev.get("vm") or {}
                 ok_v = bool(vm) and vm["coverage_pct"] >= LIM_COV and vm["false_pct"] <= LIM_FALSE and vm["dev_p95_mm"] <= LIM_DEV
-                rows.append((src, sg, seed, ev, ok_w and ok_o and ok_a and ok_d and ok_x and ok_v, (ok_w, ok_o, ok_a, ok_d, ok_x, ok_v)))
+                ok_c = bool(ev.get("cistota_ok"))
+                rows.append((src, sg, seed, ev, ok_w and ok_o and ok_a and ok_d and ok_x and ok_v and ok_c, (ok_w, ok_o, ok_a, ok_d, ok_x, ok_v, ok_c)))
                 print(".", end="", flush=True)
     print()
 
@@ -88,7 +91,7 @@ def main():
         return "ok " if ok else "XX "
 
     hdr = (f"{'zdroj':9} {'σ %':>4} {'seed':>4} | {'zdi mm':>7} {'otvory mm':>9} {'plochy %':>8} {'kóta345':>7} {'audit':>5} {'nezař.':>6} | "
-           f"{'pokrytí %':>9} {'falešné %':>9} {'odch.95 mm':>10} {'kóty+':>6} | {'osy mm':>6} {'otvory':>6} {'nezař.':>6} | výsledek")
+           f"{'pokrytí %':>9} {'falešné %':>9} {'odch.95 mm':>10} {'kóty+':>6} | {'osy mm':>6} {'otvory':>6} {'nezař.':>6} | {'čistota':>14} | výsledek")
     print(hdr)
     print("-" * len(hdr))
     for src, sg, seed, ev, ok, parts in rows:
@@ -98,6 +101,7 @@ def main():
               f"{mark(parts[5])}{ev['vm']['coverage_pct']:6.2f} {ev['vm']['false_pct']:9.2f} {ev['vm']['dev_p95_mm']:10.3f} "
               f"{str(ev.get('dims_found', '-')) + '/' + str(ev.get('dims_omitted', '-')):>6} | "
               f"{(ev.get('axis_dev_max') or 0):6.3f} {str(ev.get('openings_found', '-')) + '/' + str(ev.get('openings_gt', '-')):>6} {ev.get('nezarazeno', 0):6d} | "
+              f"{mark(parts[6])}{ev['cistota']['sken_v_tisku']:2d}/{ev['cistota']['zdi_nepravouhle']:2d}/{ev['cistota']['koty_nesedi']:2d} | "
               f"{'PASS' if ok else 'FAIL'}")
         if not ok:
             bad_ops = [f"{n} {e:.0f}" for n, e in ev["openings"] if e > (LIM_DOOR if n.startswith("dveře") else LIM_OPEN)]

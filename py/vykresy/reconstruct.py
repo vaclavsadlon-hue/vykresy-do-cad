@@ -22,6 +22,13 @@ import numpy as np
 
 STD_THICKNESS = [65, 80, 100, 115, 125, 140, 150, 175, 200, 240, 250, 290, 300, 365, 375, 400, 440, 450, 500, 600, 750, 900]
 TEXT_HEIGHTS = [1.8, 2.5, 3.5, 5.0, 7.0, 10.0]
+# běžná měřítka stavebních výkresů (pro tisk, když měřítko na výkrese chybí – zápis 25)
+STD_SCALES = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]
+
+
+def std_scale(s):
+    """nejbližší běžné měřítko (logaritmicky)"""
+    return min(STD_SCALES, key=lambda v: abs(math.log(v / max(1e-9, s))))
 HEAVY = {"reinforced_concrete": 6, "concrete": 5, "stone": 4, "brick": 3, "block": 3, "wood": 2, "partition": 1, "insulation": 1, "unknown": 2}
 
 
@@ -111,12 +118,16 @@ class Reconstructor:
             if L > self.P(5):
                 ratios.append(v / L)
         self.k = k0
+        self.S_ann = self.S                      # měřítko pro tisk (texty, kóty, rozvržení)
+        self.scale_given = bool((self.ai.get("drawing") or {}).get("scale_denominator"))
         if ratios:
             kd = float(np.median(ratios))
-            if not (self.ai.get("drawing") or {}).get("scale_denominator"):
+            if not self.scale_given:
                 self.k = kd
                 self.S = round(kd / self.mm_paper)
-                self.w("info", f"Měřítko na výkrese nenalezeno – odvozeno z kót ≈ 1:{self.S:.0f}.")
+                self.S_ann = std_scale(self.S)
+                self.w("warn", f"Měřítko na výkrese nenalezeno – z kót vychází ≈ 1:{self.S:.0f}, pro tisk zvoleno 1:{self.S_ann}. Potvrďte měřítko.",
+                       None, None, "scale")
             elif abs(kd - k0) / k0 < 0.15:
                 self.k = kd                       # sražení papíru / nepřesná kresba
                 if abs(kd - k0) / k0 > 0.01:
@@ -669,7 +680,8 @@ class Reconstructor:
                 return 0.0
             Lx = v / k
             if cb - ca < self.P(0.5):
-                return 50.0
+                # krátká kóta pod rozlišením čar: oba konce na téže (sloučené) čáře – rozdělí je až _tiny_dims
+                return 0.5 if Lx < self.P(1.5) else 50.0
             r = ((cb - ca) - Lx) / max(self.P(0.4), 0.012 * Lx)
             return min(CAP, 0.5 * r * r)
 
@@ -720,6 +732,8 @@ class Reconstructor:
         for i, d in enumerate(ch):
             d["e0"], d["e1"] = pts[i], pts[i + 1]
             d["s0"], d["s1"] = snapped[i], snapped[i + 1]
+            d["prev_n"] = ch[i - 1]["n"] if i > 0 else None          # sousedé v řetězci (sdílené body)
+            d["next_n"] = ch[i + 1]["n"] if i < m - 1 else None
 
     # --------------------------------------------------------------- 5) mřížka a vyrovnání podle kót
     def _cluster(self, items, tol):
@@ -739,8 +753,10 @@ class Reconstructor:
             c["px"] = c["sum"] / c["w"]
         return clusters
 
-    def solve_axis(self, axis):
-        """axis 'x' (svislé líce, kóty vodorovné) nebo 'y'"""
+    def solve_axis(self, axis, virt=None, commit=True):
+        """axis 'x' (svislé líce, kóty vodorovné) nebo 'y'.
+        virt: [(tagy, posun px)] – body přesunuté do vlastního (virtuálního) bodu mřížky (krátké kóty pod rozlišením čar).
+        commit=False: jen výpočet (bez upozornění a bez zápisu do kót) – pro porovnání variant."""
         items = []
         vo = "v" if axis == "x" else "h"      # zdi, jejichž líce určují souřadnici
         ho = "h" if axis == "x" else "v"      # zdi, jejichž konce/otvory určují souřadnici
@@ -757,6 +773,10 @@ class Reconstructor:
         for d in self.dims:
             if d["o"] == dim_o:
                 items += [(d["e0"], 0.5, ("d0", d["n"])), (d["e1"], 0.5, ("d1", d["n"]))]
+        # osy (svislá osa určuje souřadnici x, vodorovná y) – poloha se vyrovná s kótami mezi osami
+        for ax in self.axes_ai:
+            if ax["o"] == vo:
+                items.append((ax["c"], 1.0, ("ax", ax["i"])))
         if not items:
             return None
         tol = self.P(0.35)
@@ -765,6 +785,18 @@ class Reconstructor:
         for ci, c in enumerate(cl):
             for tag in c["tags"]:
                 index[tag] = ci
+        if virt:
+            for tags, off in virt:
+                tags = [t for t in tags if t in index]
+                if not tags:
+                    continue
+                c0 = cl[index[tags[0]]]
+                for t in tags:
+                    cl[index[t]]["tags"] = [x for x in cl[index[t]]["tags"] if x != t]
+                cl.append({"px": c0["px"] + off, "tags": tags, "virtual": True})
+            cl = [c for c in cl if c["tags"]]
+            cl.sort(key=lambda c: c["px"])
+            index = {tag: ci for ci, c in enumerate(cl) for tag in c["tags"]}
         n = len(cl)
         rows, rhs, wts, kinds = [], [], [], []
         # neznámé: polohy n bodů mřížky (mm) + globální převod ze skenu  x ≈ a + kk·px
@@ -783,12 +815,16 @@ class Reconstructor:
         rows.append(r); rhs.append(k); wts.append(1 / (0.05 * k)); kinds.append(("kk", 0))
         sig_g = float(self.opt.get("draw_sigma_mm", 0.35)) * self.S          # mm papíru → mm stavby
         for ci in range(n):
+            if cl[ci].get("virtual"):
+                continue                          # virtuální bod krátké kóty nemá oporu ve skenu – určuje ho jen kóta
             r = np.zeros(N)
             r[ci] = 1
             r[ia] = -1
             r[ik] = -cl[ci]["px"]
             rows.append(r); rhs.append(0.0); wts.append(1 / sig_g); kinds.append(("global", ci))
         for ci in range(n - 1):
+            if cl[ci].get("virtual") or cl[ci + 1].get("virtual"):
+                continue
             gap = cl[ci + 1]["px"] - cl[ci]["px"]
             sig = (0.5 + 0.02 * gap * self.mm_paper) * self.S      # 0,5 mm papíru + 2 % délky
             r = np.zeros(N)
@@ -801,7 +837,8 @@ class Reconstructor:
                 continue
             i0, i1 = index.get(("d0", d["n"])), index.get(("d1", d["n"]))
             if i0 is None or i1 is None or i0 == i1:
-                self.w("warn", f"Kóta „{d['text']}“ se nedá přiřadit k žádné hraně.", None, None, "dim")
+                if commit:
+                    self.w("warn", f"Kóta „{d['text']}“ se nedá přiřadit k žádné hraně.", None, None, "dim")
                 continue
             r = np.zeros(N)
             r[i1] = 1
@@ -885,6 +922,9 @@ class Reconstructor:
                 r[i] = -1
                 A = np.vstack([A, r]); b = np.append(b, 0.0); Wt = np.append(Wt, 1 / 1.0); active = np.append(active, True)
                 kinds.append(("merge", i))
+        cost = sum((res[ri] / 3.0) ** 2 if active[ri] else 25.0 for ri in dim_rows)
+        if not commit:
+            return {"cost": float(cost), "n_dims": len(dim_rows)}
         for ri in dim_rows:
             d = next(dd for dd in self.dims if dd["n"] == kinds[ri][1])
             d["residual"] = float(res[ri])
@@ -900,7 +940,41 @@ class Reconstructor:
             if mm[i] <= mm[i - 1]:
                 mm[i] = mm[i - 1] + 1e-3
         kk = float(sol[ik]) if 0.5 * k < sol[ik] < 2 * k else k
-        return {"px": px, "mm": mm, "index": index, "clusters": cl, "kk": kk}
+        return {"px": px, "mm": mm, "index": index, "clusters": cl, "kk": kk, "cost": float(cost), "virt": virt or []}
+
+    def _tiny_dims(self, axis):
+        """
+        Krátká kóta pod rozlišením čar (např. 30 mm mezi lícem zdi a okrajem desky): oba konce padnou na jednu
+        (sloučenou) čáru a řetězec se rozjede o desítky mm. Jeden konec dostane vlastní bod mřížky posunutý o hodnotu
+        kóty – který, rozhodne nejmenší čtverce (varianta s menšími rozpory všech kót). Zápis 25.
+        """
+        g = self.gx if axis == "x" else self.gy
+        if g is None:
+            return g
+        dim_o = "h" if axis == "x" else "v"
+        k = self.k_axis.get(axis, self.k)
+        virt = list(g.get("virt") or [])
+        best = g["cost"]
+        changed = False
+        for d in self.dims:
+            if d["o"] != dim_o or not d.get("value") or d["value"] / k > self.P(1.5):
+                continue
+            i0, i1 = g["index"].get(("d0", d["n"])), g["index"].get(("d1", d["n"]))
+            if i0 is None or i0 != i1:
+                continue
+            L = d["value"] / k
+            opts = [[(("d0", d["n"]), ("d1", d["prev_n"])), -L], [(("d1", d["n"]), ("d0", d["next_n"])), +L]]
+            for tags, off in opts:
+                cand = virt + [([t for t in tags if t[1] is not None], off)]
+                r = self.solve_axis(axis, cand, commit=False)
+                if r and r["cost"] < best - 0.5:
+                    best, pick = r["cost"], cand
+                    changed = True
+            if changed:
+                virt = pick
+        if not changed:
+            return g
+        return self.solve_axis(axis, virt)
 
     def refine_scale(self):
         """měřítko zvlášť pro X a Y z přichycených kót (přesné polohy pomocných čar)"""
@@ -929,11 +1003,35 @@ class Reconstructor:
             if abs(dif) > 1.0:
                 self.w("info", f"Měřítko ve vodorovném a svislém směru se liší o {dif:+.1f} % (papír se srazil nerovnoměrně) – vyrovnáno podle kót.")
 
+    def prep_axes(self):
+        """osy od AI: směr a poloha (svislá osa → x v px, vodorovná → y)"""
+        self.axes_ai = []
+        for i, ax in enumerate(self.ai.get("axes", []) or []):
+            try:
+                x1, y1, x2, y2 = float(ax["x1"]), float(ax["y1"]), float(ax["x2"]), float(ax["y2"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            o = _orient(x1, y1, x2, y2, 10)
+            if o == "d":
+                continue
+            c = (x1 + x2) / 2 if o == "v" else (y1 + y2) / 2
+            # přichycení na čerchovanou čáru ve skenu (nejbližší souběžná tenká čára do 2 mm papíru)
+            par = self.lw.v if o == "v" else self.lw.h
+            key = (lambda s: (s["x1"] + s["x2"]) / 2) if o == "v" else (lambda s: (s["y1"] + s["y2"]) / 2)
+            near = [key(s) for s in par if abs(key(s) - c) < self.P(2.0) and s["t"] < self.P(0.6)]
+            if near:
+                c = min(near, key=lambda v: abs(v - c))
+            self.axes_ai.append({"i": i, "o": o, "c": c, "src": ax})
+
     def build_maps(self):
         self.walls_by_i = {w["i"]: w for w in self.walls}
+        if not hasattr(self, "axes_ai"):
+            self.prep_axes()
         self.refine_scale()
         self.gx = self.solve_axis("x")
         self.gy = self.solve_axis("y")
+        self.gx = self._tiny_dims("x")
+        self.gy = self._tiny_dims("y")
 
     def fx(self, x):
         return self._map(self.gx, x)
@@ -1257,7 +1355,7 @@ class Reconstructor:
             if not ok:
                 res.append(s)
         if res:
-            self.w("warn", f"{len(res)} delších čar ze skenu nebylo zařazeno (nejsou zdí, kótou ani otvorem podle AI). Jsou v hladině PODKLAD_NEZARAZENO – zkontrolujte, zda nechybí zeď nebo jiný prvek.", None, None, "unexplained")
+            self.w("warn", f"{len(res)} delších čar ze skenu nebylo zařazeno (nejsou zdí, kótou ani otvorem podle AI). Jsou ve vypnuté hladině PODKLAD – zkontrolujte, zda nechybí zeď nebo jiný prvek.", None, None, "unexplained")
         self.unexplained_segs = res
         return res
 
@@ -1272,6 +1370,7 @@ class Reconstructor:
         self.snap_dims()
         self.refine_scale()
         self.snap_dims()
+        self.prep_axes()
         self.build_maps()
         self.wall_rects()
         self.opening_geom()
@@ -1279,7 +1378,7 @@ class Reconstructor:
         rooms = self.rooms()
         unexpl = self.unexplained()
 
-        m = {"scale_den": self.S, "mm_per_px": self.k, "dpi": self.dpi,
+        m = {"scale_den": self.S_ann, "scale_real": self.S, "scale_given": self.scale_given, "mm_per_px": self.k, "dpi": self.dpi,
              "sheet": {"w": self.X(self.W), "h": self.Y(0.0), "px": [self.W, self.H]},
              "warnings": [], "walls": {}, "outlines": [], "diag_walls": [], "openings": self.op_geom,
              "dims": [], "texts": [], "rooms": [], "lines": [], "symbols": [], "stairs": [], "unreadable": [],
@@ -1330,7 +1429,7 @@ class Reconstructor:
                 continue
             h_paper = (t.get("height_px") or self.P(2.5)) * self.mm_paper
             h_std = min(TEXT_HEIGHTS, key=lambda v: abs(v - h_paper))
-            m["texts"].append({"text": t.get("text", ""), "p": (self.X(t["x"]), self.Y(t["y"])), "h": h_std * self.S,
+            m["texts"].append({"text": t.get("text", ""), "p": (self.X(t["x"]), self.Y(t["y"])), "h": h_std * self.S_ann,
                                "rot": t.get("angle_deg", 0) or 0, "category": cat, "confidence": t.get("confidence", "high")})
         for ln in self.ai.get("lines", []):
             m["lines"].append({"kind": ln.get("kind", "other"), "p1": (self.X(ln["x1"]), self.Y(ln["y1"])), "p2": (self.X(ln["x2"]), self.Y(ln["y2"]))})
@@ -1340,6 +1439,7 @@ class Reconstructor:
         for sy in self.ai.get("symbols", []):
             m["symbols"].append({"kind": sy.get("kind", "other"), "label": sy.get("label", ""),
                                  "box": (self.X(sy["x0"]), self.Y(sy["y1"]), self.X(sy["x1"]), self.Y(sy["y0"]))})
+        self._extras(m)
         for u in self.ai.get("unreadable", []):
             box = (self.X(u["x0"]), self.Y(u["y1"]), self.X(u["x1"]), self.Y(u["y0"]))
             m["unreadable"].append({"box": box, "what": u.get("what", ""), "note": u.get("note", "")})
@@ -1355,6 +1455,13 @@ class Reconstructor:
             if wn["x"] is not None:
                 wn["p"] = (self.X(wn["x"]), self.Y(wn["y"]))
         m["warnings"] = self.warn
+        m["uncertain"] = self.uncertain(m)
+        # lineární převod px → mm (rastr skenu pod výkresem v DXF)
+        xs_ = np.linspace(0, self.W, 41)
+        ys_ = np.linspace(0, self.H, 41)
+        kx, x0 = np.polyfit(xs_, [self.X(v) for v in xs_], 1)
+        ky, y0 = np.polyfit(ys_, [self.Y(v) for v in ys_], 1)
+        m["px_affine"] = {"x0": float(x0), "kx": float(kx), "y0": float(y0), "ky": float(ky)}
         m["stats"] = {
             "walls": len(self.walls),
             "walls_with_evidence": sum(1 for w in self.walls if w["evidence"] != "ai"),
@@ -1365,8 +1472,145 @@ class Reconstructor:
             "rooms_checked": sum(1 for r in rooms if r.get("area_diff_pct") is not None),
             "rooms_ok": sum(1 for r in rooms if r.get("area_diff_pct") is not None and abs(r["area_diff_pct"]) <= 3),
             "unexplained": len(unexpl),
+            "axes": len(m["axes"]),
+            "uncertain": sum(1 for u in m["uncertain"] if not u.get("confirmed")),
         }
         return m
+
+    # --------------------------------------------------------------- další prvky výkresu (zápis 25)
+    def _extras(self, m):
+        """osy, výškové kóty, označení prvků, poznámky, šrafy a izolace od AI – v mm, stejnou deformací jako zdi"""
+        S = self.S_ann
+        m["axes"] = []
+        ext_x = [self.X(v) for wl in self.walls if wl["o"] != "d" for v in ((wl["a0"], wl["a1"]) if wl["o"] == "h" else (wl["f1"], wl["f2"]))]
+        for ax in getattr(self, "axes_ai", []):
+            src = ax["src"]
+            if ax["o"] == "v":
+                x = self.axis_val("x", ("ax", ax["i"]), ax["c"])
+                ya, yb = sorted((self.Y(src["y1"]), self.Y(src["y2"])))
+                p1, p2 = (x, ya), (x, yb)
+            else:
+                y = self.axis_val("y", ("ax", ax["i"]), ax["c"])
+                xa, xb = sorted((self.X(src["x1"]), self.X(src["x2"])))
+                p1, p2 = (xa, y), (xb, y)
+            bub = None
+            if src.get("bubble_x") is not None and src.get("bubble_y") is not None:
+                bx, by = self.X(src["bubble_x"]), self.Y(src["bubble_y"])
+                bub = (bx, p1[1]) if ax["o"] == "h" else (p1[0], by)       # střed kroužku leží na ose
+            m["axes"].append({"label": str(src.get("label") or ""), "o": ax["o"], "p1": p1, "p2": p2, "bubble": bub, "r": 5.0 * S})
+        m["levels"] = [{"text": str(lv.get("text") or ""), "value_m": lv.get("value_m"), "p": (self.X(lv["x"]), self.Y(lv["y"]))}
+                       for lv in self.ai.get("levels", []) or [] if lv.get("x") is not None and lv.get("y") is not None]
+        m["marks"] = []
+        for mk in self.ai.get("element_marks", []) or []:
+            if mk.get("x") is None or mk.get("y") is None or not mk.get("text"):
+                continue
+            ld = (self.X(mk["leader_x"]), self.Y(mk["leader_y"])) if mk.get("leader_x") is not None and mk.get("leader_y") is not None else None
+            m["marks"].append({"text": str(mk["text"]), "frame": mk.get("frame") or "none", "p": (self.X(mk["x"]), self.Y(mk["y"])), "leader": ld,
+                               "h": 3.5 * S})
+        m["notes"] = []
+        for nt in self.ai.get("notes", []) or []:
+            if not nt.get("text") or nt.get("x0") is None:
+                continue
+            x0, x1 = sorted((self.X(nt["x0"]), self.X(nt["x1"])))
+            y0, y1 = sorted((self.Y(nt["y0"]), self.Y(nt["y1"])))
+            m["notes"].append({"text": str(nt["text"]), "kind": nt.get("kind") or "note", "p": (x0, y1), "w": max(x1 - x0, 20 * S), "h": 2.5 * S})
+        m["hatches"] = []
+        for hr in self.ai.get("hatch_regions", []) or []:
+            poly = [(self.X(p[0]), self.Y(p[1])) for p in hr.get("polygon") or [] if len(p) >= 2]
+            if len(poly) < 3:
+                continue
+            sp = hr.get("spacing_px")
+            m["hatches"].append({"pattern": hr.get("pattern") or "other", "poly": poly, "angle": hr.get("angle_deg"),
+                                 "spacing": (sp * self.k) if sp else None, "note": hr.get("note") or ""})
+        m["insulation"] = []
+        for ins in self.ai.get("insulation", []) or []:
+            pts = [(self.X(p[0]), self.Y(p[1])) for p in ins.get("polyline") or [] if len(p) >= 2]
+            if len(pts) >= 2:
+                t = ins.get("thickness_px")
+                m["insulation"].append({"kind": ins.get("kind") or "other", "pts": pts, "thickness": (t * self.k) if t else 0.0,
+                                        "label": ins.get("label") or ""})
+
+    def uncertain(self, m):
+        """
+        Co nejde určit jistě – nehádá se, jde do appky k potvrzení nebo opravě před exportem (zápis 25).
+        Každá položka: key (stálý klíč pro potvrzení), kind, text, x/y (px listu, kvůli „Ukázat“), confirmed.
+        """
+        conf = set(self.ai.get("confirmed") or [])
+        out = []
+
+        def add(key, kind, text, x=None, y=None, level="warn"):
+            out.append({"key": key, "kind": kind, "text": text, "x": x, "y": y, "level": level, "confirmed": key in conf})
+
+        if not self.scale_given:
+            add("meritko", "scale", f"Měřítko není na výkrese – pro tisk zvoleno 1:{self.S_ann} (z kót ≈ 1:{self.S:.0f}).")
+        for d in self.dims:
+            s = d["src"]
+            tx, ty = s.get("text_x"), s.get("text_y")
+            txt = s.get("value_text") or ""
+            if not d.get("value"):
+                add(f"kota:{txt}:{round(tx or 0)}:{round(ty or 0)}", "dim", f"Kóta „{txt}“ nejde přečíst jako číslo – opravte hodnotu.", tx, ty)
+            elif s.get("confidence") == "low":
+                add(f"kota:{txt}:{round(tx or 0)}:{round(ty or 0)}", "dim", f"Kóta „{txt}“ je špatně čitelná – potvrďte hodnotu.", tx, ty)
+            if d.get("value") and d.get("used") is False and d["o"] != "d":
+                add(f"rozpor:{txt}:{round(tx or 0)}:{round(ty or 0)}", "dim_conflict",
+                    f"Kóta „{txt}“ odporuje ostatním kótám (o {d.get('residual', 0):+.0f} mm) – ve výkrese je podle ostatních kót. Opravte ji nebo potvrďte.", tx, ty)
+        # měkký rozpor: kóty přijaté, ale navzájem nesedí o víc než ~3 mm – rozdíl se rozpočítal, uživatel musí rozhodnout
+        for o, name in (("h", "vodorovné"), ("v", "svislé")):
+            soft = [d for d in self.dims if d["o"] == o and d.get("used") and d.get("value")
+                    and abs(d.get("residual", 0)) > max(3.0, 0.002 * d["value"])]
+            if soft:
+                soft.sort(key=lambda d: -abs(d["residual"]))
+                lst = ", ".join(f"„{d['text']}“ ({d['residual']:+.0f} mm)" for d in soft[:6]) + (" …" if len(soft) > 6 else "")
+                d0 = soft[0]["src"]
+                add(f"rozpor_mekky:{o}:" + ",".join(sorted(str(d["text"]) for d in soft)), "dim_conflict",
+                    f"{name.capitalize()} kóty spolu nesouhlasí: {lst}. Rozdíl je rozpočítaný mezi ně – opravte špatně přečtenou kótu, nebo potvrďte.",
+                    d0.get("text_x"), d0.get("text_y"))
+        dim_tagged = self._dimensioned_clusters()
+        for wl in self.walls:
+            src = wl["src"]
+            cx, cy = (src["x1"] + src["x2"]) / 2, (src["y1"] + src["y2"]) / 2
+            name = f"Zeď č. {wl['i'] + 1}"
+            if wl["evidence"] == "ai":
+                add(f"zed:{wl['i']}:poloha", "wall", f"{name} nemá oporu ve skenu – poloha jen podle čtení. Potvrďte, že zeď existuje.", cx, cy)
+            if wl["o"] == "d":
+                add(f"zed:{wl['i']}:sikma", "wall", f"{name} je šikmá – poloha a tloušťka nejsou okótované.", cx, cy)
+                continue
+            if not wl.get("t_mm_ai"):
+                t = wl["t"] * self.k
+                std = min(STD_THICKNESS, key=lambda v: abs(v - t))
+                add(f"zed:{wl['i']}:tloustka", "wall", f"{name}: tloušťka není okótovaná ani přečtená – použita typická {std} mm (ze skenu ≈ {t:.0f} mm).", cx, cy)
+            if dim_tagged is not None and not dim_tagged(wl):
+                add(f"zed:{wl['i']}:bezkoty", "wall", f"{name} nemá kótu polohy – umístěna podle kresby (poměrem ke kótovaným prvkům).", cx, cy, "info")
+        for i, u in enumerate(self.ai.get("unreadable", []) or []):
+            add(f"necitelne:{i}:{u.get('what', '')}", "unreadable", f"Nečitelné: {u.get('what', '')} – {u.get('note', '')}".strip(" –"),
+                (u["x0"] + u["x1"]) / 2, (u["y0"] + u["y1"]) / 2)
+        for i, t in enumerate(self.ai.get("texts", []) or []):
+            if t.get("confidence") == "low" or t.get("category") == "correction":
+                what = "ruční oprava" if t.get("category") == "correction" else "špatně čitelný text"
+                add(f"text:{t.get('text', '')}:{round(t.get('x', 0))}:{round(t.get('y', 0))}", "text", f"{what.capitalize()} „{t.get('text', '')}“ – potvrďte nebo opravte.", t.get("x"), t.get("y"))
+        for r in m.get("rooms", []):
+            if r.get("area_diff_pct") is not None and abs(r["area_diff_pct"]) > 3:
+                add(f"mistnost:{r.get('number')}:{r.get('name')}", "room",
+                    f"Místnost {r.get('number', '')} {r.get('name', '')}: plocha z geometrie se liší od napsané o {r['area_diff_pct']:+.1f} %.")
+        n_un = len(getattr(self, "unexplained_segs", []))
+        if n_un:
+            add("nezarazeno", "unexplained", f"{n_un} delších čar ze skenu není ve výkrese (nejsou zdí, kótou ani otvorem). Jsou ve vypnuté hladině PODKLAD – zkontrolujte, zda nechybí zeď.", level="info")
+        for wtxt in self.ai.get("warnings", []) or []:
+            add(f"ai:{wtxt[:60]}", "ai", "Při čtení: " + wtxt, level="info")
+        return out
+
+    def _dimensioned_clusters(self):
+        """funkce: má zeď aspoň jeden líc okótovaný (bod mřížky sdílený s kótou)?"""
+        def tagged(g, tag):
+            if g is None or tag not in g["index"]:
+                return False
+            c = g["clusters"][g["index"][tag]]
+            return any(t[0] in ("d0", "d1") and any(d["n"] == t[1] and d.get("used") for d in self.dims) for t in c["tags"])
+
+        def f(wl):
+            g = self.gx if wl["o"] == "v" else self.gy
+            return tagged(g, ("wf1", wl["i"])) or tagged(g, ("wf2", wl["i"]))
+        return f
 
 
 def _norm(s):

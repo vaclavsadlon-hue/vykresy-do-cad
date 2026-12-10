@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="ikony/ikona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 <link rel="stylesheet" href="css/ikony.css?v=1">
 </head>
 <body class="locked">
@@ -222,12 +222,14 @@
         <div id="readInfo" class="muted small"></div>
       </div>
       <div class="tabs" id="revTabs">
-        <button data-tab="warn" class="on">Upozornění <span id="cntWarn" class="badge"></span></button>
+        <button data-tab="unc" class="on">K potvrzení <span id="cntUnc" class="badge"></span></button>
+        <button data-tab="warn">Upozornění <span id="cntWarn" class="badge"></span></button>
         <button data-tab="dims">Kóty <span id="cntDims" class="badge"></span></button>
         <button data-tab="texts">Texty <span id="cntTexts" class="badge"></span></button>
         <button data-tab="rooms">Místnosti</button>
       </div>
-      <div class="tabpane on" data-pane="warn"><ol id="listWarn" class="list"></ol></div>
+      <div class="tabpane on" data-pane="unc"><p class="small muted unc-help">Výkres se kreslí načisto podle kót. Co nejde určit jistě, se nehádá – potvrďte nebo opravte (kóty a texty v dalších záložkách, pak „Přepočítat“).</p><ol id="listUnc" class="list"></ol></div>
+      <div class="tabpane" data-pane="warn"><ol id="listWarn" class="list"></ol></div>
       <div class="tabpane" data-pane="dims"><div id="listDims" class="list"></div></div>
       <div class="tabpane" data-pane="texts"><div id="listTexts" class="list"></div></div>
       <div class="tabpane" data-pane="rooms"><div id="listRooms" class="list"></div></div>
@@ -238,6 +240,10 @@
   <section id="scr-export" class="screen">
     <h2>Výstup pro AutoCAD</h2>
     <div id="expSummary" class="card muted">Nejdřív naskenujte a přečtěte výkres.</div>
+    <div id="expUnc" class="card exp-unc" hidden>
+      <p id="expUncText"></p>
+      <div class="row"><button id="btnUncGo" class="btn primary" data-icon="search">Projít na Kontrole</button><button id="btnUncAck" class="btn">Exportovat i tak</button></div>
+    </div>
     <div id="expOpts" class="card exp-opts">
       <label class="field">Obrázek skenu
         <select id="expImage">
@@ -273,6 +279,7 @@
         <button id="btnDlDxf" class="btn wide" data-icon="download" disabled>Stáhnout DXF</button>
         <button id="btnDlPng" class="btn wide" data-icon="image" disabled>Stáhnout vyčištěný sken</button>
         <button id="btnDlTxt" class="btn wide" data-icon="download" disabled>Stáhnout protokol (TXT)</button>
+        <button id="btnPodklad" class="btn wide" data-icon="download" hidden>Jen podklad k překreslení (bez čtení – není hotový výkres)</button>
         <button id="btnBackup" class="btn wide" data-icon="archive" disabled>Záloha projektu (pro jiné zařízení)</button>
       </div>
     </div>
@@ -316,8 +323,8 @@
         <select id="setBatch"><option value="0" selected>hned – výsledek za několik minut</option><option value="1">dávka – o 50 % levněji, výsledek obvykle do 1 h (nejvýš 24 h)</option></select>
       </label>
       <p id="estInfo" class="muted small"></p>
-      <label class="field">Vektorizace celé kresby (rekonstrukce)
-        <select id="setVector"><option value="auto" selected>zapnutá (při nedostatku paměti se sama vypne)</option><option value="off">vypnutá – méně paměti a rychlejší (starší telefony)</option></select>
+      <label class="field">Obtažení celé kresby do podkladu (vypnutá hladina PODKLAD)
+        <select id="setVector"><option value="off" selected>ne – podklad jsou čáry ze skenu (rychlé, doporučeno)</option><option value="auto">ano – obtáhnout celou kresbu (pomalé, hodně paměti)</option></select>
       </label>
     </div>
     <div class="card">
@@ -389,7 +396,7 @@
 <script src="js/config.js?v=2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script src="js/errlog.js?v=5"></script>
-<script src="js/pyrt.js?v=10"></script>
+<script src="js/pyrt.js?v=11"></script>
 <script src="js/img.js"></script>
 <script src="js/store.js?v=4"></script>
 <script src="js/cloud.js?v=5"></script>
@@ -402,6 +409,6 @@
 <script src="js/sweep.js?v=6"></script>
 <script src="js/multishot.js?v=6"></script>
 <script src="js/review.js"></script>
-<script src="js/app.js?v=13"></script>
+<script src="js/app.js?v=14"></script>
 </body>
 </html>
