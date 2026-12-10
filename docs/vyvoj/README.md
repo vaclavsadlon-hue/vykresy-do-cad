@@ -30,6 +30,8 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [15](2026-12-09_15_vzhled-appky.md) | 2026-12-09 | Vzhled appky: design systém, světlý/tmavý režim, SVG ikony; oprava zkráceného názvu v liště – sloučeno a nasazeno | nasazeno |
 | [16](2026-12-09_16_levnejsi-cteni.md) | 2026-12-09 | Levnější čtení při stejné přesnosti: vynechání prázdných výřezů, jeden zápis cache, kompaktní JSON, oprava JSON v kódu, volitelná dávka −50 % – sloučeno a nasazeno | nasazeno, ostré měření čeká na API klíč |
 | [18](2026-12-09_18_jeden-ucet.md) | 2026-12-10 | Povinné přihlášení jedním účtem `terkymamka`, registrace v Supabase vypnuta, „Požádat o přístup“ (tabulka jen pro vkládání s limity) – sloučeno a nasazeno | nasazeno; e-mail majiteli čeká na Resend |
+| [19](2026-12-09_19_knowhow-druhy.md) | 2026-12-10 | Know-how: druhy stavebních výkresů (`docs/knowhow/druhy-vykresu/`), doplnění pravidel, nové hladiny DXF – sloučeno a nasazeno | nasazeno |
+| [20](2026-12-09_20_knowhow-cteni.md) | 2026-12-10 | Znalostní báze pro čtení (`docs/knowhow/cteni/`), věcná kontrola v promptu (+829 tokenů), kontroly věrohodnosti v `kontrola.py` – sloučeno a nasazeno | nasazeno; změna schématu čtení zbývá |
 
 Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
 Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).
