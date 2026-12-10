@@ -26,3 +26,8 @@ desktop.ini
 # Skutečné výkresy uživatele – nikdy nenahrávat (repozitář je veřejný)
 testovaci-vykresy/
 /*_pripojit.scr
+
+# výstupy ze skutečných výkresů (veřejné repo – nikdy necommitovat)
+IMG_*
+*.dwg
+!autocad/priklady/*.dwg
