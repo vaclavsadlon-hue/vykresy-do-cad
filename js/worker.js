@@ -1,8 +1,8 @@
 /* Web Worker: Pyodide + Python jádro (py/vykresy). Těžké výpočty mimo UI vlákno. */
 'use strict';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.28.3/full/';
-const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'api.py'];
-const PY_VERSION = '2026-12-09-tile-ink';   // zvýšit při změně .py (obchází cache)
+const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'balik.py', 'api.py'];
+const PY_VERSION = '2026-12-09-export-velke';   // zvýšit při změně .py (obchází cache)
 
 let pyodide = null, api = null, ezdxfReady = null;
 
@@ -83,7 +83,7 @@ self.onmessage = async (ev) => {
       self.postMessage({ id, ok: true, result: { wasm_mb: wasmMb() } });
       return;
     }
-    if (cmd === 'export' || cmd === 'check_dxf') {
+    if (cmd === 'export' || cmd === 'export_package' || cmd === 'check_dxf') {
       progress('export', 'Připravuji knihovnu ezdxf…');
       await ezdxfReady;
     }

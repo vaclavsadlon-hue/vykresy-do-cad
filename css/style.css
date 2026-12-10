@@ -632,6 +632,16 @@ body.fullscreen main { padding: 0; max-width: none; }
 #expSummary:has(b) { text-align: left; padding: var(--sp-4); color: var(--c-ink-2); border-style: solid; box-shadow: var(--sh-1); }
 #expSummary:has(b) b { color: var(--c-ink); }
 #scr-export .bigbtn.hero:disabled { opacity: 1; filter: grayscale(.85); color: rgba(255, 255, 255, .75); box-shadow: none; }
+/* volby exportu, velikost přílohy, odkaz ke stažení */
+.exp-opts .field:last-of-type { margin-bottom: 0; }
+.exp-size { margin-top: var(--sp-3); padding: var(--sp-3); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.45; border-left: 4px solid var(--c-ok); background: var(--c-ok-soft); color: var(--c-ink-2); }
+.exp-size b { color: var(--c-ink); }
+.exp-size.big { border-left-color: var(--c-warn-strong); background: var(--c-warn-soft); }
+.exp-size.too_big { border-left-color: var(--c-bad); background: var(--c-bad-soft); }
+.exp-size ul { margin: var(--sp-1) 0 0; padding-left: 1.2em; }
+.exp-link input { width: 100%; font-size: var(--fs-xs); margin: var(--sp-2) 0; }
+.exp-link .row { display: flex; gap: var(--sp-2); }
+.exp-link .row .btn { flex: 1 1 0; }
 #scr-export .note { display: flex; gap: var(--sp-2); align-items: flex-start; }
 #scr-export .note::before { --icon-size: 18px; margin-top: 1px; color: var(--c-accent); }
 .proto {
