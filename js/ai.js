@@ -447,6 +447,7 @@ ${TEMPLATE}`;
       for (const [k, rec] of Object.entries(parts || {})) {
         const o = rec && rec.usage && rec.usage.output_tokens;
         if (!o || rec.recorded) continue;
+        if (rec.model && !/^claude-/.test(rec.model)) continue;   // simulace a testy (model 'sim', 'simulace'…) nesmí kazit odhad ceny
         const sk = statKey(k.split(':')[0], cfg), s = st[sk] || { n: 0, sum: 0 };
         if (s.n >= 40) { s.sum *= 39 / 40; s.n = 39; }
         s.n++; s.sum += o; st[sk] = s; rec.recorded = true;
@@ -1540,6 +1541,9 @@ ${TEMPLATE}`;
   }
 
   async function testKey(cfg) {
+    // tvar klíče a připojení se ověří bez dotazu na server
+    if (!cfg.apiKey || !/^sk-ant-[\w-]{10,}$/.test(String(cfg.apiKey).trim())) return { ok: false, text: 'Klíč chybí nebo nemá správný tvar – začíná „sk-ant-“. Zkopírujte ho celý z console.anthropic.com.' };
+    if (isOffline()) return { ok: false, text: 'Telefon je bez internetu – klíč ověříte po připojení.' };
     const A = await loadSdk();
     const client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true });
     try {

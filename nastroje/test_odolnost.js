@@ -401,6 +401,19 @@
     online = false; Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
     ok('22 offline → bez spojení, nic se neposílá', (await pk({ apiKey: 'sk-ant-api03-xxxxxxxxxxxx' }, errC(new Error('nemělo se volat')))).kind === 'net');
     delete navigator.onLine;
+    const tk = await AI.testKey({ ...CFG, apiKey: 'abc' });
+    ok('22 „Ověřit klíč“ se špatným tvarem → odpověď bez dotazu na server', !tk.ok && /tvar/.test(tk.text), tk.text);
+
+    /* 23. naučené výstupní tokeny (odhad ceny) nekazí simulace ani testy */
+    {
+      const KEY = 'vykresy.outtok', bak = localStorage.getItem(KEY);
+      localStorage.removeItem(KEY);
+      AI.recordUsage({ 'all:0': { usage: { output_tokens: 1500 }, model: 'sim' }, 'all:1': { usage: { output_tokens: 1500 }, model: 'simulace' },
+        'all:2': { usage: { output_tokens: 9000 }, model: 'claude-opus-5-5' } }, CFG);
+      const st = JSON.parse(localStorage.getItem(KEY) || '{}'), v = Object.values(st)[0] || {};
+      ok('23 do odhadu ceny se počítají jen odpovědi skutečného modelu', v.n === 1 && v.sum === 9000, JSON.stringify(st));
+      if (bak === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, bak);
+    }
 
     /* 9. odhad a režimy */
     const eMax = AI.estimate(sheet, { ...CFG, depth: 'max' }), eChk = AI.estimate(sheet, CFG);

@@ -450,7 +450,7 @@ const App = (() => {
     const my = ++readSeq;
     op('cteni', settings.testMode ? 'čtení – testovací režim' : resume ? 'navázání rozpracovaného čtení' : 'čtení výkresu Claudem',
       settings.testMode ? { test: true } : { resume, model: cfg.model, effort: cfg.effort, tiles: cfg.tiles, depth: cfg.depth, cteni_id: st && st.id });
-    abortCtl = new AbortController();
+    abortCtl = new AbortController(); const myCtl = abortCtl;
     busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? (rs.assemble ? 'Skládám uložené části…' : 'Navazuji na rozpracované čtení…') : 'Claude čte výkres…', !settings.testMode);
     $('busyNote').hidden = settings.testMode;
     let wake = null, wentHidden = false;
@@ -482,7 +482,9 @@ const App = (() => {
           // každá zaplacená odpověď se uloží HNED (ještě před zpracováním); selže-li uložení, čtení se zastaví
           onRaw: async (k, rec) => { st.raw[k] = rec; st.updated = Date.now(); await saveProject({ strict: true }); },
           onBatch: async (phase, info) => { st.batch = st.batch || {}; if (info) st.batch[phase] = info; else delete st.batch[phase]; st.updated = Date.now(); await saveProject({ strict: true }); },
-          onPart: async (k, rec) => { st.parts[k] = rec; delete st.raw[k]; delete st.failed[k]; st.updated = Date.now(); await saveProject({ strict: true }); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id, ...(rec.truncated ? { useknuta: rec.truncated, prvku: rec.items } : {}) }); },
+          onPart: async (k, rec) => { st.parts[k] = rec; delete st.raw[k]; delete st.failed[k]; st.updated = Date.now(); await saveProject({ strict: true }); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id, ...(rec.truncated ? { useknuta: rec.truncated, prvku: rec.items } : {}) });
+            // [spolehlivost] část rozjetá před zrušením doběhla až po něm – je zaplacená a uložená, počty v UI se musí srovnat
+            if (abortCtl !== myCtl && project && project.read === st) { renderReview(); const r = readState(); if (r) toast(`Doběhla ještě část rozjetá před zrušením – uložena. Hotovo ${r.done} z ${r.total}.`, 5000); } },
           onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts, refusal: e && e.refusal ? true : undefined, truncated: e && e.truncated ? true : undefined }); },
           onEvent: (type, info) => {
             if (type === 'rate_limit') ErrLog.note('čtení', `limit API (${info.status || '?'}) u části ${info.key}: čekám ${info.wait_s} s, souběh ${info.was} → ${info.limit}`, { status: info.status, request_id: ErrLog.describe(info.error).request_id });

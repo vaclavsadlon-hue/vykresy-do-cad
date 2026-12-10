@@ -225,6 +225,16 @@
     ok('10 DXF po všech pádech: audit ezdxf bez chyb', chk.errors === 0 && ex.report.errors === 0, `${(ex.dxf.size / 1e3).toFixed(0)} kB, ${Object.values(chk.entities).reduce((a, b) => a + b, 0)} entit, chyb ${chk.errors}, oprav ${chk.fixes}`);
     const txt = ErrLog.text();
     ok('10 protokol chyb neobsahuje klíč', !/sk-ant-test-spolehlivost/.test(txt) && !/sk-ant-test-spolehlivost/.test(localStorage.getItem('vykresy.zachrana') || ''));
+
+    /* ---------- 11. zrušení: části rozjeté před zrušením doběhnou až po něm → uloží se a počty v UI sedí ---------- */
+    calls = []; let fired = false; closeDlg();
+    onCall = async (job, n) => { if (n === 3 && !fired) { fired = true; setTimeout(() => $('busyCancel').click(), 50); } await wait(600); };
+    await App._debug.readDrawing('new');
+    await wait(2000); onCall = null;
+    const rs11 = App._debug.readState(), p11 = await stored();
+    ok('11 zrušení: doběhlé zaplacené části uložené, tlačítko i toast ukazují skutečný počet',
+      rs11 && calls.length >= 3 && rs11.done === calls.length && nParts(p11) === calls.length && $('btnRead').textContent.includes(String(rs11.left)) && $('toast').textContent.includes(`${rs11.done} z ${rs11.total}`),
+      `volání ${calls.length}, uloženo ${nParts(p11)}, tlačítko „${$('btnRead').textContent.trim()}“, toast „${$('toast').textContent}“`);
     window.TEST_SPOL.projectId = pid;
   } catch (e) {
     ok('test doběhl bez výjimky', false, e.stack || e.message);
