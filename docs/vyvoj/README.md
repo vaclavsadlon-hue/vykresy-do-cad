@@ -33,6 +33,9 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [19](2026-12-09_19_knowhow-druhy.md) | 2026-12-10 | Know-how: druhy stavebních výkresů (`docs/knowhow/druhy-vykresu/`), doplnění pravidel, nové hladiny DXF – sloučeno a nasazeno | nasazeno |
 | [20](2026-12-09_20_knowhow-cteni.md) | 2026-12-10 | Znalostní báze pro čtení (`docs/knowhow/cteni/`), věcná kontrola v promptu (+829 tokenů), kontroly věrohodnosti v `kontrola.py` – sloučeno a nasazeno | nasazeno; změna schématu čtení zbývá |
 | [21](2026-12-09_21_export-velke.md) | 2026-12-10 | Export velkých projektů e-mailem: ZIP (DXF na ~20 %), volba obrázku, hlídání limitu schránky, části, odkaz ke stažení – sloučeno a nasazeno | nasazeno, čeká na test v telefonu |
+| [22](2026-12-09_22_sken-nejlepsi.md) | 2026-12-10 | Nejpřesnější sken: oprava zkreslení objektivu z okrajů listu (0,50 → 0,12 mm), kontrola kvality fotky s výzvou „Vyfotit znovu“, rešerše možností kamery – sloučeno a nasazeno | nasazeno |
+| [23](2026-12-09_23_autocad-kontrola.md) | 2026-12-10 | Kontrola DXF pro AutoCAD: netisknuté pomocné hladiny, bez dvojí kresby, rozvržení A3 1:100, metrické typy čar, čisté styly, bloky oken a dveří – sloučeno a nasazeno | nasazeno; snímky přímo z AutoCADu chybí |
+| [24](2026-12-09_24_historie-cteni.md) | 2026-12-10 | Historie čtení (verze, porovnání, obnova), sloučení více čtení, dočtení nejistých míst – sloučeno a nasazeno | nasazeno; ostré měření chybovosti čeká na klíč |
 
 Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
 Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).

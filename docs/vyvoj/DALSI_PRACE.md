@@ -19,7 +19,8 @@
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
 ## Rozpracované sessions (2026-12-10)
-Body uživatele, každý v samostatné session (zápisy 17–24): spolehlivost a hluboký test (17), jeden účet (18, sloučeno), know-how druhů výkresů (19, sloučeno), know-how čtení a prompt (20, sloučeno), export velkých souborů (21, sloučeno), nejlepší sken (22), kontrola v AutoCADu (23), historie a dvojité čtení (24). **Závěrečný test funkčnosti (bod 4) až po sloučení všech.**
+Body uživatele, každý v samostatné session (zápisy 17–24): spolehlivost a hluboký test (17), jeden účet (18, sloučeno), know-how druhů výkresů (19, sloučeno), know-how čtení a prompt (20, sloučeno), export velkých souborů (21, sloučeno), nejlepší sken (22, sloučeno), kontrola v AutoCADu (23, sloučeno), historie a dvojité čtení (24, sloučeno). **Závěrečný test funkčnosti (bod 4) až po sloučení všech** – zbývá jen spolehlivost (17).
+Při slučování 2026-12-10: `dxfout` nově maže prázdné pomocné hladiny (LEGACY_EMPTY) → `tests/test_pipeline.py` vypíná při vykreslení jen existující hladiny.
 Navazující etapa z 19/20: rozšíření schématu čtení (nové `drawing.type`, `views[]` s vlastním měřítkem, `not_to_scale`, nové `lines.kind` a šrafy, údaje oken) v `js/ai.js` + `reconstruct.py` + `dxfout.py` – až po sloučení `historie-cteni`.
 Čeká na uživatele: účet Resend + secrets `RESEND_API_KEY`, `OWNER_EMAIL`, `WEBHOOK_SECRET` a nasazení funkce `zadost-o-pristup` (postup v zápisu 18).
 
