@@ -19,7 +19,11 @@
 | Ověření skutečným voláním Claude | čeká na API klíč uživatele | — |
 
 ## Rozpracované sessions (2026-12-10)
-Body uživatele, každý v samostatné session (zápisy 17–24): spolehlivost a hluboký test (17), jeden účet (18, sloučeno), know-how druhů výkresů (19, sloučeno), know-how čtení a prompt (20, sloučeno), export velkých souborů (21, sloučeno), nejlepší sken (22, sloučeno), kontrola v AutoCADu (23, sloučeno), historie a dvojité čtení (24, sloučeno). **Závěrečný test funkčnosti (bod 4) až po sloučení všech** – zbývá jen spolehlivost (17).
+Body uživatele, každý v samostatné session (zápisy 17–24): spolehlivost a hluboký test (17), jeden účet (18, sloučeno), know-how druhů výkresů (19, sloučeno), know-how čtení a prompt (20, sloučeno), export velkých souborů (21, sloučeno), nejlepší sken (22, sloučeno), kontrola v AutoCADu (23, sloučeno), historie a dvojité čtení (24, sloučeno). **Závěrečný test funkčnosti (bod 4) až po sloučení všech** – vše sloučeno 2026-12-10 (spolehlivost: konflikt s historií v `readDrawing` vyřešen ručně, testy historie 32/32, spolehlivost 33/33, odolnost, úspory, run_all 6/6).
+
+## Zásadní zjištění 2026-12-10: výstup ze skutečného výkresu je nepoužitelný
+Uživatel otevřel v AutoCADu DXF ze skutečné fotky (`IMG_3255`, `tests/test_real.py` = **bez čtení Claudem**): obtažené tahy tužky, nakřivo, rukopis jako tisíce čar, 14 zdí z ~4000 entit. Všechny „6/6“ byly na syntetickém výkresu. Hlavní koncept (porozumění → čisté překreslení z kót) na skutečném výkresu nikdy neproběhl (chybí ostré čtení). Rozhodnutí: předělat výstup na **čisté překreslení podle porozumění** (session *ciste-prekresleni*, zápis 25); obtažená kresba nesmí do tisku.
+Nasazení main čeká na migraci `20261210_03_historie_cteni.sql` na ostrém Supabase (Run v SQL Editoru zablokovala kontrola oprávnění – spustí uživatel).
 Při slučování 2026-12-10: `dxfout` nově maže prázdné pomocné hladiny (LEGACY_EMPTY) → `tests/test_pipeline.py` vypíná při vykreslení jen existující hladiny.
 Navazující etapa z 19/20: rozšíření schématu čtení (nové `drawing.type`, `views[]` s vlastním měřítkem, `not_to_scale`, nové `lines.kind` a šrafy, údaje oken) v `js/ai.js` + `reconstruct.py` + `dxfout.py` – až po sloučení `historie-cteni`.
 Čeká na uživatele: účet Resend + secrets `RESEND_API_KEY`, `OWNER_EMAIL`, `WEBHOOK_SECRET` a nasazení funkce `zadost-o-pristup` (postup v zápisu 18).
