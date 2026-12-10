@@ -88,6 +88,17 @@ def _preview(img, max_side):
     return img
 
 
+def _straighten(img, dpi):
+    """dorovnání listu podle čar kresby (pootočení, zbytková perspektiva, tmavé okraje fotky) – zápis 25"""
+    _report("straighten", 0, 1, "Rovnám list podle čar výkresu…")
+    try:
+        r = scan.straighten(img, dpi)
+    except Exception as e:                       # dorovnání nesmí zablokovat skenování
+        return img, {"applied": False, "error": str(e)}
+    return r["image"], {"applied": r["applied"], "deg_before": round(r["deg_before"], 2), "deg_after": round(r["deg_after"], 2),
+                        "n_lines": r["n_lines"], "masked_pct": r["masked_pct"]}
+
+
 def _set_sheet(img, dpi, paper_mm, source):
     S["sheet"] = img
     S["dpi"] = float(dpi)
@@ -153,15 +164,18 @@ def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
         return ({"w": w, "h": h, "dpi": rec["dpi"], "native_dpi": rec["native_dpi"], "paper_mm": rec["paper_mm"], "lens_k1": rec["lens_k1"],
                  "grid": list(cm.shape), "content": cm.astype(np.uint8).ravel().tolist(), "prev_w": pw, "prev_h": ph,
                  "n_kp": len(tr.kp), "ms": int((time.time() - t0) * 1000)}, prev.tobytes())
-    info = _set_sheet(rec["image"], rec["dpi"], rec["paper_mm"], "foto")
+    img, st = _straighten(rec["image"], rec["dpi"])
+    info = _set_sheet(img, rec["dpi"], rec["paper_mm"], "foto")
+    info["straighten"] = st
     info["native_dpi"] = rec["native_dpi"]
     info["lens_k1"] = rec["lens_k1"]
     S.pop("photo", None)
     return info
 
 
-def c_set_sheet(_buf, w=0, h=0, dpi=300.0, paper_mm=None, encoded=False, source="import"):
-    """hotový list: šedotón w×h, nebo zakódovaný PNG/JPEG (encoded=True)"""
+def c_set_sheet(_buf, w=0, h=0, dpi=300.0, paper_mm=None, encoded=False, source="import", straighten=False):
+    """hotový list: šedotón w×h, nebo zakódovaný PNG/JPEG (encoded=True).
+    straighten=True jen u nového importu (fotka/sken) – uložený list projektu se už nerovná (souřadnice čtení by se posunuly)."""
     if encoded:
         img = cv2.imdecode(_np(_buf), cv2.IMREAD_GRAYSCALE)
         if img is None:
@@ -171,7 +185,13 @@ def c_set_sheet(_buf, w=0, h=0, dpi=300.0, paper_mm=None, encoded=False, source=
     hh, ww = img.shape
     if not paper_mm:
         paper_mm = [ww / dpi * 25.4, hh / dpi * 25.4]
-    return _set_sheet(img, dpi, paper_mm, source)
+    st = None
+    if straighten:
+        img, st = _straighten(img, dpi)
+    info = _set_sheet(img, dpi, paper_mm, source)
+    if st is not None:
+        info["straighten"] = st
+    return info
 
 
 def c_sheet_preview(max_side=1600, clean=False):
@@ -331,7 +351,9 @@ def c_composite(out_dpi=300.0, max_px=7000, source="pruchod"):
     t = time.time()
     comp = scan.composite(ref["image"], ref["dpi"], ref["paper_mm"], kfs, tr, out_dpi=out_dpi, max_px=int(max_px), progress=prog)
     used = sum(1 for r in comp["report"] if r.get("used"))
-    info = _set_sheet(comp["image"], comp["dpi"], ref["paper_mm"], source)
+    img, st = _straighten(comp["image"], comp["dpi"])
+    info = _set_sheet(img, comp["dpi"], ref["paper_mm"], source)
+    info["straighten"] = st
     info.update({"coverage": comp["coverage"], "used": used, "keyframes": n, "s": round(time.time() - t, 1),
                  "report": [{k: r.get(k) for k in ("index", "used", "reason", "method", "inliers", "ncc", "ms")} for r in comp["report"]]})
     S["kfs"] = []
@@ -385,7 +407,8 @@ def c_reconstruct(ai, options=None):
     rooms = [{"number": rm.get("number"), "name": rm.get("name"), "area_written": rm.get("area_written"),
               "area_calc": rm.get("area_calc"), "area_diff_pct": rm.get("area_diff_pct")} for rm in model["rooms"]]
     unexpl = [[round(v, 1) for v in (a[0], a[1], b[0], b[1])] for a, b in model.get("unexplained", [])]
-    return _clean({"warnings": warns, "stats": model["stats"], "scale_den": model["scale_den"], "mm_per_px": model["mm_per_px"],
+    return _clean({"warnings": warns, "uncertain": model.get("uncertain", []), "stats": model["stats"], "scale_den": model["scale_den"],
+                   "scale_real": model.get("scale_real"), "mm_per_px": model["mm_per_px"],
                    "sheet_mm": [model["sheet"]["w"], model["sheet"]["h"]], "dims": dims, "rooms": rooms,
                    "n_unexplained": len(unexpl), "s": round(time.time() - t, 2)})
 
@@ -419,12 +442,25 @@ def _protocol(name, rep, image_name=None):
         ac = rm.get("area_calc")
         L.append(f"  místnost {rm.get('number', '')} {rm.get('name', '')}: napsáno {rm.get('area_written')} m², vypočteno "
                  f"{'' if ac is None else round(ac, 2)} m²")
+    unc = m.get("uncertain") or []
+    if unc:
+        L += ["", "NEJISTÁ MÍSTA (výkres se nehádá – potvrzuje uživatel)"]
+        for u in unc:
+            L.append(f"  [{'potvrzeno' if u.get('confirmed') else 'NEPOTVRZENO'}] {u.get('text')}")
     L += ["", "CO ZKONTROLOVAT (hladina KONTROLA v DXF)"]
     for wn in m["warnings"]:
         mark = {"error": "!!", "warn": "! ", "info": "  "}.get(wn.get("level"), "  ")
         L.append(f" {mark} {wn.get('text')}")
-    L += ["", "Pozn.: Geometrie je přichycená na čáry ve skenu a řízená kótami."]
-    if image_name:
+    L += ["", "Pozn.: Výkres je čistě překreslený podle porozumění: zdi, otvory a osy pravoúhle podle napsaných kót (nejmenší čtverce),",
+          "      sken slouží jen k přiřazení a ověření. Čáry ze skenu jsou jen ve vypnuté hladině PODKLAD (netiskne se)."]
+    att = rep.get("attach")
+    if image_name and att:
+        scr = image_name.rsplit(".", 1)[0] + "_pripojit.scr"
+        L += [f"Sken ({image_name}) není přímo v DXF – rastr v DXF vyvolává v AutoCADu hlášku o chybějící aplikaci ISM.",
+              f"Připojení skenu přesně pod výkres: uložte {image_name} a {scr} do složky s DXF a přetáhněte {scr} do okna AutoCADu",
+              f"(nebo příkaz SCRIPT). Ručně: PŘIPOJIT/IMAGEATTACH → {image_name}, bod vložení {att['insert'][0]:.1f},{att['insert'][1]:.1f},",
+              f"měřítko {att['width']:.1f}, natočení 0, hladina SKEN (netiskne se)."]
+    elif image_name:
         L += [f"Sken je v DXF jako podklad (hladina SKEN) – soubor {image_name} musí ležet ve stejné složce jako DXF."]
     else:
         L += ["Sken není přiložený (export bez obrázku) – hladina SKEN je prázdná."]
@@ -461,6 +497,9 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     H, W = sheet.shape
     _report("export", 0, 3, "Připravuji obrázek skenu…")
     clean = normalize(sheet, S["dpi"])
+    sq = dxfout.square_size(S["model"], (W, H))         # čtvercové pixely – AutoCAD připojuje rastr jedním měřítkem
+    if sq[1] != H:
+        clean = cv2.resize(clean, sq, interpolation=cv2.INTER_AREA if sq[1] < H else cv2.INTER_LINEAR)
     # rozpočet pro obrázek: zbytek limitu po DXF (zabaleném, ~18 % původní velikosti) a protokolu
     est_dxf = S.get("_dxf_len") or 600_000
     other = (est_dxf if pack == "files" else est_dxf // 5) + 5_000
@@ -474,20 +513,22 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     S["_dxf_len"] = len(dxf_b)
     proto = _protocol(name, rep, img_name)
     txt_b = proto.encode("utf-8")
-    files = [(f"{name}.dxf", "application/dxf", dxf_b)]
+    files = [("dxf", f"{name}.dxf", "application/dxf", dxf_b)]
     if img:
-        files.append((img_name, img["mime"], img_b))
-    files.append((f"{name}_protokol.txt", "text/plain", txt_b))
-    total_files = sum(len(f[2]) for f in files)
+        files.append(("img", img_name, img["mime"], img_b))
+        if rep.get("attach"):
+            files.append(("scr", f"{name}_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
+    files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
+    total_files = sum(len(f[3]) for f in files)
     zip_b = None
     if pack == "zip" or (pack == "auto" and total_files > budget):
         _report("export", 2, 3, "Balím ZIP…")
-        zip_b = balik.make_zip([(n, b) for n, _, b in files])
-    shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else files
+        zip_b = balik.make_zip([(n, b) for _, n, _, b in files])
+    shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else [f[1:] for f in files]
     sizes = [len(b) for _, _, b in shared]
     total = sum(sizes)
     out, meta, off = [], [], 0
-    for role, (n, mime, b) in zip(["dxf", "img", "txt"] if img else ["dxf", "txt"], files):
+    for role, n, mime, b in files:
         meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
         out.append(b)
         off += len(b)
@@ -502,6 +543,48 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
         "limits": {"safe": balik.SAFE_B, "max": balik.MAX_B},
     }
     return _clean(res), b"".join(out)
+
+
+def c_export_podklad(name="vykres", image="auto", quality=85):
+    """
+    Bez čtení Claudem: PODKLAD K PŘEKRESLENÍ (ne hotový výkres) – čáry ze skenu v hladině PODKLAD, sken jako obrázek,
+    zřetelné označení. Rozměry nejsou podle kót (měřítko neznámé → 1:100 jen orientačně). Zápis 25.
+    """
+    from . import balik, dxfout
+
+    sheet = _need_sheet()
+    lw = _linework()
+    H, W = sheet.shape
+    clean = normalize(sheet, S["dpi"])
+    img_b, img = balik.choose_image(clean, S["dpi"], image, budget_b=balik.SAFE_B - 400_000, quality=quality)
+    del clean
+    img_name = f"{name}_podklad_sken.{img['ext']}" if img else None
+    S_ = 100.0
+    sheet_mm = (S["paper_mm"][0] * S_, S["paper_mm"][1] * S_)
+    segs = [(s["x1"], s["y1"], s["x2"], s["y2"]) for s in lw.segments()]
+    text, rep = dxfout.export_podklad(sheet_mm, (W, H), segs, img_name, (img["w"], img["h"]) if img else None, S_)
+    dxf_b = text.encode("utf-8")
+    files = [("dxf", f"{name}_PODKLAD.dxf", "application/dxf", dxf_b)]
+    if img:
+        files.append(("img", img_name, img["mime"], img_b))
+        if rep.get("attach"):
+            files.append(("scr", f"{name}_podklad_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
+    out, meta, off = [], [], 0
+    for role, n, mime, b in files:
+        meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
+        out.append(b)
+        off += len(b)
+    return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
+
+
+def c_model_json(underlay=False):
+    """model výkresu jako samostatný JSON (docs/model-vykresu.md) – pro kreslení jinde než v DXF (AutoCAD → DWG)"""
+    from . import model as mdl
+
+    if not S.get("model"):
+        raise ValueError("Nejdřív spusťte rekonstrukci.")
+    text = mdl.dumps(S["model"], underlay=bool(underlay))
+    return {"chars": len(text), "format": mdl.FORMAT, "version": mdl.VERSION}, text.encode("utf-8")
 
 
 def c_check_dxf(_buf):

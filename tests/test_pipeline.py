@@ -116,6 +116,13 @@ def run(src="foto", sigma=0.3, seed=1, verbose=True, render=True, write_dxf=True
         for e in doc.modelspace():
             cnt[e.dxftype()] = cnt.get(e.dxftype(), 0) + 1
         log(f"[8] znovu načteno: verze {doc.dxfversion}, chyby auditu {len(aud.errors)}, entity {cnt}")
+        import cistota  # noqa: E402
+        ev["cistota"] = cistota.cleanliness(path, model)
+        ev["cistota_ok"] = cistota.ok(ev["cistota"])
+        c = ev["cistota"]
+        log(f"[8a] čistota: ze skenu v tisku {c['sken_v_tisku']}, nepravoúhlé hrany zdí {c['zdi_nepravouhle']}/{c['zdi_hran']}, "
+            f"DIMENSION {c['koty_dim']}/{c['koty_model']} (≠ napsané {c['koty_nesedi']}), asociativní šrafy {c['hatch_asoc']}/{c['hatch_zdi']}, "
+            f"tiskne se {c['tisk_entit']} entit")
         if vector:
             t = time.time()
             vm = vector_metrics.measure(path, lw.ink, classify.Mapper(r), dpi, out_prefix=os.path.join(OUT, f"srovnani_{src}") if render else None, sheet=sheet)
@@ -168,9 +175,9 @@ def run(src="foto", sigma=0.3, seed=1, verbose=True, render=True, write_dxf=True
                 f"osy spárované {ev['axes_paired']} (odchylka od středu zdi max {ev['axis_dev_max'] or 0:.3f} mm), nezařazeno {ev['nezarazeno']}")
         if render:
             from ezdxf.addons.drawing import matplotlib as ezmpl  # noqa: E402
-            for lay in ("SKEN", "PODKLAD_CARY", "PODKLAD_NEZARAZENO", "MISTNOSTI_OBRYS"):
-                if lay in doc.layers:          # prázdné pomocné hladiny dxfout maže (LEGACY_EMPTY)
-                    doc.layers.get(lay).off()
+            for lay in doc.layers:             # vykreslit jako tisk: jen tisknuté hladiny
+                if lay.dxf.plot == 0:
+                    lay.off()
             ezmpl.qsave(doc.modelspace(), os.path.join(OUT, "vystup_render.png"), bg="#FFFFFF", dpi=170, size_inches=(16, 11.3))
             log(f"[9] vykresleno: {os.path.join(OUT, 'vystup_render.png')}  (celkem {time.time() - t0:.1f}s)")
     return ev, model, r

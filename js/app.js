@@ -5,7 +5,7 @@ const App = (() => {
   const $ = (id) => document.getElementById(id);
   // výchozí čtení: 1 průchod + kontrola úplnosti (A3 = 25 částí); nejdetailnější (49 částí) trvá na telefonu desítky minut
   // saving: safe = prázdné výřezy se neposílají (výchozí) | off = posílat vše | eco = + úsporný výstup; batch: dávkové čtení (−50 %, do 24 h)
-  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', saving: 'safe', batch: '0', paper: 'A3', testMode: false, vector: 'auto', settingsVer: 2 };
+  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', saving: 'safe', batch: '0', paper: 'A3', testMode: false, vector: 'off', settingsVer: 3 };
   /** nastavení čtení → cfg pro AI (úsporný výstup, dávka) */
   const readCfg = (s) => ({ ...s, maxImage: 2400, output: s.saving === 'eco' ? 'compact' : 'full', batch: s.batch === '1' });
   let settings = { ...DEF };
@@ -39,6 +39,9 @@ const App = (() => {
       if (saved.depth === 'max') { settings.depth = DEF.depth; settingsMigrated = true; }
       settings.settingsVer = DEF.settingsVer;
       saveSettings();
+    }
+    if ((saved.settingsVer || 0) < 3) {        // zápis 25: obtažená kresba je jen podklad → výchozí bez vektorizace
+      settings.vector = 'off'; settings.settingsVer = DEF.settingsVer; saveSettings();
     }
   }
   let settingsMigrated = false;
@@ -542,7 +545,7 @@ const App = (() => {
     try {
       project.ai = r.result; project.usage = r.usage;
       if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); AI.recordUsage(st.parts, st.cfg); }
-      project.result = null;
+      project.result = null; project.uncAck = false;
       cloud(C => C.saveRead(project, r, { test: settings.testMode }));
       // historie: čtení jako nová verze; dočtení / druhé čtení se rovnou sloučí (project.ai = sloučený výsledek)
       hv = hist ? await hist.afterRead(project, r, { test: settings.testMode, cfg: settings.testMode ? cfg : (st && st.cfg) || cfg }) : null;
@@ -590,8 +593,7 @@ const App = (() => {
     sheetGen = PY.generation;
   }
 
-  const LOWMEM_WARN = 'Úsporný režim: celá kresba se kvůli paměti telefonu NEpřevedla na vektory (v DXF jsou zdi, otvory, kóty, texty a šrafy ze čtení a sken jako podklad). Plnou vektorizaci spusťte na počítači nebo v Nastavení → Vektorizace.';
-  const VECTOR_OFF_NOTE = 'Vektorizace celé kresby je vypnutá v Nastavení – v DXF jsou zdi, otvory, kóty, texty a šrafy ze čtení a sken jako podklad. Zapnete ji v Nastavení → Vektorizace.';
+  const LOWMEM_WARN = 'Úsporný režim: obtažení celé kresby do podkladu se kvůli paměti telefonu vynechalo. Čistý výkres (zdi, otvory, kóty, osy, texty, šrafy) je úplný, v hladině PODKLAD jsou jen čáry ze skenu.';
   async function reconstruct(save = true) {
     await ensureSheet();
     busy('Přichytávám na čáry a počítám z kót…');
@@ -610,8 +612,7 @@ const App = (() => {
         res = await PY.call('reconstruct', { ai: project.ai, options: { vectorize: false } });
       }
     } finally { ErrLog.end(); }
-    if (project.lowMem) res.warnings.unshift({ level: 'warn', text: LOWMEM_WARN });
-    else if (!full) res.warnings.unshift({ level: 'info', text: VECTOR_OFF_NOTE });
+    if (project.lowMem && settings.vector !== 'off') res.warnings.unshift({ level: 'info', text: LOWMEM_WARN });
     project.result = res;
     if (save) {
       cloud(C => C.saveResult(project, res));
@@ -628,7 +629,7 @@ const App = (() => {
   /** historie: použít jiná data výkresu (obnova verze, sloučení) – přepočet a uložení */
   async function applyAi(ai, msg) {
     if (!project) return;
-    project.ai = ai; project.result = null; lastExport = null;
+    project.ai = ai; project.result = null; project.uncAck = false; lastExport = null;
     await saveProject();
     try { await reconstruct(true); idle(); renderReview(); if (msg) toast(msg, 6000); }
     catch (e) { idle(); renderReview(); error(e, 'rekonstrukce', 'Data verze jsou uložená, ale výpočet modelu selhal – zkuste „Přepočítat“'); }
@@ -661,6 +662,23 @@ const App = (() => {
     }
     $('readInfo').textContent = info.join(' · ');
     if (hist) hist.render(project);
+
+    // nejistá místa k potvrzení (zápis 25) – nehádá se, uživatel potvrdí nebo opraví před exportem
+    const lu = $('listUnc'); lu.innerHTML = '';
+    const unc = res && res.uncertain ? res.uncertain : [];
+    const left = unc.filter(u => !u.confirmed).length;
+    $('cntUnc').textContent = left || '';
+    if (!unc.length) lu.innerHTML = `<li class="muted">${res ? 'Nic nejistého – výkres je podle kót jednoznačný.' : 'Po přečtení výkresu se tu objeví místa, která nejdou určit jistě.'}</li>`;
+    unc.forEach((u) => {
+      const li = document.createElement('li');
+      li.className = 'warn unc lvl-' + (u.confirmed ? 'ok' : u.level) + (u.x != null ? ' clickable' : '');
+      li.innerHTML = `<span class="num">${u.confirmed ? '✓' : '?'}</span><span class="t">${esc(u.text)}</span>` +
+        (u.confirmed ? '<span class="small muted">potvrzeno</span>' : '<button class="btn small ok">Potvrdit</button>');
+      if (u.x != null) li.querySelector('.t').addEventListener('click', () => Review.zoomTo(u.x, u.y, 40));
+      const b = li.querySelector('button.ok');
+      if (b) b.addEventListener('click', (e) => { e.stopPropagation(); confirmUnc(u); });
+      lu.appendChild(li);
+    });
 
     // upozornění
     const lw = $('listWarn'); lw.innerHTML = '';
@@ -734,6 +752,20 @@ const App = (() => {
     });
     if (!rooms.length) lr.innerHTML = '<p class="muted">Žádné místnosti.</p>';
   }
+  /** potvrzení nejistého místa: klíč se uloží do dat čtení (ai.confirmed), přepočet ho zachová */
+  function confirmUnc(u) {
+    if (!project || !project.ai) return;
+    const c = project.ai.confirmed || (project.ai.confirmed = []);
+    if (!c.includes(u.key)) c.push(u.key);
+    u.confirmed = true;
+    op('potvrzeni', `potvrzeno: ${u.text}`, { klic: u.key, druh: u.kind });
+    lastExport = null;
+    saveProject();
+    renderReview();
+  }
+  const uncLeft = () => (project && project.result && project.result.uncertain ? project.result.uncertain.filter(u => !u.confirmed).length : 0);
+  /** export čeká na potvrzení nejistých míst, dokud je uživatel nepotvrdí nebo nezvolí „Exportovat i tak“ */
+  const uncGate = () => uncLeft() > 0 && !(project && project.uncAck);
   const rankDim = (d) => (d.value_mm == null && !/\d/.test(d.value_text || '')) || d.confidence === 'low' ? 1 : 0;
 
   /* ---------------- export ---------------- */
@@ -764,10 +796,10 @@ const App = (() => {
     let r;
     try { r = await exportPackage(name, opts); } finally { idle(); }
     const { ex, files } = r;
-    const all = [files.dxf, files.img, files.txt, files.zip].filter(Boolean);
+    const all = [files.dxf, files.img, files.scr, files.txt, files.zip].filter(Boolean);
     lastExport = {
       name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
-      dxf: files.dxf, png: files.img || null, txt: files.txt, zip: files.zip || null,
+      dxf: files.dxf, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
       share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
     if (!onlyOpts) {
@@ -783,7 +815,11 @@ const App = (() => {
 
   function renderExport() {
     const has = !!(project && project.result);
-    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has;
+    const gate = has && uncGate();
+    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has || gate;
+    $('expUnc').hidden = !gate;
+    if (gate) $('expUncText').innerHTML = `<b>${uncLeft()} ${uncLeft() === 1 ? 'místo není' : uncLeft() < 5 ? 'místa nejsou' : 'míst není'} potvrzeno.</b> Výkres se kreslí načisto podle kót – co nejde určit jistě (rozpor v kótách, nečitelné číslo, zeď bez kóty, měřítko), je potřeba potvrdit nebo opravit, jinak bude v DXF chyba.`;
+    $('btnPodklad').hidden = !(project && !project.result);
     if (lastExport && !lastExport.png && exportFresh()) $('btnDlPng').disabled = true;
     $('btnBackup').disabled = !project;
     $('expOpts').hidden = !has;
@@ -862,6 +898,7 @@ const App = (() => {
    */
   async function share() {
     if (!project || !project.result) { error(new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).')); return; }
+    if (uncGate()) { renderExport(); toast('Nejdřív potvrďte nejistá místa (Kontrola → K potvrzení), nebo zvolte „Exportovat i tak“.', 6000); return; }
     if (!exportFresh()) {
       await (prepareExport() || Promise.resolve());
       if (exportFresh()) toast('Soubory jsou připravené – klepněte znovu na „Sdílet / odeslat“.', 6000);
@@ -916,12 +953,30 @@ const App = (() => {
     return ex.zipExtra;
   }
   async function dl(kind) {
+    if (uncGate()) { renderExport(); toast('Nejdřív potvrďte nejistá místa (Kontrola → K potvrzení), nebo zvolte „Exportovat i tak“.', 6000); return; }
     try {
       const ex = await buildExport();
       const f = kind === 'zip' ? await zipOf(ex) : ex[kind];
       if (!f) { toast('Export je bez obrázku skenu (Obrázek skenu → jiná volba).'); return; }
       Img.download(f, f.name);
+      if (kind === 'png' && ex.scr) Img.download(ex.scr, ex.scr.name);   // skript, který sken v AutoCADu připojí přesně pod výkres
       op('stazeni', 'staženo ' + f.name, { druh: kind, velikost: f.size });
+    } catch (e) { error(e, 'export'); }
+  }
+
+  /** bez čtení Claudem: jen podklad k překreslení (čáry ze skenu + sken), zřetelně označený – NE hotový výkres */
+  async function podklad() {
+    if (!project) return;
+    if (!confirm('Výkres není přečtený, takže nejde vytvořit čistý výkres podle kót.\n\nStáhnout jen PODKLAD K PŘEKRESLENÍ (čáry ze skenu a obrázek, rozměry nejsou podle kót)?')) return;
+    try {
+      await ensureSheet();
+      busy('Připravuji podklad k překreslení…');
+      let ex;
+      try { ex = await PY.call('export_podklad', { name: safeName(project.name) }); } finally { idle(); }
+      const bin = ex._bin;
+      for (const f of ex.files) Img.download(new File([bin.subarray(f.offset, f.offset + f.size)], f.name, { type: f.type }), f.name);
+      op('podklad', `podklad k překreslení (bez čtení): ${ex.report.podklad} čar`, { report: ex.report });
+      toast('Staženo: PODKLAD k překreslení (není hotový výkres).', 6000);
     } catch (e) { error(e, 'export'); }
   }
 
@@ -1263,6 +1318,9 @@ const App = (() => {
     $('btnLinkCopy').addEventListener('click', copyLink);
     $('btnDlTxt').addEventListener('click', () => dl('txt'));
     $('btnBackup').addEventListener('click', backup);
+    $('btnPodklad').addEventListener('click', podklad);
+    $('btnUncGo').addEventListener('click', () => { show('review'); const b = document.querySelector('#revTabs button[data-tab="unc"]'); if (b) b.click(); });
+    $('btnUncAck').addEventListener('click', () => { if (!project) return; project.uncAck = true; op('potvrzeni', `export bez potvrzení ${uncLeft()} nejistých míst`, {}); saveProject(); renderExport(); prepareExport(); });
 
     // nastavení
     const bindSet = (id, key, prop = 'value') => {

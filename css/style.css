@@ -614,6 +614,17 @@ body.fullscreen main { padding: 0; max-width: none; }
 }
 .warn.lvl-warn .num { background: var(--c-warn-strong); color: #1d1300; }
 .warn.lvl-error .num { background: var(--c-bad); }
+#listUnc > li.warn {
+  display: flex; gap: var(--sp-3); align-items: center; padding: 10px 12px;
+  background: var(--c-surface); border: 1px solid var(--c-line); border-left: 4px solid var(--c-warn-strong); border-radius: var(--r-md);
+}
+#listUnc > li.lvl-info { border-left-color: var(--c-info); }
+#listUnc > li.lvl-ok { border-left-color: var(--c-ok, #2e7d32); opacity: .75; }
+#listUnc > li .t { flex: 1; }
+#listUnc > li.clickable .t { cursor: pointer; }
+.warn.lvl-ok .num { background: var(--c-ok, #2e7d32); }
+.unc-help { margin: 0 0 var(--sp-2); }
+.exp-unc { border-left: 4px solid var(--c-warn-strong); }
 .item {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px;
   background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-md);

@@ -1247,3 +1247,130 @@ def composite(reference_gray: np.ndarray, ref_dpi: float, paper_mm, keyframes: l
     coverage = float((best_w > 13).mean())
     return {"image": out, "dpi": float(out_dpi), "paper_mm": list(paper_mm), "coverage": coverage, "report": report,
             "detail_mask": (best_w > 13)}
+
+
+# ---------------------------------------------------------------- dorovnání listu podle čar kresby (zápis 25)
+def _long_lines(gray: np.ndarray, dpi: float, work_px: int = 1800):
+    """dlouhé přímé čáry kresby (Hough na zmenšeném obraze) → [(x1, y1, x2, y2, délka)] v px listu"""
+    from .linework import binarize, normalize
+    H, W = gray.shape
+    f = min(1.0, work_px / max(H, W))
+    small = cv2.resize(gray, (max(1, int(W * f)), max(1, int(H * f))), interpolation=cv2.INTER_AREA) if f < 1 else gray
+    ink = binarize(normalize(small, dpi * f), dpi * f) * 255
+    min_len = int(40 / 25.4 * dpi * f)                      # aspoň 4 cm papíru
+    L = cv2.HoughLinesP(ink.astype(np.uint8), 1, np.pi / 1800, max(50, min_len // 2), minLineLength=min_len,
+                        maxLineGap=max(2, int(0.8 / 25.4 * dpi * f)))
+    if L is None:
+        return []
+    return [(x1 / f, y1 / f, x2 / f, y2 / f, math.hypot(x2 - x1, y2 - y1) / f) for x1, y1, x2, y2 in L[:, 0]]
+
+
+def straighten(gray: np.ndarray, dpi: float, max_deg: float = 6.0, min_deg: float = 0.08) -> dict:
+    """
+    Dorovná list tak, aby vodorovné a svislé čáry kresby byly přesně vodorovné a svislé.
+    Řeší pootočení i zbytkovou perspektivu (list vyfocený jen zčásti – rohy odhadnuté, zápis 25).
+    Homografie blízká identitě se najde nejmenšími čtverci: odchylky směru všech dlouhých čar
+    od vodorovné/svislé. Plocha mimo papír (stůl, černý okraj fotky) se vybělí.
+    Vrací {"image", "H" (3×3, původní px → nové px), "deg_before", "deg_after", "n_lines", "applied", "masked_pct"}.
+    """
+    H_, W_ = gray.shape
+    lines = _long_lines(gray, dpi)
+    fam = []
+    for x1, y1, x2, y2, L in lines:
+        a = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180
+        if a < max_deg or a > 180 - max_deg:
+            fam.append((x1, y1, x2, y2, L, 0))
+        elif abs(a - 90) < max_deg:
+            fam.append((x1, y1, x2, y2, L, 1))
+    out = {"image": gray, "H": np.eye(3).tolist(), "deg_before": 0.0, "deg_after": 0.0, "n_lines": len(fam), "applied": False, "masked_pct": 0.0}
+    if len(fam) < 6 or len({f[5] for f in fam}) < 2:
+        return out
+    F = np.array(fam, np.float64)
+    c = np.array([W_ / 2.0, H_ / 2.0])
+    s = max(W_, H_) / 2.0
+    P1 = (F[:, 0:2] - c) / s
+    P2 = (F[:, 2:4] - c) / s
+    wts = np.sqrt(F[:, 4] / F[:, 4].max())
+    isv = F[:, 5] == 1
+
+    def Hm(p):
+        a, b, g, h = p
+        return np.array([[1.0, a, 0.0], [b, 1.0, 0.0], [g, h, 1.0]])
+
+    def warp(Hh, P):
+        q = np.c_[P, np.ones(len(P))] @ Hh.T
+        return q[:, :2] / q[:, 2:3]
+
+    def resid(p):
+        Hh = Hm(p)
+        A, B = warp(Hh, P1), warp(Hh, P2)
+        d = B - A
+        n = np.hypot(d[:, 0], d[:, 1]) + 1e-12
+        r = np.where(isv, d[:, 0] / n, d[:, 1] / n)        # sinus odchylky od svislé / vodorovné
+        return r
+
+    def deg_of(r):
+        return float(np.degrees(np.arcsin(np.clip(np.percentile(np.abs(r), 90), 0, 1))))
+
+    p = np.zeros(4)
+    r0 = resid(p)
+    out["deg_before"] = deg_of(r0)
+    if out["deg_before"] < min_deg:
+        out["deg_after"] = out["deg_before"]
+        return out
+    keep = np.ones(len(F), bool)
+    for it in range(25):                       # Gauss–Newton s robustním vyřazením odlehlých čar (šrafy pod úhlem ~0°)
+        r = resid(p)
+        J = np.empty((len(F), 4))
+        for k in range(4):
+            dp = np.zeros(4)
+            dp[k] = 1e-6
+            J[:, k] = (resid(p + dp) - r) / 1e-6
+        Wk = wts * keep
+        step, *_ = np.linalg.lstsq(J * Wk[:, None], -r * Wk, rcond=None)
+        p = p + step
+        if it in (4, 9, 14):
+            rr = np.abs(resid(p))
+            thr = max(np.radians(0.25), 3.0 * float(np.median(rr[keep])))
+            keep = rr < thr
+        if np.abs(step).max() < 1e-9:
+            break
+    out["deg_after"] = deg_of(resid(p)[keep])
+    # homografie v px: T⁻¹ · Hm · T, posunutá tak, aby střed listu zůstal na místě
+    T = np.array([[1 / s, 0, -c[0] / s], [0, 1 / s, -c[1] / s], [0, 0, 1.0]])
+    Hp = np.linalg.inv(T) @ Hm(p) @ T
+    cc = Hp @ np.array([c[0], c[1], 1.0])
+    cc = cc[:2] / cc[2]
+    Hp = np.array([[1, 0, c[0] - cc[0]], [0, 1, c[1] - cc[1]], [0, 0, 1.0]]) @ Hp
+    paper = float(np.percentile(gray, 90))
+    img = cv2.warpPerspective(gray, Hp, (W_, H_), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=paper)
+    img, frac = whiten_outside(img, dpi, paper)
+    out.update(image=img, H=Hp.tolist(), applied=True, masked_pct=round(frac * 100, 2))
+    return out
+
+
+def whiten_outside(gray: np.ndarray, dpi: float, paper: float | None = None):
+    """tmavé plochy mimo papír (stůl, černý okraj fotky), které se dotýkají okraje obrázku → barva papíru"""
+    H, W = gray.shape
+    if paper is None:
+        paper = float(np.percentile(gray, 90))
+    f = min(1.0, 600 / max(H, W))
+    sm = cv2.resize(gray, (max(1, int(W * f)), max(1, int(H * f))), interpolation=cv2.INTER_AREA)
+    k = max(3, int(4 / 25.4 * dpi * f) | 1)                 # vyhlazení ~4 mm: čáry kresby zmizí, plochy zůstanou
+    sm = cv2.blur(sm, (k, k))
+    dark = (sm < 0.72 * paper).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=4)
+    h, w = dark.shape
+    mask = np.zeros_like(dark)
+    for i in range(1, n):
+        x, y, ww, hh, area = st[i]
+        touches = x == 0 or y == 0 or x + ww >= w or y + hh >= h
+        if touches and area >= 0.002 * h * w:
+            mask[lab == i] = 1
+    if not mask.any():
+        return gray, 0.0
+    mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+    big = cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST).astype(bool)
+    out = gray.copy()
+    out[big] = int(paper)
+    return out, float(big.mean())

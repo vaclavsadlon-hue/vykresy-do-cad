@@ -1,8 +1,8 @@
 /* Web Worker: Pyodide + Python jádro (py/vykresy). Těžké výpočty mimo UI vlákno. */
 'use strict';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.28.3/full/';
-const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'balik.py', 'api.py'];
-const PY_VERSION = '2026-12-10-lwdisplay';   // zvýšit při změně .py (obchází cache)
+const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'balik.py', 'model.py', 'api.py'];
+const PY_VERSION = '2026-12-10-bez-rastru';   // zvýšit při změně .py (obchází cache)
 
 let pyodide = null, api = null, ezdxfReady = null;
 
