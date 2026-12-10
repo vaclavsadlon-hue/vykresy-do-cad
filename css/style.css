@@ -726,3 +726,14 @@ body.fullscreen .toast { bottom: calc(var(--safe-b) + 150px); }
   .spinner { animation: spin 1.6s linear infinite !important; }   /* točení je informace o běhu – zpomalené, ne vypnuté */
   .flash.on { animation: none !important; }
 }
+
+/* ---------- historie: panel Verze (js/historie.js) ---------- */
+.verze-akce { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.verze-v { align-items: flex-start; }
+.verze-v.on { border-color: var(--c-ok); box-shadow: inset 3px 0 0 var(--c-ok); }
+.verze-v .sel { flex: 0 0 auto; width: 22px; height: 22px; min-height: 0; margin-top: 3px; }
+.verze-v .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.verze-v .meta .tag { margin: 2px 4px 0 0; }
+#verzeDiff h4 { margin: var(--sp-4) 0 var(--sp-2); }
+#verzeDiff ul { margin: var(--sp-1) 0 var(--sp-3); padding-left: 1.2em; }
+#verzeDiff summary { cursor: pointer; padding: var(--sp-1) 0; }
