@@ -453,7 +453,14 @@ def _protocol(name, rep, image_name=None):
         L.append(f" {mark} {wn.get('text')}")
     L += ["", "Pozn.: Výkres je čistě překreslený podle porozumění: zdi, otvory a osy pravoúhle podle napsaných kót (nejmenší čtverce),",
           "      sken slouží jen k přiřazení a ověření. Čáry ze skenu jsou jen ve vypnuté hladině PODKLAD (netiskne se)."]
-    if image_name:
+    att = rep.get("attach")
+    if image_name and att:
+        scr = image_name.rsplit(".", 1)[0] + "_pripojit.scr"
+        L += [f"Sken ({image_name}) není přímo v DXF – rastr v DXF vyvolává v AutoCADu hlášku o chybějící aplikaci ISM.",
+              f"Připojení skenu přesně pod výkres: uložte {image_name} a {scr} do složky s DXF a přetáhněte {scr} do okna AutoCADu",
+              f"(nebo příkaz SCRIPT). Ručně: PŘIPOJIT/IMAGEATTACH → {image_name}, bod vložení {att['insert'][0]:.1f},{att['insert'][1]:.1f},",
+              f"měřítko {att['width']:.1f}, natočení 0, hladina SKEN (netiskne se)."]
+    elif image_name:
         L += [f"Sken je v DXF jako podklad (hladina SKEN) – soubor {image_name} musí ležet ve stejné složce jako DXF."]
     else:
         L += ["Sken není přiložený (export bez obrázku) – hladina SKEN je prázdná."]
@@ -490,6 +497,9 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     H, W = sheet.shape
     _report("export", 0, 3, "Připravuji obrázek skenu…")
     clean = normalize(sheet, S["dpi"])
+    sq = dxfout.square_size(S["model"], (W, H))         # čtvercové pixely – AutoCAD připojuje rastr jedním měřítkem
+    if sq[1] != H:
+        clean = cv2.resize(clean, sq, interpolation=cv2.INTER_AREA if sq[1] < H else cv2.INTER_LINEAR)
     # rozpočet pro obrázek: zbytek limitu po DXF (zabaleném, ~18 % původní velikosti) a protokolu
     est_dxf = S.get("_dxf_len") or 600_000
     other = (est_dxf if pack == "files" else est_dxf // 5) + 5_000
@@ -503,20 +513,22 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     S["_dxf_len"] = len(dxf_b)
     proto = _protocol(name, rep, img_name)
     txt_b = proto.encode("utf-8")
-    files = [(f"{name}.dxf", "application/dxf", dxf_b)]
+    files = [("dxf", f"{name}.dxf", "application/dxf", dxf_b)]
     if img:
-        files.append((img_name, img["mime"], img_b))
-    files.append((f"{name}_protokol.txt", "text/plain", txt_b))
-    total_files = sum(len(f[2]) for f in files)
+        files.append(("img", img_name, img["mime"], img_b))
+        if rep.get("attach"):
+            files.append(("scr", f"{name}_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
+    files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
+    total_files = sum(len(f[3]) for f in files)
     zip_b = None
     if pack == "zip" or (pack == "auto" and total_files > budget):
         _report("export", 2, 3, "Balím ZIP…")
-        zip_b = balik.make_zip([(n, b) for n, _, b in files])
-    shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else files
+        zip_b = balik.make_zip([(n, b) for _, n, _, b in files])
+    shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else [f[1:] for f in files]
     sizes = [len(b) for _, _, b in shared]
     total = sum(sizes)
     out, meta, off = [], [], 0
-    for role, (n, mime, b) in zip(["dxf", "img", "txt"] if img else ["dxf", "txt"], files):
+    for role, n, mime, b in files:
         meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
         out.append(b)
         off += len(b)
@@ -552,15 +564,17 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     segs = [(s["x1"], s["y1"], s["x2"], s["y2"]) for s in lw.segments()]
     text, rep = dxfout.export_podklad(sheet_mm, (W, H), segs, img_name, (img["w"], img["h"]) if img else None, S_)
     dxf_b = text.encode("utf-8")
-    files = [(f"{name}_PODKLAD.dxf", "application/dxf", dxf_b)]
+    files = [("dxf", f"{name}_PODKLAD.dxf", "application/dxf", dxf_b)]
     if img:
-        files.append((img_name, img["mime"], img_b))
+        files.append(("img", img_name, img["mime"], img_b))
+        if rep.get("attach"):
+            files.append(("scr", f"{name}_podklad_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
     out, meta, off = [], [], 0
-    for role, (n, mime, b) in zip(["dxf", "img"], files):
+    for role, n, mime, b in files:
         meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
         out.append(b)
         off += len(b)
-    return _clean({"report": rep, "files": meta, "share": [f[0] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
+    return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
 def c_model_json(underlay=False):

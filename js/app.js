@@ -796,10 +796,10 @@ const App = (() => {
     let r;
     try { r = await exportPackage(name, opts); } finally { idle(); }
     const { ex, files } = r;
-    const all = [files.dxf, files.img, files.txt, files.zip].filter(Boolean);
+    const all = [files.dxf, files.img, files.scr, files.txt, files.zip].filter(Boolean);
     lastExport = {
       name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
-      dxf: files.dxf, png: files.img || null, txt: files.txt, zip: files.zip || null,
+      dxf: files.dxf, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
       share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
     if (!onlyOpts) {
@@ -959,6 +959,7 @@ const App = (() => {
       const f = kind === 'zip' ? await zipOf(ex) : ex[kind];
       if (!f) { toast('Export je bez obrázku skenu (Obrázek skenu → jiná volba).'); return; }
       Img.download(f, f.name);
+      if (kind === 'png' && ex.scr) Img.download(ex.scr, ex.scr.name);   // skript, který sken v AutoCADu připojí přesně pod výkres
       op('stazeni', 'staženo ' + f.name, { druh: kind, velikost: f.size });
     } catch (e) { error(e, 'export'); }
   }

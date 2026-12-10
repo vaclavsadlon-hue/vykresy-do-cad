@@ -122,7 +122,17 @@ def main():
     print(f"    nejistá místa k potvrzení: {s['uncertain']}")
     for u in model["uncertain"]:
         print(f"      [{u['level']}] {u['text']}")
-    text, rep = dxfout.export(model, f"{stem}_cisty_vykres_sken.png", (W, H))
+    # název pro AutoCAD (kořen projektu); když je soubor otevřený v AutoCADu (zamčený), další volné číslo
+    base, n = f"{stem}_cisty_vykres", 1
+    while True:
+        try:
+            with open(os.path.join(ROOT, base + ".dxf"), "ab"):
+                pass
+            break
+        except PermissionError:
+            n += 1
+            base = f"{stem}_cisty_vykres_{n}"
+    text, rep = dxfout.export(model, f"{base}_sken.png", (W, H))
     path = os.path.join(out, "real_vystup.dxf")
     open(path, "w", encoding="utf-8").write(text)
     import ezdxf
@@ -134,7 +144,7 @@ def main():
     mjson = mdl.dumps(model)
     mpath = os.path.join(os.path.dirname(ai_path), f"{stem}_model.json")
     open(mpath, "w", encoding="utf-8").write(mjson)
-    text2, rep2 = dxfout.export(mdl.loads(open(mpath, encoding="utf-8").read()), f"{stem}_cisty_vykres_sken.png", (W, H))
+    text2, rep2 = dxfout.export(mdl.loads(open(mpath, encoding="utf-8").read()), f"{base}_sken.png", (W, H))
     import io
     from collections import Counter
 
@@ -152,11 +162,18 @@ def main():
     render(path, os.path.join(out, "real_tisk.png"))
     print(f"[5] vykresleno (jen tisknuté hladiny): {os.path.join(out, 'real_tisk.png')}")
     # soubor pro kontrolu v AutoCADu (kořen projektu, mimo git: /*.dxf, /*_sken.png)
-    dst = os.path.join(ROOT, f"{stem}_cisty_vykres.dxf")
+    dst = os.path.join(ROOT, base + ".dxf")
     shutil.copy(path, dst)
-    cv2.imwrite(os.path.join(ROOT, f"{stem}_cisty_vykres_sken.png"), sheet)
-    print(f"[6] pro AutoCAD: {dst} (+ {stem}_cisty_vykres_sken.png)  (celkem {time.time() - t0:.1f}s)")
-    ok = (len(aud.errors) + rep["errors"]) == 0 and clean_ok(c) and same_model
+    # sken se do DXF nedává (hláška ISM) – obrázek se čtvercovými pixely + skript, který ho připojí přesně pod výkres
+    sq = dxfout.square_size(model, (W, H))
+    cv2.imwrite(os.path.join(ROOT, f"{base}_sken.png"), cv2.resize(sheet, sq, interpolation=cv2.INTER_AREA))
+    att = rep["attach"]
+    open(os.path.join(ROOT, f"{base}_sken_pripojit.scr"), "w", encoding="utf-8", newline="").write(att["script"] + "\r\n")
+    no_ism = not any(c_ in rep["classes"] for c_ in ("IMAGE", "IMAGEDEF", "IMAGEDEF_REACTOR", "RASTERVARIABLES")) and "ISM" not in text
+    print(f"[6] pro AutoCAD: {dst} (+ {base}_sken.png {sq[0]}×{sq[1]} px, skript {base}_sken_pripojit.scr: "
+          f"bod {att['insert'][0]:.1f},{att['insert'][1]:.1f}, šířka {att['width']:.1f} mm)  (celkem {time.time() - t0:.1f}s)")
+    print(f"    rastr ani třídy ISM v DXF: {'žádné' if no_ism else 'JSOU'} (třídy: {', '.join(rep['classes'])})")
+    ok = (len(aud.errors) + rep["errors"]) == 0 and clean_ok(c) and same_model and no_ism
     print("VÝSLEDEK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

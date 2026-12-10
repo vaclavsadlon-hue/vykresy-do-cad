@@ -84,7 +84,7 @@ Nejistých míst k potvrzení je 9: měřítko, rozpor svislých kót a vodorovn
 
 UI je ověřené v prohlížeči: záložka K potvrzení (9 položek) a blokace exportu s rámečkem.
 
-**AutoCAD 2027:** zatím neověřeno. Soubor `IMG_3255_cisty_vykres.dxf` a `_sken.png` jsou v kořeni projektu (gitignorováno) a čekají, až je uživatel otevře.
+**AutoCAD 2027:** viz oddíl „Kontrola v AutoCADu 2027 a hláška ISM“.
 
 ## Model výkresu jako samostatný JSON (na žádost hlavní session)
 Model je teď samostatný JSON, oddělený od kreslení. Kreslit z něj může i souběžná session „Kreslení přímo v AutoCADu a výstup DWG“ (AutoCAD nativně → DWG).
@@ -101,6 +101,32 @@ Model je teď samostatný JSON, oddělený od kreslení. Kreslit z něj může i
   - `worker.js?v=17`
   - `sw.js v20`
   - `pyrt.js?v=12`
+
+## Kontrola v AutoCADu 2027 a hláška ISM
+**První soubor** `IMG_3255_cisty_vykres.dxf` otevřel uživatel; snímky jsem dělal přes computer use.
+- **Model:** zdi jsou rovné uzavřené obrysy se šrafou, kóty skutečné, osy mají bubliny 3 a 4 a je tam legenda.
+- **Šrafa:** vybraná cihelná šrafa je v editoru šraf „Asociativní“.
+- **Rozvržení „A3 1-50“:** výřez je v měřítku. Náhled tisku je černobílý, hladiny KONTROLA a SKEN se netisknou.
+- **Vady:** výškové kóty +5,600 a +5,830 se překrývají a text kóty 230 leží přes značku DOB.
+
+**Hláška „Proxy informace – chybějící aplikace ISM“** se při otevření objevila.
+- **Příčina:** v CLASSES byly čtyři třídy aplikace ISM (RASTERVARIABLES, IMAGE, IMAGEDEF, IMAGEDEF_REACTOR). Tři z nich přidal rastr skenu v hladině SKEN. Třídu RASTERVARIABLES zapisuje ezdxf do **každého** DXF, i bez obrázku. Jiné neznámé objekty v souboru nejsou.
+- **Oprava:**
+  - Rastr se do DXF nedává (`dxfout.export(..., embed_image=False)`).
+  - `_strip_raster_classes` odstraní třídy ISM ze sekce CLASSES, pokud výkres žádný rastr nemá. Totéž platí pro `export_podklad`.
+  - Sken se dodává zvlášť: obrázek se čtvercovými pixely (`square_size`) a skript `<název>_sken_pripojit.scr` (`attach_info`). Skript sken připojí do hladiny SKEN přesně pod výkres a odsune ho dozadu (DRAWORDER).
+  - Appka přidává skript do exportního balíčku i k podkladu, přibalí ho ke stažení obrázku a v protokolu je ruční postup (bod vložení a měřítko).
+- **Ověření:**
+  - Uživatel otevřel `IMG_3255_cisty_vykres_2.dxf` v AutoCADu 2027 **bez hlášky**.
+  - Audit 0 chyb a v souboru nikde text „ISM“.
+  - `test_real` hlídá, že v DXF nejsou třídy rastru (podmínka PASS).
+  - V appce (Pyodide) `export_package` vrací dxf + jpg + scr + txt a DXF neobsahuje ISM.
+- **Neověřeno:** přesnost připojení skenu skriptem přímo v AutoCADu. Okno AutoCADu se mi nepodařilo vrátit do popředí. Zbývá také ověřit, že AutoCAD bere JPEG bez rozlišení jako „bez jednotek“, tedy šířka = měřítko.
+- **Verze:**
+  - `PY_VERSION 2026-12-10-bez-rastru`
+  - `worker.js?v=18`
+  - `sw.js v21`
+  - `pyrt.js?v=13`, `app.js?v=15`
 
 ## Příprava pro další práci
 - Až bude k dispozici skutečná záloha čtení od hlavní session, nahradit ruční přepis v `tests/data/real/IMG_3255_cteni.json` a zopakovat `tests/test_real.py`.

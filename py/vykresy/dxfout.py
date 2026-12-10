@@ -934,6 +934,60 @@ def _podklad(msp, model):
     return n
 
 
+RASTER_CLASSES = ("RASTERVARIABLES", "IMAGE", "IMAGEDEF", "IMAGEDEF_REACTOR")
+
+
+def _strip_raster_classes(text: str) -> tuple[str, list]:
+    """
+    ezdxf zapisuje do CLASSES vždy třídu RASTERVARIABLES (aplikace ISM), i když výkres žádný rastr nemá.
+    AutoCAD 2027 pak při otevření hlásí „Proxy informace – chybějící aplikace ISM“. Bez rastru ji nepotřebujeme.
+    Vrací (text, seznam tříd, které zůstaly).
+    """
+    import re
+    i0 = text.find("\nCLASSES\n")
+    i1 = text.find("\nENDSEC", i0) if i0 >= 0 else -1
+    if i0 < 0 or i1 < 0:
+        return text, []
+    body = text[i0:i1]
+    if re.search(r"\n *0\n(IMAGE|IMAGEDEF)\n", text[i1:]):      # rastr ve výkresu je → třídy nechat
+        return text, re.findall(r"\n *1\n([A-Z_0-9]+)\n", body)
+    parts = re.split(r"(?=\n *0\nCLASS\n)", body)
+    keep = [pt for pt in parts if not re.match(r"\n *0\nCLASS\n *1\n(" + "|".join(RASTER_CLASSES) + r")\n", pt)]
+    body2 = "".join(keep)
+    return text[:i0] + body2 + text[i1:], re.findall(r"\n *1\n([A-Z_0-9]+)\n", body2)
+
+
+def square_size(model: dict, image_px) -> tuple[int, int]:
+    """rozměr obrázku skenu se čtvercovými pixely v mm modelu (AutoCAD připojuje rastr jen s jedním měřítkem)"""
+    A = _px_affine(model)
+    iw, ih = image_px
+    W, H = model["sheet"]["px"]
+    ratio = (abs(A["ky"]) * H) / (abs(A["kx"]) * W)          # skutečná výška / šířka listu
+    return int(iw), max(1, int(round(iw * ratio)))
+
+
+def attach_info(model: dict, image_name: str, image_px) -> dict:
+    """
+    Kam a jak velký sken připojit v AutoCADu (obrázek musí mít čtvercové pixely – viz square_size).
+    Rastr se do DXF nedává: třídy IMAGE/IMAGEDEF/RASTERVARIABLES (aplikace ISM) vyvolávají v AutoCADu
+    při otevření DXF hlášku „Proxy informace – chybějící aplikace ISM“ (ověřeno v AutoCADu 2027, zápis 25).
+    """
+    A = _px_affine(model)
+    W, H = model["sheet"]["px"]
+    width = abs(A["kx"]) * W
+    height = abs(A["ky"]) * H
+    ins = (A["x0"], A["y0"] + A["ky"] * H)
+    script = "\r\n".join([
+        "_.-LAYER", "_ON", "SKEN", "_THAW", "SKEN", "",
+        "_.CLAYER", "SKEN",
+        "_.-IMAGE", "_ATTACH", f'"{image_name}"', f"{ins[0]:.3f},{ins[1]:.3f}", f"{width:.3f}", "0",
+        "_.DRAWORDER", "_L", "", "_B",
+        "_.CLAYER", "0",
+        "_.ZOOM", "_E", ""])
+    return {"image": image_name, "insert": [round(ins[0], 3), round(ins[1], 3)], "width": round(width, 3),
+            "height": round(height, 3), "px": [int(image_px[0]), int(image_px[1])], "script": script}
+
+
 def _image(doc, msp, model, image_name, image_px):
     """sken jako rastr ve vypnuté hladině SKEN – vložený lineárním převodem px → mm, takže leží přesně pod výkresem"""
     if not (image_name and image_px):
@@ -1019,7 +1073,7 @@ def _purge_all(doc, msp):
                 pass
 
 
-def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[str, dict]:
+def export(model: dict, image_name: str | None = None, image_px=None, embed_image: bool = False) -> tuple[str, dict]:
     """čistý výkres podle porozumění (zápis 25) → (DXF jako text, zpráva z kontroly souboru)"""
     S = float(model.get("scale_den") or 100)
     doc = ezdxf.new("R2013", setup=False)
@@ -1092,7 +1146,12 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
         wn["marker"] = n
 
     n_podklad = _podklad(msp, model)
-    _image(doc, msp, model, image_name, image_px)
+    attach = None
+    if image_name and image_px:
+        if embed_image:
+            _image(doc, msp, model, image_name, image_px)
+        else:
+            attach = attach_info(model, image_name, image_px)
 
     # ---------------- legenda materiálů – jen materiály, které jsou na výkrese šrafované
     mats = [m_ for m_, lps in model.get("walls", {}).items() if lps and m_ != "unknown"]
@@ -1125,10 +1184,11 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
     plotted = sum(1 for e in msp if doc.layers.get(e.dxf.layer).dxf.plot != 0 and doc.layers.get(e.dxf.layer).is_on())
     report = {"errors": len(auditor.errors), "fixes": len(auditor.fixes), "entities": len(msp), "plotted": plotted,
               "messages": [str(e.message) for e in auditor.errors][:20], "podklad": n_podklad, "walls_polylines": n_walls,
-              "layout": layout_name, "kresba_nahrazena": 0}
+              "layout": layout_name, "kresba_nahrazena": 0, "attach": attach}
     buf = io.StringIO()
     doc.write(buf)
-    return buf.getvalue(), report
+    text, report["classes"] = _strip_raster_classes(buf.getvalue())
+    return text, report
 
 
 def export_podklad(sheet_mm, sheet_px, segments, image_name=None, image_px=None, S=100.0) -> tuple[str, dict]:
@@ -1148,9 +1208,10 @@ def export_podklad(sheet_mm, sheet_px, segments, image_name=None, image_px=None,
     k = sw / W
     for x1, y1, x2, y2 in segments:
         msp.add_line((x1 * k, sh - y1 * k), (x2 * k, sh - y2 * k), dxfattribs={"layer": PODKLAD})
-    if image_name and image_px:
-        img_def = doc.add_image_def(filename=image_name, size_in_pixel=tuple(image_px))
-        msp.add_image(img_def, insert=(0, 0), size_in_units=(sw, sh), rotation=0, dxfattribs={"layer": "SKEN"})
+    attach = None
+    if image_name and image_px:                  # rastr ne do DXF (hláška ISM v AutoCADu) – připojí ho skript
+        attach = attach_info({"sheet": {"px": [W, H], "w": sw, "h": sh}, "px_affine": {"x0": 0.0, "kx": k, "y0": sh, "ky": -k}},
+                             image_name, image_px)
     t = msp.add_text("PODKLAD K PŘEKRESLENÍ – NENÍ HOTOVÝ VÝKRES (výkres nebyl přečten, rozměry nejsou podle kót)",
                      height=5 * S, dxfattribs={"layer": "KONTROLA", "style": "CZ"})
     t.set_placement((0, sh + 8 * S), align=TextEntityAlignment.BOTTOM_LEFT)
@@ -1164,4 +1225,6 @@ def export_podklad(sheet_mm, sheet_px, segments, image_name=None, image_px=None,
     aud = doc.audit()
     buf = io.StringIO()
     doc.write(buf)
-    return buf.getvalue(), {"errors": len(aud.errors), "entities": len(msp), "podklad": len(segments), "kind": "podklad"}
+    text, classes = _strip_raster_classes(buf.getvalue())
+    return text, {"errors": len(aud.errors), "entities": len(msp), "podklad": len(segments), "kind": "podklad", "attach": attach,
+                  "classes": classes}
