@@ -271,16 +271,18 @@ const Sweep = (() => {
     let det, g;
     try {
       g = Img.toGray(bm, 0);
-      det = await PY.call('load_photo', { w: g.w, h: g.h }, g.gray);
+      det = await PY.call('load_photo', { w: g.w, h: g.h, paper: App.settings.paper }, g.gray);
     } finally { App.idle(); }
     const [bw, bh] = Img.srcSize(bm);
     Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, partial: det.partial, ms: performance.now() - t0 });
-    if (det.partial) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
+    if (det.partial && !det.quality) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
     const sc = bw / g.w;
     App.show('corners');
     Corners.open({
       image: bm, title: 'Rohy přehledového snímku', found: det.found,
       quad: det.quad.map(p => [p[0] * sc, p[1] * sc]), scale: sc, paper: App.settings.paper,
+      quality: det.quality,
+      onRetake: () => { App.show('sweep'); src.ensure().catch(() => {}); },
       onDone: async (quad, paper) => {
         App.busy('Připravuji sledování listu…');
         try {

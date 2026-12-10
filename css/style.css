@@ -743,3 +743,11 @@ body.fullscreen .toast { bottom: calc(var(--safe-b) + 150px); }
   .spinner { animation: spin 1.6s linear infinite !important; }   /* točení je informace o běhu – zpomalené, ne vypnuté */
   .flash.on { animation: none !important; }
 }
+
+/* kontrola kvality fotky na obrazovce rohů */
+.qbox { margin-top: 6px; padding: 8px 10px; border-radius: var(--r-md); background: rgba(240, 177, 58, .16); border: 1px solid rgba(240, 177, 58, .55); color: #f3e2bf; font-size: var(--fs-sm); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.qbox.bad { background: rgba(214, 58, 58, .18); border-color: rgba(214, 58, 58, .6); color: #f6d0d0; }
+.qbox.ok { background: rgba(26, 156, 74, .16); border-color: rgba(26, 156, 74, .5); color: #cdeed9; }
+.qbox > div { flex: 1 1 220px; }
+.qbox ul { margin: 2px 0 0; padding-left: 18px; }
+.qbox .btn { flex: 0 0 auto; }

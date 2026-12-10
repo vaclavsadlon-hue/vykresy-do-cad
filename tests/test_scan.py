@@ -102,14 +102,14 @@ def test_synthetic():
     det = scan.detect_page(photo)
     e = corner_err(det["quad"], gt["photo_H_sheet_to_photo"])
     print(f"[synt foto] nalezen={det['found']} jistota={det['confidence']:.2f} chyba rohů px={np.round(e, 1)} ({time.time() - t0:.2f}s)")
-    rec = scan.rectify(photo, det["quad"], "A3")
+    rec = scan.rectify(photo, det["quad"], "A3", lens=det.get("lens"))
     cv2.imwrite(os.path.join(OUT, "foto_srovnane.png"), rec["image"])
     print(f"[synt foto] srovnáno {rec['image'].shape} dpi={rec['dpi']:.0f}, posun kresby: {stat(align_error_mm(rec['image'], rec['dpi']))}")
 
     ov = cv2.imread(os.path.join(D, "sweep", "overview.jpg"))
     det = scan.detect_page(ov)
     print(f"[synt průjezd] přehled: chyba rohů px={np.round(corner_err(det['quad'], gt['sweep_overview_H']), 1)}")
-    ref = scan.rectify(ov, det["quad"], "A3")
+    ref = scan.rectify(ov, det["quad"], "A3", lens=det.get("lens"))
     tr = scan.Tracker(ref["image"], ref["paper_mm"])
     kfs, prior, t, n_ok, errs = [], None, 0.0, 0, []
     content = tr.content_mask()
@@ -144,7 +144,7 @@ def test_real_photo(T):
     t0 = time.time()
     det = scan.detect_page(photo)
     e = corner_err(det["quad"], T["foto_H"])
-    rec = scan.rectify(photo, det["quad"], "A3")
+    rec = scan.rectify(photo, det["quad"], "A3", lens=det.get("lens"))
     err = align_error_mm(rec["image"], rec["dpi"], grid=True)
     dp = detail_pct(cv2.resize(rec["image"], (TW, TH), interpolation=cv2.INTER_CUBIC), 300)
     cv2.imwrite(os.path.join(OUT, "real_foto_srovnane.png"), rec["image"])
@@ -158,7 +158,7 @@ def run_sweep(T, overview_name, label, frame_dt=0.35):
     ov = cv2.imread(os.path.join(RD, "sweep", overview_name + ".jpg"))
     det = scan.detect_page(ov)
     e = corner_err(det["quad"], T[overview_name + "_H"])
-    ref = scan.rectify(ov, det["quad"], "A3")
+    ref = scan.rectify(ov, det["quad"], "A3", lens=det.get("lens"))
     t0 = time.time()
     tr = scan.Tracker(ref["image"], ref["paper_mm"])
     t_init = time.time() - t0
@@ -219,7 +219,7 @@ def run_multi(T, dpis):
     ov = cv2.imread(os.path.join(RD, "multi", "overview.jpg"))
     det = scan.detect_page(ov)
     e = corner_err(det["quad"], T["multi_overview_H"])
-    ref = scan.rectify(ov, det["quad"], "A3")
+    ref = scan.rectify(ov, det["quad"], "A3", lens=det.get("lens"))
     tr = scan.Tracker(ref["image"], ref["paper_mm"])
     print(f"[real více fotek] přehled: rohy px={np.round(e, 1)}, srovnaný přehled {ref['image'].shape[1]} px ({ref['dpi']:.0f} DPI)")
     kfs = []

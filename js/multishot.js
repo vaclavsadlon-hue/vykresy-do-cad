@@ -58,15 +58,16 @@ const Multi = (() => {
     let g, det;
     try {
       g = Img.toGray(bm, 0);
-      det = await PY.call('load_photo', { w: g.w, h: g.h }, g.gray);
+      det = await PY.call('load_photo', { w: g.w, h: g.h, paper: App.settings.paper }, g.gray);
     } finally { App.idle(); }
     const [bw, bh] = Img.srcSize(bm), sc = bw / g.w;
     Diag.event('overview', { source, w: bw, h: bh, found: det.found, confidence: det.confidence, partial: det.partial, ms: performance.now() - t0 });
-    if (det.partial) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
+    if (det.partial && !det.quality) App.toast('List není celý v záběru (roh leží na okraji fotky). Vyfoťte přehled znovu tak, aby byly vidět všechny 4 rohy – jinak bude sken zkreslený.', 9000);
     App.show('corners');
     Corners.open({
       image: bm, title: 'Rohy přehledu', found: det.found, paper: App.settings.paper,
       quad: det.quad.map(p => [p[0] * sc, p[1] * sc]), scale: sc,
+      quality: det.quality, onRetake: sim ? null : () => { App.show('multi'); $('msOvIn').click(); },
       onDone: async (quad, paper) => {
         App.busy('Připravuji přehled…');
         try {
@@ -107,15 +108,22 @@ const Multi = (() => {
       const g = Img.toGray(bm, 0);
       if (bm.close) bm.close();
       const r = await PY.call('add_photo', { w: g.w, h: g.h, rect_mm: cell.rect }, g.gray);
-      Diag.event('photo', { cell: cell.n, w: bw, h: bh, gray_w: g.w, ok: r.ok, method: r.method, inliers: r.inliers, ncc: r.ncc,
+      const q = r.quality || {};
+      Diag.event('photo', { cell: cell.n, w: bw, h: bh, gray_w: g.w, ok: r.ok, method: r.method, inliers: r.inliers, ncc: r.ncc, blur_mm: q.blur_mm, motion: q.motion,
         reason: r.reason, photo_dpi: r.photo_dpi, ms: r.ms, total_ms: performance.now() - t0, tried: (r.tried || []).join(' ') });
       if (r.ok) {
         cell.state = 'ok'; cell.kf = nPhotos++; cell.corners = r.corners_mm;
-        cell.info = `${r.photo_dpi} DPI, ${r.inliers} shod, korelace ${r.ncc}`;
+        cell.info = `${r.photo_dpi} DPI, ${r.inliers} shod, korelace ${r.ncc}` + (q.blur_mm != null ? `, rozmazání ${q.blur_mm} mm` : '');
         ref.cov = r.coverage;
         if (navigator.vibrate) navigator.vibrate(30);
         const nx = cells.findIndex((c, i) => i > idx && c.state === 'todo');
         cur = nx >= 0 ? nx : cells.findIndex(c => c.state === 'todo' || c.state === 'fail');
+        if ((q.issues || []).length) {
+          // napasováno, ale rozmazané: fotka zůstává (lepší než nic), další krok je vyfotit tuto část znovu
+          cell.info += ' ⚠ ' + q.issues.map(i => i.text).join(', ');
+          if (!q.ok) cur = idx;
+          App.toast(`Část ${cell.n}: ${q.issues.map(i => i.text).join(', ')}. ${q.ok ? 'Můžete ji vyfotit znovu.' : 'Doporučuji ji vyfotit znovu – opřete lokty a ťukněte na kresbu pro zaostření.'}`, 6000);
+        }
       } else {
         cell.state = 'fail';
         cell.info = r.reason || 'nenapasováno';

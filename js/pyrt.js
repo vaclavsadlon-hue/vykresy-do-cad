@@ -30,7 +30,7 @@ const PY = (() => {
   function start() {
     if (ready) return ready;
     generation++;
-    worker = new Worker('js/worker.js?v=13');
+    worker = new Worker('js/worker.js?v=14');
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'progress') { listeners.forEach(fn => fn(m)); return; }

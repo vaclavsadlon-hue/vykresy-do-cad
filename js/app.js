@@ -116,13 +116,14 @@ const App = (() => {
       const bm = await Img.fileToBitmap(file);
       const g = Img.toGray(bm, 0);
       busy('Hledám okraje listu…');
-      const det = await PY.call('load_photo', { w: g.w, h: g.h }, g.gray);
+      const det = await PY.call('load_photo', { w: g.w, h: g.h, paper: settings.paper }, g.gray);
       idle();
       const [bw] = Img.srcSize(bm), sc = bw / g.w;
       show('corners');
       Corners.open({
         image: bm, title: title || 'Rohy listu', found: det.found, paper: settings.paper,
         quad: det.quad.map(p => [p[0] * sc, p[1] * sc]), scale: sc,
+        quality: det.quality, onRetake: () => { show('home'); $('inPhoto').click(); },
         onDone: async (quad, paper) => {
           settings.paper = paper; saveSettings();
           lastRectify = { mode: 'perspektiva', quad: quad.map(q => q.map(v => Math.round(v))), paper };
