@@ -180,6 +180,37 @@ const AI = (() => {
     }
     return out;
   }
+  /**
+   * [spolehlivost] záchrana zaplacené odpovědi, která je useknutá (max_tokens, přerušené spojení) nebo jinak
+   * neplatný JSON: vezme se vše až po poslední celou položku (uzavřený objekt / pole) a otevřené závorky se doplní.
+   * Vrací objekt (jen hotové prvky) nebo null, když se nedá zachránit nic.
+   */
+  function salvageJson(text) {
+    let t = String(text || '').replace(/^\s*```(?:json)?\s*/i, '');
+    const a = t.indexOf('{');
+    if (a < 0) return null;
+    t = repairJson(t.slice(a));
+    const stack = [];
+    let inStr = false, esc = false, cut = -1, cutStack = null;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') { inStr = true; continue; }
+      if (c === '{' || c === '[') stack.push(c);
+      else if (c === '}' || c === ']') {
+        if (!stack.length || (c === '}' ? '{' : '[') !== stack[stack.length - 1]) break;   // rozbitá struktura – dál nic
+        stack.pop();
+        if (!stack.length) { try { return JSON.parse(t.slice(0, i + 1)); } catch (e) { break; } }
+        cut = i + 1; cutStack = stack.slice();
+      }
+    }
+    if (cut < 0) return null;
+    let s = t.slice(0, cut).replace(/,\s*$/, '');
+    for (let k = cutStack.length - 1; k >= 0; k--) s += cutStack[k] === '{' ? '}' : ']';
+    try { return JSON.parse(s); } catch (e) { return null; }
+  }
+  /** počet prvků ve výsledku (pro hlášky o zachráněné části) */
+  const countItems = (r) => Object.values(r || {}).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0);
   function toResult(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('odpověď neodpovídá šabloně');
     const r = normalize(raw, SCHEMA);
@@ -429,6 +460,7 @@ ${TEMPLATE}`;
       for (const [k, rec] of Object.entries(parts || {})) {
         const o = rec && rec.usage && rec.usage.output_tokens;
         if (!o || rec.recorded) continue;
+        if (rec.model && !/^claude-/.test(rec.model)) continue;   // simulace a testy (model 'sim', 'simulace'…) nesmí kazit odhad ceny
         const sk = statKey(k.split(':')[0], cfg), s = st[sk] || { n: 0, sum: 0 };
         if (s.n >= 40) { s.sum *= 39 / 40; s.n = 39; }
         s.n++; s.sum += o; st[sk] = s; rec.recorded = true;
@@ -501,43 +533,93 @@ ${TEMPLATE}`;
     };
   }
   /** text a data z hotové odpovědi; chyby odmítnutí / useknutí / neplatného JSON */
+  const msgText = (msg) => (msg && Array.isArray(msg.content) ? msg.content : []).filter(b => b && b.type === 'text').map(b => b.text || '').join('');
+  /**
+   * Text → data části. Platný JSON → {data}. Useknutý / poškozený JSON → zachrání se hotové prvky
+   * ({data, truncated: true}) – zaplacená odpověď se tak nezahodí. Nedá-li se zachránit nic, vyhodí chybu.
+   */
+  function textToData(text, why) {
+    try { return { data: toResult(parseJson(text)) }; } catch (e) {
+      const raw = salvageJson(text);
+      let data = null;
+      try { data = raw ? toResult(raw) : null; } catch (x) { data = null; }
+      if (data && (countItems(data) > 0 || why === 'max_tokens')) return { data, truncated: why || 'json', items: countItems(data) };
+      const err = new Error(why === 'max_tokens' ? 'odpověď byla useknuta (příliš mnoho prvků) a nedá se z ní nic použít – zvolte v Nastavení více výřezů'
+        : 'odpověď modelu není platný JSON (' + e.message + ')');
+      if (why === 'max_tokens') err.truncated = true; else err.badJson = true;
+      throw err;
+    }
+  }
+  /** text a data z hotové odpovědi; chyby odmítnutí / useknutí / neplatného JSON */
   function readMessage(msg) {
     if (msg.stop_reason === 'refusal') {
       const why = msg.stop_details && msg.stop_details.explanation ? ': ' + msg.stop_details.explanation : '';
-      throw new Error('Model požadavek odmítl' + why);
+      throw Object.assign(new Error('Model požadavek odmítl' + why), { refusal: true });
     }
-    if (msg.stop_reason === 'max_tokens') throw new Error('odpověď byla useknuta (příliš mnoho prvků) – zvolte v Nastavení více výřezů');
-    const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
-    return { text, data: toResult(parseJson(text)) };
+    const text = msgText(msg);
+    return { text, ...textToData(text, msg.stop_reason === 'max_tokens' ? 'max_tokens' : '') };
   }
 
+  /* [spolehlivost] hlídání zaseknutého spojení: když proud odpovědi nepošle nic (ani ping) déle než IDLE_MS,
+     pokus se ukončí a zopakuje – jinak by čtení po výpadku sítě nebo uspání telefonu viselo donekonečna. */
+  const IDLE_MS = 180000;
+  const stalledErr = (s) => Object.assign(new Error(`spojení se zaseklo – ${Math.round(s)} s bez odpovědi serveru (timeout)`), { name: 'StreamStalled', stalled: true });
+
+  /**
+   * Jeden požadavek (proud). opts.onRaw(rec) se zavolá s každou zaplacenou odpovědí HNED po přijetí – ještě před
+   * zpracováním (rec = {text, stop, usage, model}); u přerušeného proudu s rozepsaným textem (partial: true).
+   */
   async function callClaude(client, A, cfg, b64, userText, signal, opts = {}) {
     let lastErr = null;
     const usage = { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 };
+    const addU = (u) => { u = u || {}; usage.input_tokens += u.input_tokens || 0; usage.output_tokens += u.output_tokens || 0; usage.cache_read += u.cache_read_input_tokens || 0; usage.cache_write += u.cache_creation_input_tokens || 0; };
+    const idleMs = opts.idleMs || IDLE_MS;
     for (let attempt = 0; attempt < 2; attempt++) {
       const params = buildParams(cfg, b64, userText + (attempt ? '\nPOZOR: předchozí odpověď nebyla platný JSON. Vrať jen samotný JSON objekt, nic jiného.' : ''), opts);
-      let msg;
-      const started = (st) => { if (opts.onStart) { try { st.on('streamEvent', () => opts.onStart()); } catch (x) { /* starší SDK */ } } return st; };
+      let msg, stream = null;
+      // vlastní AbortController: zrušení zvenku + hlídání nečinnosti
+      const ac = new AbortController();
+      const onAbort = () => ac.abort();
+      if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+      let last = Date.now(), stalled = false;
+      const dog = setInterval(() => { if (Date.now() - last > idleMs) { stalled = true; ac.abort(); } }, Math.min(5000, Math.max(20, idleMs / 4)));
+      const started = (st) => { stream = st; try { st.on('streamEvent', () => { last = Date.now(); if (opts.onStart) opts.onStart(); }); } catch (x) { /* starší SDK */ } return st; };
       try {
-        // server-side fallback: když model požadavek odmítne, API ho zopakuje na záložním modelu
-        const stream = started(client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal }));
-        msg = await stream.finalMessage();
+        try {
+          // server-side fallback: když model požadavek odmítne, API ho zopakuje na záložním modelu
+          msg = await started(client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal: ac.signal })).finalMessage();
+        } catch (e) {
+          if (A && e instanceof A.BadRequestError && /fallback/i.test(e.message || '')) {
+            last = Date.now();
+            msg = await started(client.messages.stream(params, { signal: ac.signal })).finalMessage();
+          } else throw e;
+        }
       } catch (e) {
-        if (e instanceof A.BadRequestError && /fallback/i.test(e.message || '')) {
-          msg = await started(client.messages.stream(params, { signal })).finalMessage();
-        } else throw e;
+        // přerušený proud: rozepsaný (zaplacený) text předat k uložení, chybu zařadit (zaseknutí = dočasná chyba)
+        let snap = null; try { snap = stream && stream.currentMessage; } catch (x) { snap = null; }
+        const err = stalled && !(signal && signal.aborted) ? stalledErr(idleMs / 1000) : e;
+        const pt = msgText(snap);
+        if (pt && opts.onRaw) { try { await opts.onRaw({ text: pt, stop: 'interrupted', partial: true, usage: snap.usage || null, model: snap.model || null }); } catch (x) { err.saveError = x; } }
+        if (snap && snap.usage) { addU(snap.usage); err.usage = { ...usage }; }
+        throw err;
+      } finally {
+        clearInterval(dog);
+        if (signal) signal.removeEventListener('abort', onAbort);
       }
-      const u = msg.usage || {};
-      usage.input_tokens += u.input_tokens || 0; usage.output_tokens += u.output_tokens || 0;
-      usage.cache_read += u.cache_read_input_tokens || 0; usage.cache_write += u.cache_creation_input_tokens || 0;
-      if (msg.stop_reason === 'refusal' || msg.stop_reason === 'max_tokens') { try { readMessage(msg); } catch (e) { e.usage = usage; throw e; } }
+      addU(msg.usage);
+      // 1) zaplacenou odpověď uložit HNED (dřív, než se zpracuje – zpracování může selhat)
+      if (opts.onRaw) await opts.onRaw({ text: msgText(msg), stop: msg.stop_reason || '', usage: { ...usage }, model: msg.model || null });
+      // 2) zpracování
       try {
         const r = readMessage(msg);
-        return { text: r.text, data: r.data, usage, model: msg.model };
-      } catch (e) { lastErr = e; }
+        return { text: r.text, data: r.data, truncated: r.truncated || null, items: r.items, usage, model: msg.model };
+      } catch (e) {
+        if (!e.badJson) { e.usage = usage; throw e; }     // odmítnutí / useknutí bez použitelných dat → neopakovat (platilo by se znovu)
+        lastErr = e;
+      }
     }
     const err = new Error('odpověď modelu není platný JSON (' + (lastErr && lastErr.message) + ')');
-    err.usage = usage;
+    err.usage = usage; err.badJson = true;
     throw err;
   }
 
@@ -1006,6 +1088,18 @@ ${TEMPLATE}`;
       if (signal) signal.addEventListener('abort', on, { once: true });
     });
   }
+  /** [spolehlivost] offline: nic neposílat (neplýtvat pokusy), počkat na připojení */
+  const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+  function waitOnline(signal) {
+    if (!isOffline()) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const done = () => { if (!isOffline()) { window.removeEventListener('online', done); clearInterval(t); if (signal) signal.removeEventListener('abort', ab); res(); } };
+      const ab = () => { window.removeEventListener('online', done); clearInterval(t); rej(abortErr()); };
+      const t = setInterval(done, 5000);
+      window.addEventListener('online', done);
+      if (signal) signal.addEventListener('abort', ab, { once: true });
+    });
+  }
   const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
   /** počká, až bude aplikace znovu na obrazovce (na pozadí iPhone síť přeruší) */
   function waitVisible(signal) {
@@ -1045,8 +1139,8 @@ ${TEMPLATE}`;
     const t0 = Date.now();
     const zz = hooks.sleep || sleep;
     const ev = (type, info) => { try { if (hooks.onEvent) hooks.onEvent(type, info); } catch (x) { /* nic */ } };
-    let A = null, client = null;
-    if (!hooks.call && !hooks.batchClient) {
+    let A = hooks.A || null, client = hooks.client || null;
+    if (!hooks.call && !hooks.batchClient && !client) {
       A = await loadSdk();
       // opakování řídí analyze (čekání podle retry-after, snížení souběhu, čekání na návrat appky na obrazovku)
       client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 0, timeout: 15 * 60 * 1000 });
@@ -1083,11 +1177,45 @@ ${TEMPLATE}`;
     const maxAttempts = hooks.maxAttempts || 6;
     const results = new Array(jobs.length);
     const saved = hooks.saved || {};
-    let resumed = 0;
+    const savedRaw = hooks.savedRaw || {};
+    let resumed = 0, salvaged = 0;
+    /* [spolehlivost] uložení selhalo (plné úložiště…) → žádná další placená část; doběhlé zůstanou v paměti a vyhodí se stopErr */
+    let stopErr = null;
+    const storageStop = (x, key) => {
+      if (!stopErr) {
+        stopErr = Object.assign(new Error('Přečtenou část se nepodařilo uložit do telefonu (' + ((x && x.message) || x) + '). Čtení je zastavené, aby se neplatilo za části, které nejde uložit.'),
+          { storage: true, partial: true, cause: x });
+        fatal = stopErr.message;
+      }
+      ev('save_failed', { key, message: (x && x.message) || String(x) });
+    };
+    const truncatedKeys = [];
+    /** zaplacená odpověď → uložit dřív, než se zpracuje */
+    const saveRaw = async (key, rec, t) => {
+      if (!hooks.onRaw) return;
+      try { await hooks.onRaw(key, { ...rec, tile: t ? { x: t.x, y: t.y, scale: t.scale } : null, t: Date.now() }); }
+      catch (x) { storageStop(x, key); }
+    };
     jobs.forEach((j, i) => {
-      const s = saved[jobKey(j)];
-      if (s && s.data) { results[i] = { ok: true, job: j, data: s.data, saved: true }; addUsage(s.usage); if (s.model) modelUsed = s.model; done++; resumed++; }
+      const k = jobKey(j), s = saved[k];
+      if (s && s.data) { results[i] = { ok: true, job: j, data: s.data, saved: true }; addUsage(s.usage); if (s.model) modelUsed = s.model; if (s.truncated) truncatedKeys.push(k); done++; resumed++; }
     });
+    // uložená surová odpověď bez zpracovaných dat (pád mezi uložením a zpracováním, starší verze bez záchrany) → zpracovat zdarma
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i], k = jobKey(j), raw = savedRaw[k];
+      // přerušený proud (raw.partial) se čte znovu celý; rozepsaný text slouží jen jako záloha, když část nakonec selže
+      if (results[i] || !raw || !raw.text || !raw.tile || raw.partial) continue;
+      try {
+        const r = textToData(raw.text, raw.stop === 'max_tokens' ? 'max_tokens' : '');
+        const data = transform(r.data, 1 / raw.tile.scale, raw.tile.x, raw.tile.y);
+        results[i] = { ok: true, job: j, data, saved: true };
+        const rec = { data, usage: raw.usage || null, model: raw.model || null, truncated: r.truncated || null, fromRaw: true };
+        if (r.truncated) truncatedKeys.push(k);
+        addUsage(raw.usage); done++; resumed++; salvaged++;
+        try { if (hooks.onPart) await hooks.onPart(k, rec); } catch (x) { storageStop(x, k); }
+      } catch (e) { /* nejde použít → část se přečte znovu */ }
+    }
+    if (stopErr) throw stopErr;
     const tNew = Date.now();
     const report = (label) => {
       if (!onProgress) return;
@@ -1113,35 +1241,54 @@ ${TEMPLATE}`;
       await warm;
       return null;
     };
+    const partials = {};            // rozepsané odpovědi přerušených pokusů (záloha, když část nakonec selže)
+    for (const [k, raw] of Object.entries(savedRaw)) if (raw && raw.partial && raw.text && raw.tile) partials[k] = raw;
+    /** výsledek části → uložit (onPart) */
+    const accept = async (i, data, r, extra = {}) => {
+      const j = jobs[i], key = jobKey(j);
+      results[i] = { ok: true, job: j, data };
+      if (r.model) modelUsed = r.model;
+      if (extra.truncated) truncatedKeys.push(key);
+      try { if (hooks.onPart) await hooks.onPart(key, { data, usage: r.usage || null, model: r.model || null, ...(extra.truncated ? { truncated: extra.truncated, items: extra.items } : {}) }); }
+      catch (x) { storageStop(x, key); }
+    };
     const runJob = async (i) => {
       const j = jobs[i], key = jobKey(j);
-      if (fatal) { results[i] = { ok: false, job: j, error: fatal }; return; }
+      if (fatal) { results[i] = { ok: false, job: j, error: fatal, notSent: true }; return; }
       for (let attempt = 0; ; attempt++) {
         if (signal && signal.aborted) throw abortErr();
         for (let g = 0; Date.now() < pauseUntil && g < 400; g++) await zz(Math.min(1000, pauseUntil - Date.now()), signal);   // společná pauza po 429
         if (!hooks.ignoreVisibility) await waitVisible(signal);
-        if (fatal) { results[i] = { ok: false, job: j, error: fatal }; return; }
+        if (isOffline()) { waitNote = '📵 Bez internetu – čekám na připojení (nic se neplatí)'; report(`${PASSES[j.pass].label} – ${j.tile.label}`); ev('offline', { key }); await waitOnline(signal); waitNote = ''; }
+        if (fatal) { results[i] = { ok: false, job: j, error: fatal, notSent: true }; return; }
+        let t = null;
         try {
-          const t = await tileImage(j.tile);
+          t = await tileImage(j.tile);
           const text = jobText(j, t);
           calls++;
           const open = await warmGate();
+          const onRaw = (rec) => { if (rec.partial) partials[key] = { ...rec, tile: { x: t.x, y: t.y, scale: t.scale } }; return saveRaw(key, rec, t); };
           let r;
           try {
-            r = hooks.call ? await hooks.call(j, t, text, signal, { cacheImage: !!j.cacheImage })
-              : await callClaude(client, A, cfg, t.b64, text, signal, { cacheImage: !!j.cacheImage, onStart: open || undefined });
+            if (hooks.call) {
+              try { r = await hooks.call(j, t, text, signal, { cacheImage: !!j.cacheImage }); }
+              catch (e) { if (e && e.partialText) await onRaw({ text: e.partialText, stop: 'interrupted', partial: true, usage: e.usage || null }); throw e; }
+              await saveRaw(key, { text: r.text != null ? r.text : JSON.stringify(r.data), stop: r.stop || 'end_turn', usage: r.usage || null, model: r.model || null }, t);
+              if (r.stop === 'refusal') throw Object.assign(new Error('Model požadavek odmítl'), { refusal: true, usage: r.usage });
+              if (!r.data) { const d = textToData(r.text, r.stop === 'max_tokens' ? 'max_tokens' : ''); r = { ...r, data: d.data, truncated: d.truncated, items: d.items }; }
+            } else {
+              r = await callClaude(client, A, cfg, t.b64, text, signal, { cacheImage: !!j.cacheImage, onStart: open || undefined, onRaw, idleMs: hooks.idleMs });
+            }
           } finally { if (open) open(); }
-          const data = transform(r.data ? toResult(r.data) : toResult(parseJson(r.text)), 1 / t.scale, t.x, t.y);
-          results[i] = { ok: true, job: j, data };
+          const data = transform(toResult(r.data), 1 / t.scale, t.x, t.y);
           addUsage(r.usage);
-          if (r.model) modelUsed = r.model;
           waitNote = '';
-          try { if (hooks.onPart) await hooks.onPart(key, { data, usage: r.usage || null, model: r.model || null }); } catch (x) { ev('save_failed', { key, message: x.message }); }
+          await accept(i, data, r, { truncated: r.truncated, items: r.items });
           break;
         } catch (e) {
           if (signal && signal.aborted) throw e.name === 'AbortError' ? e : abortErr();
           if (e && e.usage) addUsage(e.usage);
-          const kind = transientKind(e);
+          const kind = fatal ? null : transientKind(e);
           if (kind && attempt + 1 < maxAttempts) {
             const wait = retryDelay(e, attempt, kind);
             if (kind === 'rate') {
@@ -1151,12 +1298,25 @@ ${TEMPLATE}`;
               waitNote = `⏳ Limit API (${e.status || 'přetížení'}) – čekám ${Math.round(wait / 1000)} s, souběh ${limit}`;
               ev('rate_limit', { key, status: e.status, wait_s: Math.round(wait / 1000), limit, was, attempt: attempt + 1, error: e });
             } else {
-              waitNote = `⏳ Výpadek spojení – zkouším znovu za ${Math.round(wait / 1000)} s`;
+              waitNote = `⏳ ${e && e.stalled ? 'Spojení se zaseklo' : 'Výpadek spojení'} – zkouším znovu za ${Math.round(wait / 1000)} s`;
               ev('retry', { key, status: e.status, wait_s: Math.round(wait / 1000), attempt: attempt + 1, error: e });
             }
             report(`${PASSES[j.pass].label} – ${j.tile.label}: opakuji (${attempt + 1}/${maxAttempts - 1})`);
             if (kind !== 'rate') await zz(wait, signal);
             continue;
+          }
+          // část nakonec selhala: zachránit aspoň rozepsanou odpověď z přerušeného pokusu (je zaplacená)
+          const pa = partials[key];
+          if (pa && !fatal) {
+            try {
+              const d = textToData(pa.text, 'max_tokens');
+              if (countItems(d.data) > 0) {
+                const data = transform(d.data, 1 / pa.tile.scale, pa.tile.x, pa.tile.y);
+                await accept(i, data, { usage: null, model: pa.model }, { truncated: 'interrupted', items: d.items });
+                ev('salvaged', { key, items: d.items });
+                break;
+              }
+            } catch (x) { /* nic k záchraně */ }
           }
           const msg = friendlyError(A, e);
           if (isFatal(A, e)) fatal = msg;
@@ -1225,10 +1385,30 @@ ${TEMPLATE}`;
           return { custom_id: cid(j), params: buildParams(cfg, t.b64, jobText(j, t), { cacheImage: !!j.cacheImage }) };
         });
         report(`Odesílám dávku – ${requests.length} částí…`);
+        if (fatal) throw stopErr || new Error(fatal);
         calls += requests.length;
-        const b = await netRetry(() => bc.create({ requests }), 'odeslání dávky');
+        /* [spolehlivost] spojení spadlo po odeslání → dávka mohla na serveru vzniknout: než se pošle znovu (zaplatila by se
+           dvakrát), hledá se mezi posledními dávkami ta, která vznikla po odeslání a má stejný počet částí */
+        const sentAt = Date.now();
+        let triedOnce = false;
+        const b = await netRetry(async () => {
+          if (triedOnce && bc.list) {
+            try {
+              const page = await bc.list({ limit: 20 });
+              const arr = (page && (page.data || page)) || [];
+              const hit = (Array.isArray(arr) ? arr : []).find(x => {
+                const rc = x.request_counts || {}, n = (rc.processing || 0) + (rc.succeeded || 0) + (rc.errored || 0) + (rc.canceled || 0) + (rc.expired || 0);
+                return Date.parse(x.created_at) >= sentAt - 120000 && n === requests.length && x.processing_status !== 'canceling';
+              });
+              if (hit) { ev('batch_adopted', { id: hit.id, phase }); return hit; }
+            } catch (x) { if (transientKind(x)) throw x; /* seznam nepodporovaný → odeslat */ }
+          }
+          triedOnce = true;
+          return bc.create({ requests });
+        }, 'odeslání dávky');
         id = b.id;
-        try { if (hooks.onBatch) await hooks.onBatch(phase, { id, keys: requests.map(r => r.custom_id), created: Date.now() }); } catch (x) { ev('save_failed', { key: 'dávka', message: x.message }); }
+        try { if (hooks.onBatch) await hooks.onBatch(phase, { id, keys: requests.map(r => r.custom_id), created: Date.now() }); }
+        catch (x) { ev('save_failed', { key: 'dávka', message: x.message }); }   // dávka už běží (zaplaceno) → čekat dál; aplikace má zálohu čísla dávky
         ev('batch_created', { id, phase, n: requests.length });
       }
       // čekání na dokončení (appka může být zavřená – po návratu se pokračuje touto smyčkou)
@@ -1254,11 +1434,11 @@ ${TEMPLATE}`;
           const msg = res.message, u = msg.usage || {};
           const us = { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, batch: true };
           addUsage(us);
+          await saveRaw(key, { text: msgText(msg), stop: msg.stop_reason || '', usage: us, model: msg.model || null, batch: id }, t);   // zaplaceno → uložit hned
           try {
-            const data = transform(readMessage(msg).data, 1 / t.scale, t.x, t.y);
-            results[i] = { ok: true, job: j, data };
-            if (msg.model) modelUsed = msg.model;
-            try { if (hooks.onPart) await hooks.onPart(key, { data, usage: us, model: msg.model || null }); } catch (x) { ev('save_failed', { key, message: x.message }); }
+            const rm = readMessage(msg);
+            const data = transform(rm.data, 1 / t.scale, t.x, t.y);
+            await accept(i, data, { usage: us, model: msg.model || null }, { truncated: rm.truncated, items: rm.items });
           } catch (e) {
             const m = friendlyError(A, e);
             results[i] = { ok: false, job: j, error: m };
@@ -1274,12 +1454,22 @@ ${TEMPLATE}`;
         report(`Dávka – ${PASSES[j.pass].label} – ${j.tile.label}`);
       }
       for (const i of todo) if (!results[i]) { results[i] = { ok: false, job: jobs[i], error: 'výsledek chybí v dávce' }; done++; }
+      if (stopErr) throw stopErr;           // něco se neuložilo → číslo dávky nechat, výsledky jde vyzvednout znovu (zdarma)
       try { if (hooks.onBatch) await hooks.onBatch(phase, null); } catch (x) { /* nic */ }
     };
+
+    /* [spolehlivost] předběžná příprava: obrázky všech výřezů vzniknou PŘED prvním placeným požadavkem
+       (pád jádra / nedostatek paměti se tak projeví dřív, než se cokoli zaplatí, a uprostřed čtení už jádro není potřeba) */
+    if (hooks.prerender !== false) {
+      const need = [...new Set(jobs.filter((j, i) => !results[i]).map(j => j.tile))];
+      try { for (let n = 0; n < need.length; n++) { if (signal && signal.aborted) throw abortErr(); if (onProgress) onProgress(0, jobs.length, `Připravuji obrázky výřezů (${n + 1}/${need.length}) – zatím se nic neplatí…`); await tileImage(need[n]); } }
+      catch (e) { if (e && e.name === 'AbortError') throw e; throw Object.assign(new Error('Obrázky výřezů se nepodařilo připravit (' + (e.message || e) + '). Nic se nezaplatilo.'), { preflight: true, cause: e, crashed: !!e.crashed, memory: !!e.memory }); }
+    }
 
     // 1. přehled + zaměřené průchody
     const idx1 = jobs.map((j, i) => j.phase === 1 ? i : -1).filter(i => i >= 0);
     await run(idx1);
+    if (stopErr) throw stopErr;
     const ok1 = idx1.map(i => results[i]).filter(r => r && r.ok);
     if (!ok1.length) {
       const e = new Error(idx1.map(i => results[i] && results[i].error).find(Boolean) || 'Čtení selhalo.');
@@ -1297,6 +1487,7 @@ ${TEMPLATE}`;
         jobs[i].found = foundList(merged, { ...t, x: t.x, y: t.y, w: t.w || jobs[i].tile.w, h: t.h || jobs[i].tile.h });
       }
       await run(idx2);
+      if (stopErr) throw stopErr;
       const okAll = results.filter(r => r && r.ok);
       merged = merge(okAll.map(srcOf), W, H);
     }
@@ -1314,10 +1505,17 @@ ${TEMPLATE}`;
           note: `část čtení selhala (${r.error}) – zkontrolujte tuto oblast nebo ji dočtěte` });
       }
     }
+    // zachráněné (useknuté) části → upozornění; data z nich se použila, nic se nezahodilo
+    if (truncatedKeys.length) {
+      const names = truncatedKeys.map(k => { const j = jobs.find(x => jobKey(x) === k); return j ? `${PASSES[j.pass].label} (${j.tile.label})` : k; });
+      merged.warnings.unshift(`${truncatedKeys.length} ${truncatedKeys.length === 1 ? 'část byla useknutá' : 'části byly useknuté'} (dlouhá odpověď nebo přerušené spojení): ${names.slice(0, 6).join('; ')}${names.length > 6 ? ' …' : ''}. ` +
+        'Použily se všechny hotové prvky, zbytek té oblasti mohl chybět – zkontrolujte ji' + (DEPTHS[cfg.depth] && DEPTHS[cfg.depth].check ? ' (kontrola úplnosti ji prošla znovu).' : '.'));
+    }
     const usd = usage.usd;
     return {
       result: merged,
       failedKeys: failed.map(r => jobKey(r.job)),
+      truncatedKeys, salvaged,
       calls, resumed,
       usage: { input: usage.input + usage.cache_read + usage.cache_write, output: usage.output, cache_read: usage.cache_read, model: modelUsed,
         requests: jobs.length, failed: failed.length, tiles: tiles.length, skipped: (cfg.skip || []).length, batch: !!cfg.batch, depth: cfg.depth || 'max', seconds: Math.round((Date.now() - t0) / 1000), usd },
@@ -1334,7 +1532,31 @@ ${TEMPLATE}`;
     return { result: transform(toResult(d), s), usage: { input: 0, output: 0, model: 'test (bez Claude)', requests: 0 } };
   }
 
+  /**
+   * [spolehlivost] předběžná kontrola klíče ZDARMA (seznam modelů se neúčtuje): neplatný klíč, model bez oprávnění
+   * nebo výpadek spojení se zjistí dřív, než se zaplatí první požadavek. → {ok, kind: 'key'|'net'|'other', text}
+   */
+  async function preflightKey(cfg, hooks = {}) {
+    if (!cfg.apiKey || !/^sk-ant-[\w-]{10,}$/.test(String(cfg.apiKey).trim())) return { ok: false, kind: 'key', text: 'API klíč chybí nebo nemá správný tvar (začíná „sk-ant-“). Zkontrolujte ho v Nastavení.' };
+    if (isOffline()) return { ok: false, kind: 'net', text: 'Telefon je bez internetu. Čtení potřebuje připojení – zkuste to po připojení.' };
+    let A = hooks.A || null;
+    try {
+      const client = hooks.client || new (A = await loadSdk())({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 30000 });
+      await client.models.retrieve(cfg.model);
+      return { ok: true };
+    } catch (e) {
+      const st = e && e.status;
+      if (st === 401 || st === 403 || st === 404 || isFatal(A, e)) return { ok: false, kind: 'key', text: friendlyError(A, e), error: e };
+      if (transientKind(e) === 'rate') return { ok: true, warn: friendlyError(A, e) };     // limit / přetížení: čtení si počká samo
+      if (transientKind(e) === 'net' || /import|module|fetch/i.test(String(e && e.message))) return { ok: false, kind: 'net', text: 'Server Anthropic teď není dostupný (' + ((e && e.message) || e) + '). Zkontrolujte internet a zkuste to znovu – nic se nezaplatilo.', error: e };
+      return { ok: false, kind: 'other', text: friendlyError(A, e), error: e };
+    }
+  }
+
   async function testKey(cfg) {
+    // tvar klíče a připojení se ověří bez dotazu na server
+    if (!cfg.apiKey || !/^sk-ant-[\w-]{10,}$/.test(String(cfg.apiKey).trim())) return { ok: false, text: 'Klíč chybí nebo nemá správný tvar – začíná „sk-ant-“. Zkopírujte ho celý z console.anthropic.com.' };
+    if (isOffline()) return { ok: false, text: 'Telefon je bez internetu – klíč ověříte po připojení.' };
     const A = await loadSdk();
     const client = new A({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true });
     try {
@@ -1344,7 +1566,7 @@ ${TEMPLATE}`;
   }
 
   return {
-    analyze, fake, testKey, estimate, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
+    analyze, fake, testKey, preflightKey, estimate, salvageJson, textToData, readMessage, callClaude, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
     SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult,
     _geo: { clipPoly, clipSeg, clipPolyline, mergeDims, mergeSegs, mergeWalls },
   };

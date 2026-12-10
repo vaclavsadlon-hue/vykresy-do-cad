@@ -21,8 +21,9 @@
   let projectId = null;
   try {
     window.confirm = () => true;
+    window.__testPreflight = { client: { models: { retrieve: async () => ({ id: 'sim' }) } } };     // kontrola klíče před čtením bez API
     Object.assign(App.settings, { apiKey: 'sk-ant-test-neplatny', testMode: false, depth: 'check', tiles: 'auto', vector: 'auto' });
-    const errStart = ErrLog.entries.length;
+    const errStart = new Date(Date.now() - 1000).toISOString();     // protokol drží jen 50 záznamů → podle času, ne podle pořadí
 
     /* ---------- 1. fotka → list ---------- */
     let t = T();
@@ -73,8 +74,8 @@
     await wait(500);
     const stored1b = await Store.get(projectId);
     const n1 = Object.keys(stored1b.read.parts).length;
-    ok('2 dvakrát 429 → čekání a opakování (v protokolu s request id)', ErrLog.entries.slice(errStart).filter(e => /limit API \(429\)/.test(e.message) && e.request_id === 'req_sim_429').length === 2,
-      ErrLog.entries.slice(errStart).filter(e => /429/.test(e.message)).map(e => e.message).join(' | '));
+    ok('2 dvakrát 429 → čekání a opakování (v protokolu s request id)', ErrLog.entries.filter(e => e.t >= errStart).filter(e => /limit API \(429\)/.test(e.message) && e.request_id === 'req_sim_429').length === 2,
+      ErrLog.entries.filter(e => e.t >= errStart).filter(e => /429/.test(e.message)).map(e => e.message).join(' | '));
     ok('2 přerušení: hotové části jsou v IndexedDB, project.ai zatím není', n1 >= 8 && !stored1b.ai && stored1.read && stored1b.read.finished === false, `uloženo ${n1} částí, volání ${calls.length}`);
     ok('2 tlačítko nabízí dokončení', /Dokončit čtení/.test($('btnRead').textContent), $('btnRead').textContent);
     const total = AI.plan(App.project.sheet, stored1b.read.cfg).jobs.length;
@@ -98,7 +99,7 @@
     ok('3 chyba je v dialogu, který nezmizel sám', dlgOpen() && /Čtení je uložené/.test(dlgTitle()), dlgTitle());
     await wait(8000);
     ok('3 dialog je vidět i po 8 s (zavírá jen uživatel)', dlgOpen());
-    ok('3 chyba rekonstrukce v protokolu chyb', ErrLog.entries.slice(errStart).some(e => e.step === 'rekonstrukce' && /Simulovaný pád/.test(e.message)));
+    ok('3 chyba rekonstrukce v protokolu chyb', ErrLog.entries.filter(e => e.t >= errStart).some(e => e.step === 'rekonstrukce' && /Simulovaný pád/.test(e.message)));
 
     /* ---------- 4. „↻ Přepočítat“ z dialogu – bez nového čtení ---------- */
     calls = [];
@@ -139,7 +140,7 @@
   } catch (e) {
     ok('test doběhl bez výjimky', false, e.stack || e.message);
   } finally {
-    window.confirm = origConfirm; AI.analyze = origAnalyze; PY.call = origCall;
+    window.confirm = origConfirm; AI.analyze = origAnalyze; PY.call = origCall; delete window.__testPreflight;
     Object.assign(App.settings, setBackup); App.saveSettings();
     window.TEST_TOK = { running: false, pass: rows.every(r => r[1]), rows, mereni, projectId };
     console.log('TEST TOKU:', window.TEST_TOK.pass ? 'VŠE PROŠLO' : 'SELHALO', JSON.stringify(mereni));

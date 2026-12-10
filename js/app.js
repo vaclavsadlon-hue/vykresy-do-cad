@@ -213,23 +213,92 @@ const App = (() => {
   }
 
   let saveChain = Promise.resolve();
-  /** uloží projekt (zápisy jdou po sobě – průběžné ukládání částí čtení běží souběžně) */
-  function saveProject() {
+  const isQuota = (e) => !!e && (e.name === 'QuotaExceededError' || /quota|málo místa|disk.*full|storage.*full/i.test(String(e.message || e)));
+  /** chyba uložení → srozumitelná chyba (plné úložiště, anonymní okno…) */
+  function storageError(e) {
+    const q = isQuota(e);
+    return Object.assign(new Error(q ? 'Úložiště telefonu je plné – projekt se nepodařilo uložit.' : 'Projekt se nepodařilo uložit do telefonu: ' + ((e && e.message) || e)),
+      { storage: true, quota: q, cause: e });
+  }
+
+  /* [spolehlivost] záchrana čtení: když IndexedDB odmítne zápis (plné úložiště), uloží se části čtení aspoň do
+     localStorage (malé, jen text) a při dalším otevření projektu se vrátí do projektu. */
+  const RESCUE_KEY = 'vykresy.zachrana';
+  const rescueAll = () => { try { return JSON.parse(localStorage.getItem(RESCUE_KEY) || '{}') || {}; } catch (e) { return {}; } };
+  function writeRescue(p) {
+    if (!p || !p.read || !p.read.id) return false;
+    try {
+      const all = rescueAll();
+      all[p.id] = { readId: p.read.id, t: Date.now(), parts: p.read.parts || {}, raw: p.read.raw || {}, batch: p.read.batch || null };
+      localStorage.setItem(RESCUE_KEY, JSON.stringify(all));
+      return true;
+    } catch (e) { ErrLog.add('záchrana čtení', e, { project: p.id }); return false; }
+  }
+  function clearRescue(p) {
+    try { const all = rescueAll(); if (p && all[p.id]) { delete all[p.id]; localStorage.setItem(RESCUE_KEY, JSON.stringify(all)); } } catch (e) { /* nic */ }
+  }
+  /** části z jiného zdroje (záchrana, jiná karta) doplnit do čtení projektu – nikdy nic nepřepíše */
+  function mergeRead(p, src) {
+    if (!p.read || !src || src.readId !== p.read.id) return 0;
+    let n = 0;
+    p.read.parts = p.read.parts || {};
+    for (const [k, v] of Object.entries(src.parts || {})) if (!p.read.parts[k] && v && v.data) { p.read.parts[k] = v; n++; }
+    p.read.raw = p.read.raw || {};
+    for (const [k, v] of Object.entries(src.raw || {})) if (!p.read.parts[k] && !p.read.raw[k]) { p.read.raw[k] = v; n++; }
+    if (src.batch) for (const [ph, b] of Object.entries(src.batch)) { p.read.batch = p.read.batch || {}; if (!p.read.batch[ph]) { p.read.batch[ph] = b; n++; } }
+    for (const k of Object.keys(p.read.parts)) if (p.read.failed) delete p.read.failed[k];
+    return n;
+  }
+  function applyRescue(p) {
+    const r = rescueAll()[p.id];
+    if (!r) return 0;
+    if (!p.read || p.read.id !== r.readId) { clearRescue(p); return 0; }
+    const n = mergeRead(p, r);
+    if (n) ErrLog.note('záchrana čtení', `do projektu vráceno ${n} zachráněných částí čtení`, { project: p.id });
+    return n;
+  }
+  /** jiná karta mohla mezitím uložit další části téhož čtení → doplnit (zápis by je jinak přepsal) */
+  async function mergeStored(p) {
+    if (!p.read || !p.read.id) return;
+    let cur = null;
+    try { cur = await Store.get(p.id); } catch (e) { return; }
+    if (!cur || !cur.read || cur.read.id !== p.read.id) return;
+    mergeRead(p, { readId: cur.read.id, parts: cur.read.parts, raw: cur.read.raw, batch: cur.read.batch });
+    if (!p.ai && cur.ai) { p.ai = cur.ai; p.usage = cur.usage; p.result = cur.result; p.read.finished = cur.read.finished; }
+  }
+
+  /**
+   * Uloží projekt (zápisy jdou po sobě – průběžné ukládání částí čtení běží souběžně).
+   * opts.strict: chyba uložení se vyhodí (čtení se zastaví – nesmí platit za části, které nejde uložit);
+   * jinak se jen zapíše do protokolu a ukáže. Při chybě se části čtení zkusí zachránit do localStorage.
+   */
+  function saveProject(opts = {}) {
     if (!project) return Promise.resolve();
     const p = project;
-    saveChain = saveChain.then(async () => {
+    const job = saveChain.then(async () => {
       p.updated = Date.now();
+      await mergeStored(p);
       cloud(C => C.saveProject(p));          // nastaví p.cloudSheet před uložením
-      try { await Store.put(p); }
-      catch (e) { ErrLog.add('ukládání projektu', e); toast('Projekt se nepodařilo uložit: ' + e.message, 7000); }
+      if (window.__testStorePut) await window.__testStorePut(p);      // testy: simulace plného úložiště
+      await Store.put(p);
+      clearRescue(p);
     });
-    return saveChain;
+    saveChain = job.catch(() => {});
+    return job.catch((e) => {
+      const err = storageError(e);
+      const rescued = writeRescue(p);
+      ErrLog.add('ukládání projektu', e, { project: p.id, quota: err.quota, zachrana: rescued ? 'localStorage' : 'ne' });
+      err.rescued = rescued;
+      if (opts.strict) throw err;
+      toast(err.message + (rescued ? ' Části čtení jsou zatím zachráněné jinde.' : ''), 7000);
+    });
   }
 
   async function openProject(id) {
     try {
       const p = await Store.get(id);
       if (!p) throw new Error('Projekt nenalezen.');
+      if (applyRescue(p)) { try { await Store.put(p); clearRescue(p); } catch (e) { ErrLog.add('záchrana čtení', e, { project: p.id }); } }
       await ensureCore();
       busy('Otevírám projekt…');
       const buf = new Uint8Array(await p.sheetPng.arrayBuffer());
@@ -262,23 +331,100 @@ const App = (() => {
     try { jobs = AI.plan(project.sheet, st.cfg).jobs; } catch (e) { return null; }
     const keys = jobs.map(AI.jobKey);
     const done = keys.filter(k => st.parts && st.parts[k]).length;
-    return { st, total: keys.length, done, left: keys.length - done, resumable: st.sig === AI.planSig(project.sheet, st.cfg) && keys.length - done > 0 };
+    const sigOk = st.sig === AI.planSig(project.sheet, st.cfg);
+    // [spolehlivost] vše přečtené, ale výsledek chybí (pád při skládání / ukládání) → „dokončit“ jen složí uložené části, nic se neplatí
+    const assemble = sigOk && done === keys.length && keys.length > 0 && !project.ai;
+    return { st, total: keys.length, done, left: keys.length - done, assemble, resumable: sigOk && (keys.length - done > 0 || assemble) };
+  }
+
+  /* [spolehlivost] předběžná kontrola před placeným čtením: vše, co jde ověřit ZDARMA, se ověří dřív,
+     než se zaplatí první požadavek (list, klíč, jádro, list v jádře, paměť, úložiště, připojení a klíč u Anthropicu). */
+  const MIN_FREE_MB = 25;
+  async function preflight(cfg) {
+    const stop = (title, message, hint, extra = {}) => {
+      idle();
+      ErrLog.report('kontrola před čtením', Object.assign(new Error(message), { name: 'Kontrola' }), { title, hint: (hint ? hint + ' ' : '') + 'Nic se nezaplatilo.', extra });
+      return false;
+    };
+    // 1) list
+    if (!project.sheet || !project.sheetPng || !project.sheetPng.size) return stop('Chybí list výkresu', 'Projekt nemá uložený list.', 'Naskenujte výkres znovu.');
+    // 2) klíč – tvar (bez sítě)
+    if (!cfg.apiKey || !/^sk-ant-[\w-]{10,}$/.test(String(cfg.apiKey).trim())) { show('settings'); return stop('Chybí API klíč', 'API klíč chybí nebo nemá správný tvar (začíná „sk-ant-“).', 'Zadejte ho v Nastavení → API klíč.'); }
+    // 3) jádro a list v jádře (obrázky výřezů dělá Python), 4) paměť jádra
+    try {
+      busy('Kontrola před čtením: výpočetní jádro…');
+      await ensureCore();
+      const mb = await PY.memory();
+      const dm = navigator.deviceMemory || 0;
+      if (mb && (mb > 900 || (dm && dm <= 2 && mb > 450))) {          // jádro po rekonstrukci drží hodně paměti → restart (uvolní ji)
+        ErrLog.note('kontrola před čtením', `paměť jádra ${mb} MB – restart jádra před čtením`, { wasm_mb: mb, deviceMemory: dm || null });
+        PY.restart(); sheetGen = -1;
+        await ensureCore();
+      }
+      await ensureSheet();
+    } catch (e) {
+      return stop('Výpočetní jádro není připravené', 'Jádro se nepodařilo spustit nebo do něj nahrát list: ' + (e.message || e),
+        PY.isMemoryError(e) || e.crashed ? 'Nejspíš došla paměť – zavřete ostatní aplikace a panely a zkuste to znovu.' : 'Při prvním spuštění je potřeba internet.', { crashed: !!e.crashed });
+    }
+    // 5) úložiště: volné místo + zkušební zápis projektu
+    try {
+      busy('Kontrola před čtením: úložiště…');
+      if (navigator.storage && navigator.storage.estimate) {
+        const e = await navigator.storage.estimate();
+        const free = (e.quota - e.usage) / 1e6;
+        if (e.quota && free < MIN_FREE_MB) return stop('V telefonu je málo místa', `Volné úložiště pro aplikaci: ${free.toFixed(0)} MB (potřeba aspoň ${MIN_FREE_MB} MB).`, 'Smažte staré projekty nebo uvolněte místo v telefonu.', { free_mb: Math.round(free) });
+      }
+      await saveProject({ strict: true });
+    } catch (e) {
+      return stop('Projekt nejde uložit', e.message, 'Přečtené části by nešlo průběžně ukládat. Uvolněte místo (staré projekty) a zkuste to znovu.', { quota: !!e.quota });
+    }
+    // 6) připojení a klíč u Anthropicu (seznam modelů – zdarma)
+    busy('Kontrola před čtením: API klíč a připojení…');
+    const k = await AI.preflightKey(cfg, window.__testPreflight || {});
+    if (!k.ok) {
+      if (k.kind === 'key') show('settings');
+      return stop(k.kind === 'net' ? 'Bez spojení se serverem Claude' : k.kind === 'key' ? 'API klíč nefunguje' : 'Kontrola klíče selhala', k.text, k.kind === 'net' ? 'Připojte se k internetu a zkuste to znovu.' : '');
+    }
+    if (k.warn) ErrLog.note('kontrola před čtením', k.warn);
+    idle();
+    return true;
   }
 
   let readSeq = 0;
+  /** souběh dvou karet / oken: jedno čtení téhož výkresu najednou (Web Locks); ve stejné kartě jen jedno čtení */
   /** opts (historie): {cfg: přepíše nastavení čtení (skip, depth, overview, focus), label: text do potvrzení} */
   async function readDrawing(mode, opts = {}) {
+    if (abortCtl) return toast('Čtení už běží.');
+    if (!project || settings.testMode || !navigator.locks) return readDrawingLocked(mode, opts);
+    const pid = project.id;
+    const r = await navigator.locks.request('vykresy-cteni-' + pid, { ifAvailable: true }, async (lock) => (lock ? readDrawingLocked(mode, opts) : 'locked'));
+    if (r === 'locked') {
+      ErrLog.note('čtení', 'čtení odmítnuto – stejný výkres se už čte v jiné kartě / okně', { project: pid });
+      ErrLog.dialog({ title: 'Výkres se už čte jinde', message: 'Tento výkres se právě čte v jiné kartě nebo okně aplikace.',
+        hint: 'Aby se nic neplatilo dvakrát, čte se jen na jednom místě. Počkejte, až čtení tam doběhne, nebo ho tam zrušte – hotové části se uloží a tady pak jde čtení dokončit.' });
+    }
+    return r;
+  }
+
+  async function readDrawingLocked(mode, opts = {}) {
     if (!project) return toast('Nejdřív naskenujte výkres.');
     if (!settings.testMode && !settings.apiKey) { show('settings'); return toast('Zadejte API klíč Anthropic (nebo zapněte testovací režim).', 6000); }
+    if (!settings.testMode) {           // jiná karta mohla mezitím uložit části (nebo výsledek) → načíst aktuální stav
+      try { const cur = await Store.get(project.id); if (cur && cur.read && (!project.read || cur.read.id === project.read.id)) { if (!project.read) project.read = cur.read; else await mergeStored(project); } } catch (e) { /* nic */ }
+      applyRescue(project);
+    }
     const rs = settings.testMode ? null : readState();
     let resume = false;
     if (rs && rs.resumable && mode !== 'new') {
       if (mode === 'resume') resume = true;
-      else if (confirm(`Rozpracované čtení: hotovo ${rs.done} z ${rs.total} částí, zbývá ${rs.left}.\n\nOK = DOKONČIT (zaplatí se jen chybějící části)\nZrušit = další možnosti`)) resume = true;
+      else if (rs.assemble ? confirm(`Všech ${rs.total} částí čtení je uložených, chybí jen složení výsledku.\n\nOK = SLOŽIT (nic se neplatí)\nZrušit = další možnosti`)
+        : confirm(`Rozpracované čtení: hotovo ${rs.done} z ${rs.total} částí, zbývá ${rs.left}.\n\nOK = DOKONČIT (zaplatí se jen chybějící části)\nZrušit = další možnosti`)) resume = true;
       else if (!confirm('Přečíst celý výkres ZNOVU od začátku? Uložené části se zahodí a zaplatí se znovu všechny.')) return;
     } else if (project.ai && mode !== 'new' && !settings.testMode && !confirm('Výkres už je přečtený. Přečíst ho celý znovu (znovu se zaplatí)? Dosavadní čtení zůstane v záložce Verze.')) return;
     const cfg = resume ? { ...settings, ...rs.st.cfg, apiKey: settings.apiKey }
       : { ...readCfg(settings), ...(opts.cfg || {}) };
+    // předběžná kontrola (zdarma) – i při navázání (klíč, jádro, úložiště, připojení); jen složení uložených částí ji nepotřebuje
+    if (!settings.testMode && !(resume && rs.assemble) && !(await preflight(cfg))) return;
     if (!settings.testMode && !resume) {
       // [úspora] výřezy bez kresby se Claudovi neposílají (Python jádro: linework.tile_content)
       if (opts.cfg && opts.cfg.skip) { /* dočtení: výřezy vybrala historie */ }
@@ -299,16 +445,18 @@ const App = (() => {
     }
     if (!settings.testMode && !resume) {
       const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
-      project.read = { id: newId(), sig: AI.planSig(project.sheet, c), cfg: c, started: Date.now(), updated: Date.now(), parts: {}, failed: {}, finished: false };
-      await saveProject();
+      project.read = { id: newId(), sig: AI.planSig(project.sheet, c), cfg: c, started: Date.now(), updated: Date.now(), parts: {}, raw: {}, failed: {}, finished: false };
+      try { await saveProject({ strict: true }); }
+      catch (e) { project.read = null; return error(e, 'čtení', 'Čtení nejde začít – projekt nejde uložit (nic se nezaplatilo)'); }
     }
     const st = project.read;
     if (st && !st.id) st.id = newId();       // čtení rozpracované ve starší verzi
+    if (st && !st.raw) st.raw = {};
     const my = ++readSeq;
     op('cteni', settings.testMode ? 'čtení – testovací režim' : resume ? 'navázání rozpracovaného čtení' : 'čtení výkresu Claudem',
       settings.testMode ? { test: true } : { resume, model: cfg.model, effort: cfg.effort, tiles: cfg.tiles, depth: cfg.depth, cteni_id: st && st.id });
-    abortCtl = new AbortController();
-    busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? 'Navazuji na rozpracované čtení…' : 'Claude čte výkres…', !settings.testMode);
+    abortCtl = new AbortController(); const myCtl = abortCtl;
+    busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? (rs.assemble ? 'Skládám uložené části…' : 'Navazuji na rozpracované čtení…') : 'Claude čte výkres…', !settings.testMode);
     $('busyNote').hidden = settings.testMode;
     let wake = null, wentHidden = false;
     const lock = async () => { try { if (!settings.testMode && navigator.wakeLock && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* jen pomoc */ } };
@@ -320,74 +468,115 @@ const App = (() => {
         if (wentHidden) toast('Vítejte zpět – čtení pokračuje. Části přerušené na pozadí se pošlou znovu. Nechte appku otevřenou.', 7000);
       }
     };
+    const onNet = () => { if (my === readSeq && abortCtl) ErrLog.note('čtení', navigator.onLine ? 'připojení k internetu obnoveno – čtení pokračuje' : 'telefon ztratil připojení – čtení čeká (nic se neplatí)'); };
+    // zavření karty / okna během čtení: varování (rozběhnuté části by se zahodily); hotové části zůstanou uložené
+    const onUnload = (ev) => { if (my === readSeq && abortCtl && !(st && st.cfg && st.cfg.batch)) { ev.preventDefault(); ev.returnValue = ''; } };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('online', onNet); window.addEventListener('offline', onNet);
+    window.addEventListener('beforeunload', onUnload);
     await lock();
     ErrLog.begin('čtení', { project: project.id });
+    let r = null;
     try {
-      const r = settings.testMode
+      r = settings.testMode
         ? await AI.fake(project.sheet)
         : await AI.analyze(project.sheet, cfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal, {
           saved: st.parts,
+          savedRaw: st.raw,
           batch: st.batch,
-          onBatch: async (phase, info) => { st.batch = st.batch || {}; if (info) st.batch[phase] = info; else delete st.batch[phase]; st.updated = Date.now(); await saveProject(); },
-          onPart: async (k, rec) => { st.parts[k] = rec; delete st.failed[k]; st.updated = Date.now(); await saveProject(); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id }); },
-          onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts }); },
+          // každá zaplacená odpověď se uloží HNED (ještě před zpracováním); selže-li uložení, čtení se zastaví
+          onRaw: async (k, rec) => { st.raw[k] = rec; st.updated = Date.now(); await saveProject({ strict: true }); },
+          onBatch: async (phase, info) => { st.batch = st.batch || {}; if (info) st.batch[phase] = info; else delete st.batch[phase]; st.updated = Date.now(); await saveProject({ strict: true }); },
+          onPart: async (k, rec) => { st.parts[k] = rec; delete st.raw[k]; delete st.failed[k]; st.updated = Date.now(); await saveProject({ strict: true }); op('cteni_cast', 'hotová část ' + k, { part: k, cteni_id: st.id, ...(rec.truncated ? { useknuta: rec.truncated, prvku: rec.items } : {}) });
+            // [spolehlivost] část rozjetá před zrušením doběhla až po něm – je zaplacená a uložená, počty v UI se musí srovnat
+            if (abortCtl !== myCtl && project && project.read === st) { renderReview(); const r = readState(); if (r) toast(`Doběhla ještě část rozjetá před zrušením – uložena. Hotovo ${r.done} z ${r.total}.`, 5000); } },
+          onFail: (k, e, info) => { st.failed[k] = info.message; ErrLog.add('čtení – část ' + k, e, { part: k, attempts: info.attempts, refusal: e && e.refusal ? true : undefined, truncated: e && e.truncated ? true : undefined }); },
           onEvent: (type, info) => {
             if (type === 'rate_limit') ErrLog.note('čtení', `limit API (${info.status || '?'}) u části ${info.key}: čekám ${info.wait_s} s, souběh ${info.was} → ${info.limit}`, { status: info.status, request_id: ErrLog.describe(info.error).request_id });
             else if (type === 'retry') ErrLog.note('čtení', `dočasná chyba u části ${info.key} (${ErrLog.describe(info.error).message}) – opakuji za ${info.wait_s} s`, { status: info.status });
             else if (type === 'save_failed') ErrLog.add('ukládání části', { message: info.message }, { part: info.key });
+            else if (type === 'salvaged') ErrLog.note('čtení', `část ${info.key} se nedočetla – použito ${info.items} hotových prvků z přerušené odpovědi`, { part: info.key });
+            else if (type === 'batch_adopted') ErrLog.note('čtení', `dávka ${info.id} už na serveru vznikla – převzata (neposílá se znovu)`);
+            else if (type === 'offline') ErrLog.note('čtení', `bez internetu – část ${info.key} čeká na připojení`, { part: info.key });
           },
         });
-      // 1) výsledek čtení uložit hned – rekonstrukce může spadnout, zaplacené čtení zůstane
-      project.ai = r.result; project.usage = r.usage;
-      if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); AI.recordUsage(st.parts, st.cfg); }
-      project.result = null;
-      cloud(C => C.saveRead(project, r, { test: settings.testMode }));
-      // historie: čtení jako nová verze; dočtení / druhé čtení se rovnou sloučí (project.ai = sloučený výsledek)
-      const hv = hist ? await hist.afterRead(project, r, { test: settings.testMode, cfg: settings.testMode ? cfg : (st && st.cfg) || cfg }) : null;
-      op('cteni_hotovo', settings.testMode ? 'testovací výstup načten' : 'čtení dokončeno', { usage: r.usage, chybi: r.failedKeys ? r.failedKeys.length : 0, cteni_id: project.cteniId || null });
-      await saveProject();
-      ErrLog.end();
-      // 2) rekonstrukce zvlášť
-      try { await reconstruct(true); }
-      catch (e) {
-        idle(); renderReview();
-        ErrLog.report('rekonstrukce', e, {
-          title: 'Čtení je uložené, ale výpočet modelu selhal',
-          hint: 'Přečtená data zůstala v projektu. Zkuste „Přepočítat“ – Claude se znovu neplatí.' + (PY.isMemoryError(e) || e.crashed ? ' Příčinou byl nejspíš nedostatek paměti – přepočet poběží v úsporném režimu.' : ''),
-          actions: [{ label: 'Přepočítat', icon: 'refresh', primary: true, run: recalc }],
-        });
-        return;
-      }
-      idle();
-      renderReview();
-      const w = project.result.warnings.filter(x => x.level !== 'info').length;
-      const miss = r.failedKeys && r.failedKeys.length;
-      if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
-        hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: 'Dočíst chybějící části', icon: 'resume', primary: true, run: () => readDrawing('resume') }] });
-      else if (hv && hv.merged) toast(`Sloučeno s předchozím čtením (verze #${hv.merged.cislo}): shoda ${hv.merged.shoda.agree}, liší se ${hv.merged.shoda.conflict}, jen v části čtení ${hv.merged.shoda.single}. Nejistá místa jsou v upozorněních.`, 8000);
-      else toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
     } catch (e) {
       ErrLog.end();
       idle(); renderReview();
       const rs2 = readState();
       const kept = rs2 && rs2.done ? `Hotové části (${rs2.done} z ${rs2.total}) jsou uložené v telefonu. ` : '';
       cloud(C => C.saveReadState(project, abortCtl && abortCtl.signal.aborted ? 'zruseno' : 'chyba'));
+      const resumeAct = rs2 && rs2.resumable && (rs2.done || rs2.assemble) ? [{ label: rs2.assemble ? 'Složit výsledek (zdarma)' : 'Dokončit čtení', icon: 'resume', primary: true, run: () => readDrawing('resume') }] : [];
       if (abortCtl && abortCtl.signal.aborted) {
         ErrLog.note('čtení', 'čtení zrušeno uživatelem');
         toast(`Čtení přerušeno. ${kept}${kept ? 'Dokončíte ho tlačítkem „Dokončit čtení“.' : ''}`, 7000);
+      } else if (e && e.storage) {
+        const n = st ? Object.keys(st.parts || {}).length : 0;
+        ErrLog.report('čtení – úložiště', e, {
+          title: 'Úložiště je plné – čtení zastaveno',
+          message: e.message,
+          hint: `Další části se neposílají (neplatí se za nic, co nejde uložit). Přečtených částí: ${n}` + (e.cause && e.cause.rescued ? ' – jsou zachráněné mimo projekt a vrátí se při dalším otevření.' : ' – jsou zatím jen v paměti: neodcházejte z aplikace a stáhněte si zálohu.') +
+            ' Uvolněte místo (smažte staré projekty) a dejte „Zkusit uložit znovu“ a pak „Dokončit čtení“.',
+          actions: [{ label: 'Zkusit uložit znovu', icon: 'refresh', primary: true, run: async () => { try { await saveProject({ strict: true }); toast('Uloženo. Teď můžete čtení dokončit.', 6000); renderReview(); } catch (x) { error(x, 'ukládání projektu', 'Stále nejde uložit – uvolněte místo'); } } },
+            { label: 'Stáhnout zálohu', icon: 'download', run: backup }],
+        });
+      } else if (e && e.preflight) {
+        ErrLog.report('čtení – příprava', e, { title: 'Čtení nezačalo', hint: (PY.isMemoryError(e) || e.crashed ? 'Výpočetní jádro spadlo – nejspíš došla paměť. Zavřete ostatní aplikace a zkuste to znovu. ' : '') + 'Nic se nezaplatilo.', actions: resumeAct });
       } else {
         ErrLog.report('čtení', e, {
-          title: 'Čtení se nedokončilo',
-          hint: kept ? kept + 'Tlačítkem „Dokončit čtení“ navážete – zaplatí se jen chybějící části.' : 'Nic se nepřečetlo. Zkontrolujte internet a API klíč a zkuste to znovu.',
-          actions: rs2 && rs2.resumable && rs2.done ? [{ label: 'Dokončit čtení', icon: 'resume', primary: true, run: () => readDrawing('resume') }] : [],
+          title: rs2 && rs2.assemble ? 'Části jsou přečtené, ale výsledek se nepodařilo složit' : 'Čtení se nedokončilo',
+          hint: rs2 && rs2.assemble ? 'Všechny části jsou uložené. Složení zkuste znovu – nic se neplatí.' : kept ? kept + 'Tlačítkem „Dokončit čtení“ navážete – zaplatí se jen chybějící části.' : 'Nic se nepřečetlo. Zkontrolujte internet a API klíč a zkuste to znovu.',
+          actions: resumeAct,
         });
       }
+      return;
     } finally {
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('online', onNet); window.removeEventListener('offline', onNet);
+      window.removeEventListener('beforeunload', onUnload);
       $('busyNote').hidden = true;
       abortCtl = null; if (wake) wake.release().catch(() => {});
     }
+    // 1) výsledek čtení uložit hned – rekonstrukce může spadnout, zaplacené čtení zůstane
+    let hv = null;
+    try {
+      project.ai = r.result; project.usage = r.usage;
+      if (st && !settings.testMode) { st.finished = !(r.failedKeys && r.failedKeys.length); st.usage = r.usage; st.updated = Date.now(); AI.recordUsage(st.parts, st.cfg); }
+      project.result = null;
+      cloud(C => C.saveRead(project, r, { test: settings.testMode }));
+      // historie: čtení jako nová verze; dočtení / druhé čtení se rovnou sloučí (project.ai = sloučený výsledek)
+      hv = hist ? await hist.afterRead(project, r, { test: settings.testMode, cfg: settings.testMode ? cfg : (st && st.cfg) || cfg }) : null;
+      op('cteni_hotovo', settings.testMode ? 'testovací výstup načten' : 'čtení dokončeno', { usage: r.usage, chybi: r.failedKeys ? r.failedKeys.length : 0, useknute: r.truncatedKeys ? r.truncatedKeys.length : 0, cteni_id: project.cteniId || null });
+      await saveProject({ strict: !settings.testMode });
+    } catch (e) {
+      // výsledek je v paměti, části v projektu (nebo v záchraně) → složení jde zopakovat zdarma
+      ErrLog.end(); idle(); renderReview();
+      ErrLog.report('čtení – uložení výsledku', e, { title: 'Výkres je přečtený, ale výsledek nejde uložit',
+        hint: 'Přečtené části jsou uložené – výsledek se dá kdykoli složit znovu zdarma. Uvolněte místo a dejte „Zkusit uložit znovu“.',
+        actions: [{ label: 'Zkusit uložit znovu', icon: 'refresh', primary: true, run: async () => { try { await saveProject({ strict: true }); toast('Uloženo.'); } catch (x) { error(x, 'ukládání projektu'); } } }, { label: 'Stáhnout zálohu', icon: 'download', run: backup }] });
+    }
+    ErrLog.end();
+    // 2) rekonstrukce zvlášť – její pád nesmí sáhnout na přečtená data
+    try { await reconstruct(true); }
+    catch (e) {
+      idle(); renderReview();
+      ErrLog.report('rekonstrukce', e, {
+        title: 'Čtení je uložené, ale výpočet modelu selhal',
+        hint: 'Přečtená data zůstala v projektu. Zkuste „Přepočítat“ – Claude se znovu neplatí.' + (PY.isMemoryError(e) || e.crashed ? ' Příčinou byl nejspíš nedostatek paměti – přepočet poběží v úsporném režimu.' : ''),
+        actions: [{ label: 'Přepočítat', icon: 'refresh', primary: true, run: recalc }],
+      });
+      return;
+    }
+    idle();
+    renderReview();
+    const w = project.result.warnings.filter(x => x.level !== 'info').length;
+    const miss = r.failedKeys && r.failedKeys.length;
+    if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
+      hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: 'Dočíst chybějící části', icon: 'resume', primary: true, run: () => readDrawing('resume') }] });
+    else if (r.truncatedKeys && r.truncatedKeys.length) ErrLog.dialog({ title: 'Čtení doběhlo – některé části byly useknuté', message: `${r.truncatedKeys.length} ${r.truncatedKeys.length === 1 ? 'část měla' : 'části měly'} příliš dlouhou odpověď nebo se přerušilo spojení. Použilo se vše, co Claude stihl napsat (nic zaplaceného se nezahodilo).`,
+      hint: 'Ty oblasti zkontrolujte – jsou v upozorněních. Při dalším čtení podobného výkresu zvolte v Nastavení víc výřezů.' });
+    else if (hv && hv.merged) toast(`Sloučeno s předchozím čtením (verze #${hv.merged.cislo}): shoda ${hv.merged.shoda.agree}, liší se ${hv.merged.shoda.conflict}, jen v části čtení ${hv.merged.shoda.single}. Nejistá místa jsou v upozorněních.`, 8000);
+    else toast(w ? `Hotovo – ${w} míst ke kontrole.` : 'Hotovo – bez závažných upozornění.', 5000);
   }
 
   /** list v jádře: po restartu jádra (pád, nedostatek paměti) ho nahrát znovu z projektu */
@@ -402,6 +591,7 @@ const App = (() => {
   }
 
   const LOWMEM_WARN = 'Úsporný režim: celá kresba se kvůli paměti telefonu NEpřevedla na vektory (v DXF jsou zdi, otvory, kóty, texty a šrafy ze čtení a sken jako podklad). Plnou vektorizaci spusťte na počítači nebo v Nastavení → Vektorizace.';
+  const VECTOR_OFF_NOTE = 'Vektorizace celé kresby je vypnutá v Nastavení – v DXF jsou zdi, otvory, kóty, texty a šrafy ze čtení a sken jako podklad. Zapnete ji v Nastavení → Vektorizace.';
   async function reconstruct(save = true) {
     await ensureSheet();
     busy('Přichytávám na čáry a počítám z kót…');
@@ -420,7 +610,8 @@ const App = (() => {
         res = await PY.call('reconstruct', { ai: project.ai, options: { vectorize: false } });
       }
     } finally { ErrLog.end(); }
-    if (!full || project.lowMem) res.warnings.unshift({ level: 'warn', text: LOWMEM_WARN });
+    if (project.lowMem) res.warnings.unshift({ level: 'warn', text: LOWMEM_WARN });
+    else if (!full) res.warnings.unshift({ level: 'info', text: VECTOR_OFF_NOTE });
     project.result = res;
     if (save) {
       cloud(C => C.saveResult(project, res));
@@ -455,7 +646,7 @@ const App = (() => {
   function renderReview() {
     $('projName').value = project ? project.name : '';
     const rs = project ? readState() : null;
-    $('btnRead').textContent = rs && rs.resumable ? (rs.st.finished === false && project.ai ? `Dočíst chybějící části (${rs.left})` : `Dokončit čtení (zbývá ${rs.left} z ${rs.total})`)
+    $('btnRead').textContent = rs && rs.resumable ? (rs.assemble ? 'Dokončit čtení (složit, zdarma)' : rs.st.finished === false && project.ai ? `Dočíst chybějící části (${rs.left})` : `Dokončit čtení (zbývá ${rs.left} z ${rs.total})`)
       : project && project.ai ? 'Přečíst znovu' : 'Přečíst výkres';
     $('btnRead').dataset.icon = rs && rs.resumable ? 'resume' : 'search';
     $('btnRecalc').disabled = !(project && project.ai); $('btnRecalc').classList.toggle('primary', dirty);
@@ -891,7 +1082,8 @@ const App = (() => {
     chip.hidden = !s.user;
     if (!s.user) { $('acctBar').hidden = true; return; }
     let txt, cls, ico;
-    if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
+    if (s.authExpired) { txt = 'přihlásit znovu'; cls = 'bad'; ico = 'user'; }
+    else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
     else if (s.pending) { txt = `${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; ico = s.online ? 'cloud-up' : 'cloud-off'; }
     else { txt = 'uloženo'; cls = 'ok'; ico = 'cloud-check'; }
     chip.textContent = txt; chip.className = 'chip cloudchip ' + cls; chip.dataset.icon = ico;
@@ -1139,7 +1331,7 @@ const App = (() => {
   return {
     init, show, busy, idle, progress, toast, error, saveSettings, addOriginal, applyAi, readDrawing, readCfg: () => readCfg(settings),
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, readDrawing, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, get pendingOrig() { return pendingOrig; } },
+    _debug: { buildExport, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, get pendingOrig() { return pendingOrig; } },
   };
 })();
 

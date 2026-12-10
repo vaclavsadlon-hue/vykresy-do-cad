@@ -248,6 +248,9 @@
       ok('A: blok poznámek celý (useknutá část nahrazena)', A.s.notesOk, A.res.result.notes.map(n => n.text.replace(/\n/g, ' ⏎ ')).join(' | '));
       ok('A: dvojí kóta 1500(870): value_mm i value_alt_mm', A.s.dualOk);
       ok('A: razítko, měřítko, název', r.title_block.project === truth.title_block.project && r.drawing.scale_denominator === 100 && !!r.title_block_bbox, r.drawing.title);
+      const prep = A.prog.filter(x => /Připravuji obrázky výřezů/.test(x[2])).length;   // [spolehlivost] příprava obrázků před placením
+      A.prog = A.prog.filter(x => !/Připravuji obrázky výřezů/.test(x[2]));
+      ok('A: obrázky všech výřezů připravené před prvním požadavkem', prep === 13, `${prep} obrázků`);
       ok('A: průběh hlášen po každé části', A.prog.length === 50 && A.prog[A.prog.length - 1][0] === 49, `${A.prog.length} hlášení, poslední: ${A.prog[A.prog.length - 1][2].replace('\n', ' | ')}`);
       ok('A: kontrola úplnosti dostala seznam nalezeného', A.sim.calls.filter(c => c.pass === 'check').every(c => /KONTROLA ÚPLNOSTI/.test(c.text) && c.text.length > 600),
         `seznam ${Math.round(Math.max(...A.sim.calls.filter(c => c.pass === 'check').map(c => c.len)) / 1000)} tis. znaků max.`);

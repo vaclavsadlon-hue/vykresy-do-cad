@@ -13,7 +13,7 @@ const ErrLog = (() => {
   const KEY = 'vykresy.errlog';
   const RUN_KEY = 'vykresy.running';
   const MAX = 50;
-  const BUILD = 'ucty-cloud-2026-12-09';
+  const BUILD = 'spolehlivost-2026-12-09';
 
   function load() { try { const a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function store(a) {
