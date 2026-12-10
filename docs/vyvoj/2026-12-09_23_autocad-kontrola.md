@@ -97,3 +97,10 @@ Snímky (vykreslení tisknutých hladin přes ezdxf) leží mimo repozitář ve 
 - Asociativní šrafy a kóty: obrysy zdí jako uzavřené LWPOLYLINE (z `walls[mat]` loops), `hatch.associate(path, [pline])`. U kót vazba na vrcholy obrysu přes DIMASSOC (ezdxf ji neumí vytvořit, šlo by to až skriptem v AutoCADu).
 - `_replace_duplicates` se dá ladit parametry `tol` (0,6 mm) a podílem (0,9). Pro texty, které AI posune, by pomohlo porovnat obsah textu s rozpoznaným tahem.
 - AutoCAD 2027 je na `C:\terezka\AutoCAD 2027\`. Pro automatický AUDIT by bylo potřeba převést DXF na DWG (accoreconsole DXF neotevře).
+
+## Kontrola přímo v AutoCADu 2027 (uživatel otevřel KONTROLA_po.dxf)
+- **Model:** výkres se načte v mm 1:1, hladiny i barvy odpovídají. Kontrolní kroužky jsou na obrazovce vidět, ale netisknou se.
+- **Rozvržení `A3 1-100` bylo prázdné** (chyba v první verzi). `page_setup(scale=1)` v ezdxf nebere 1 jako 1:1, ale jako index standardního měřítka 1 = 1/128″ = 1′. Hlavní výřez papíru tak dostal střed 322 560 a výšku 501 811 mm a AutoCAD ukázal prázdný papír. **Opraveno:** `scale=(1, 1)`. Hlavní výřez má teď střed (210; 148,5) a výšku 326,7 mm, výřez výkresu 420 × 297 mm v měřítku 1:100.
+- **Hláška „Proxy informace – chybějící aplikace ISM“:** v DXF nejsou žádné proxy objekty. ISM je modul AutoCADu pro rastrové obrázky (třídy IMAGE / RASTERVARIABLES). Hláška se týká jen podkladu skenu v hladině `SKEN`. Stačí potvrdit výchozí „Zobrazovat proxy grafiku“, výkres se tím nemění. **Zbývá** ověřit, proč tato instalace AutoCADu ISM při otevření DXF nenačte. Kdyby to vadilo, dá se sken vynechat z DXF a vkládat ho až v AutoCADu (příkaz PŘIPOJIT / ATTACH).
+- **DXF nebo DWG:** appka běží v prohlížeči telefonu (ezdxf v Pyodide) a umí zapsat jen DXF, protože DWG je uzavřený formát Autodesku. AutoCAD otevře DXF beze ztrát. Pro další práci stačí po otevření jednou *Uložit jako → DWG*.
+- Pozor na zkratky v české verzi: `Z` není ZOOM, ale EKVIDISTANTA. Psaní příkazů s podtržítkem otevírá našeptávač, který nástroj pro ovládání přeruší.

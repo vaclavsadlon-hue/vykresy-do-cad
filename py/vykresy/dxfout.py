@@ -266,7 +266,8 @@ def _layout(doc, S, sw, sh):
     if old is not None:
         doc.layouts.rename("Layout1", name)
     lay = doc.layouts.get(name) if name in doc.layouts else doc.layouts.new(name)
-    lay.page_setup(size=(fw, fh), margins=(0, 0, 0, 0), units="mm", scale=1, name=f"ISO_full_bleed_{fmt}_({max(fw, fh):.2f}_x_{min(fw, fh):.2f}_MM)",
+    lay.page_setup(size=(fw, fh), margins=(0, 0, 0, 0), units="mm", scale=(1, 1),   # tisk 1:1 (int by byl index standardního měřítka, 1 = 1/128")
+                   name=f"ISO_full_bleed_{fmt}_({max(fw, fh):.2f}_x_{min(fw, fh):.2f}_MM)",
                    device="DWG To PDF.pc3")
     try:
         lay.dxf_layout.dxf.current_style_sheet = "monochrome.ctb"
