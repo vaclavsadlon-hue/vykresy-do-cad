@@ -143,3 +143,21 @@ Závěry:
   - ruční opravy se do sloučení nepřenášejí (zůstávají ve své verzi);
   - `Cloud` by mohl dostat veřejné `enqueue`/`select` místo `_debug` (historie je zatím používá přes `_debug`, aby nebylo nutné měnit `cloud.js` v souběhu).
 - **Lokální:** `.claude/launch.json` dostal v pracovní kopii konfiguraci `app-historie` (port 8771), protože 8765 držel server jiné session. Necommitováno.
+
+## Doplněk 2026-12-10: migrace 03 na ostrém Supabase
+Migraci `20261210_03_historie_cteni.sql` jsem aplikoval na projekt `bryqofaojvqywhsctyjz` přes SQL Editor v Chromu, se souhlasem uživatele. Výsledek: „Success. No rows returned“. Nic se nemazalo.
+
+Ověření čtecími dotazy:
+- nové sloupce v `cteni`: 10/10;
+- RLS zapnuté, 1 politika `vlastni` (ALL, authenticated, `user_id = auth.uid()` v USING i CHECK);
+- kontrola `cteni_zdroj_check` i index `cteni_projekt_cislo` existují;
+- `anon` nemá na `cteni` právo select, insert, update ani delete;
+- `cteni` má zatím 0 řádků.
+
+Simulace rolí (blok končí výjimkou, vše se vrátilo, nic se neuložilo):
+- `anon` čtení odepřeno;
+- `anon` zápis odepřen (42501);
+- přihlášený s jiným uid vidí 0 řádků;
+- zápis cizího řádku odepřen (42501: new row violates row-level security policy).
+
+Appka po nasazení zjistí sloupce sama (`checkCols`) a začne posílat celé verze (opravy, exporty, sken, shoda).
