@@ -20,8 +20,8 @@ LAYERS = [
     # název, barva ACI, typ čáry, tloušťka (1/100 mm), zapnuto
     ("ZDIVO", 7, "Continuous", 50, True),
     ("ZDIVO_SRAFA", 8, "Continuous", 13, True),
-    ("OKNA", 4, "Continuous", 25, True),
-    ("DVERE", 30, "Continuous", 25, True),
+    ("OKNA", 4, "Continuous", 18, True),      # pravidla bod 5: okna a dveře tenkou čarou 0,18
+    ("DVERE", 30, "Continuous", 18, True),
     ("KOTY", 2, "Continuous", 18, True),
     ("TEXT", 7, "Continuous", 25, True),
     ("MISTNOSTI", 5, "Continuous", 25, True),
@@ -90,11 +90,317 @@ MAT_CZ = {"brick": "cihelné zdivo", "block": "tvárnicové zdivo", "stone": "ka
           "reinforced_concrete": "železobeton", "partition": "příčky", "wood": "dřevo", "insulation": "izolace", "unknown": "neurčeno"}
 
 
+# ---------------------------------------------------------------- kontrola v AutoCADu (zápis 23)
+# hladiny, které session autocad-kontrola přidává (mimo seznam LAYERS, aby se nepletla se změnami hladin z knowhow-druhy)
+LAYERS_EXTRA = [
+    ("LEGENDA", 7, "Continuous", 18, True),
+    ("KRESBA_NAHRAZENA", 8, "Continuous", 13, False),   # tahy ze skenu, které nahradil chytrý prvek (kóta, text, zeď, šrafa, osa)
+    ("VYREZY", 8, "Continuous", 13, True),               # rámečky výřezů v rozvržení
+]
+# hladiny, které se netisknou (pomocné, kontrolní, podklad)
+NOPLOT = {"KONTROLA", "SKEN", "RAM_LISTU", "PODKLAD_NEZARAZENO", "PODKLAD_CARY", "MISTNOSTI_OBRYS", "KOTY_DOPLNENE",
+          "KRESBA_NAHRAZENA", "VYREZY", "Defpoints"}
+# starší hladiny, které se po exportu smažou, když v nich nic není (nové jsou ZDIVO_NOSNE/PRICKY, SRAFA_*, HRANY_*)
+LEGACY_EMPTY = {"ZDIVO", "ZDIVO_SRAFA", "CARY_OSTATNI", "SKRYTE", "PODKLAD_NEZARAZENO", "PODKLAD_CARY", "KRESBA_OTVORY", "MISTNOSTI_OBRYS"}
+LAYER_DESC = {
+    "ZDIVO_NOSNE": "obrysy nosných zdí v řezu (0,70)", "ZDIVO_PRICKY": "obrysy příček (0,35)", "SLOUPY": "obrysy sloupů",
+    "OKNA": "okna (bloky OKNO)", "DVERE": "dveře (bloky DVERE)", "KOTY": "kóty – DIMENSION, styl KOTY",
+    "KOTY_DOPLNENE": "kóty změřené z kresby, nepřečtené – netiskne se, ověřit", "KOTY_KRESBA": "kóty ze skenu jen jako kresba",
+    "OSY": "osy – čára", "OSY_ZNACKY": "kroužky os", "TEXT": "texty", "MISTNOSTI": "popisy místností", "LEGENDA": "legenda materiálů",
+    "KONTROLA": "co zkontrolovat – netiskne se", "SKEN": "sken jako podklad – netiskne se",
+    "KRESBA_NAHRAZENA": "tahy ze skenu nahrazené chytrým prvkem – vypnuto, netiskne se",
+    "KRESBA_NEZARAZENO": "kresba ze skenu, nezařazená", "RAM_LISTU": "okraj papíru – netiskne se", "VYREZY": "výřezy rozvržení",
+}
+# typy čar v mm na papíře (ISO 128 / ČSN 01 3420: čárky 3–12 mm, mezery 1–2 mm); LTSCALE = měřítko → v modelu i ve výřezu 1:S sedí
+LINETYPES_MM = [
+    ("DASHED", "Čárkovaná __ __ __", [5.5, 4.0, -1.5]),
+    ("HIDDEN", "Čárkovaná krátká _ _ _", [3.5, 2.5, -1.0]),
+    ("CENTER", "Čerchovaná s dlouhými čárkami ____ . ____", [15.0, 12.0, -1.5, 0.0, -1.5]),
+    ("DASHDOT", "Čerchovaná __ . __ .", [9.0, 6.0, -1.5, 0.0, -1.5]),
+    ("DIVIDE", "Čerchovaná se dvěma tečkami ____ . . ____", [16.5, 12.0, -1.5, 0.0, -1.5, 0.0, -1.5]),
+    ("PHANTOM", "Čárkovaná se dvěma tečkami ____ . . ____", [16.5, 12.0, -1.5, 0.0, -1.5, 0.0, -1.5]),
+]
+WALL_HATCH_LAYER = {"brick": "SRAFA_CIHLA", "block": "SRAFA_TVARNICE", "stone": "SRAFA_KAMEN", "concrete": "SRAFA_BETON",
+                    "reinforced_concrete": "SRAFA_ZELEZOBETON", "wood": "SRAFA_DREVO", "insulation": "SRAFA_IZOLACE"}
+# formáty ISO 216 na šířku (mm) pro rozvržení
+SHEETS = [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594), ("A0", 1189, 841)]
+
+
+def _linetypes(doc):
+    for name, desc, pat in LINETYPES_MM:
+        if name not in doc.linetypes:
+            doc.linetypes.add(name, pattern=pat, description=desc)
+
+
+def _header(doc, S):
+    """jednotky mm, 1:1; typy čar a kóty pro tisk v měřítku 1:S; aktuální styl KOTY a písmo CZ"""
+    h = doc.header
+    h["$INSUNITS"] = 4                   # mm
+    h["$MEASUREMENT"] = 1                # metrické šrafy a typy čar
+    h["$LUNITS"] = 2
+    h["$LUPREC"] = 0                     # souřadnice a DIST v celých mm
+    h["$AUNITS"] = 0
+    h["$LTSCALE"] = S                    # typy čar jsou v mm papíru → × měřítko
+    h["$PSLTSCALE"] = 1                  # ve výřezu rozvržení se přepočte měřítkem výřezu
+    h["$CELTSCALE"] = 1.0
+    h["$LWDISPLAY"] = 1                  # tloušťky čar viditelné
+    h["$TEXTSTYLE"] = "CZ"
+    h["$DIMSTYLE"] = "KOTY"
+    h["$CLAYER"] = "0"
+    ds = doc.dimstyles.get("KOTY")
+    # proměnné aktuálního kótovacího stylu musí odpovídat stylu KOTY, jinak AutoCAD ukáže „<přepsání stylu>“
+    for k in ("dimscale", "dimtxt", "dimasz", "dimexe", "dimexo", "dimgap", "dimtad", "dimjust", "dimtih", "dimtoh", "dimdec",
+              "dimlunit", "dimzin", "dimlfac", "dimtmove", "dimclrd", "dimclre", "dimclrt", "dimdsep"):
+        if ds.dxf.hasattr(k):
+            try:
+                h["$" + k.upper()] = ds.dxf.get(k)
+            except Exception:  # noqa: BLE001 – neznámá proměnná hlavičky nesmí shodit export
+                pass
+    h["$DIMBLK"] = "_ARCHTICK"
+    h["$DIMTXSTY"] = "CZ"
+
+
+def _layer_props(doc):
+    """tisk, popisy hladin; netisknuté hladiny podle NOPLOT"""
+    for name, color, lt, lw, on in LAYERS_EXTRA:
+        if name not in doc.layers:
+            lay = doc.layers.add(name, color=color, linetype=lt, lineweight=lw)
+            if not on:
+                lay.off()
+    for lay in doc.layers:
+        n = lay.dxf.name
+        if n in NOPLOT:
+            lay.dxf.plot = 0
+        if n in LAYER_DESC:
+            try:
+                lay.description = LAYER_DESC[n]
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _blocks(doc):
+    """jednotkové bloky otvorů: OKNO (1 × 1, délka × tloušťka zdi), DVERE (pant v 0,0, křídlo po +Y, oblouk od +X); atributy OZNACENI, SIRKA"""
+    if "OKNO" not in doc.blocks:
+        b = doc.blocks.new("OKNO", dxfattribs={"description": "okno v otvoru zdi – měřítko X = šířka otvoru, Y = tloušťka zdi"})
+        for y in (0.0, 1.0, 0.4, 0.6):            # líce rámu + dvojitá čára skla
+            b.add_line((0, y), (1, y), dxfattribs={"layer": "0"})
+        b.add_line((0, 0), (0, 1), dxfattribs={"layer": "0"})
+        b.add_line((1, 0), (1, 1), dxfattribs={"layer": "0"})
+    if "DVERE" not in doc.blocks:
+        b = doc.blocks.new("DVERE", dxfattribs={"description": "dveře – pant v počátku, měřítko = šířka křídla"})
+        b.add_line((0, 0), (0, 1), dxfattribs={"layer": "0"})
+        b.add_arc((0, 0), 1.0, 0, 90, dxfattribs={"layer": "0"})
+    for bn in ("OKNO", "DVERE"):
+        b = doc.blocks.get(bn)
+        if not any(e.dxftype() == "ATTDEF" for e in b):
+            for k, tag in enumerate(("OZNACENI", "SIRKA")):
+                a = b.add_attdef(tag, insert=(0.5, 0.5 - 0.2 * k), text="", height=0.1, dxfattribs={"layer": "0"})
+                a.is_invisible = True
+                a.dxf.prompt = "Označení" if tag == "OZNACENI" else "Šířka otvoru [mm]"
+
+
+def _attribs(ref, label, width):
+    ref.add_auto_attribs({"OZNACENI": str(label or ""), "SIRKA": f"{width:.0f}"})
+
+
+def _window(msp, x0, y0, x1, y1, horiz, label=None):
+    """okno jako blok OKNO přes celý otvor"""
+    if horiz:
+        ins, sx, sy, rot = (x0, y0), x1 - x0, y1 - y0, 0
+    else:
+        ins, sx, sy, rot = (x1, y0), y1 - y0, x1 - x0, 90
+    if abs(sx) < 1e-6 or abs(sy) < 1e-6:
+        return None
+    ref = msp.add_blockref("OKNO", ins, dxfattribs={"layer": "OKNA", "xscale": sx, "yscale": sy, "rotation": rot})
+    _attribs(ref, label, sx)
+    return ref
+
+
+def _door(msp, hinge, a_leaf, a_jamb, width, label=None):
+    """dveře jako blok DVERE: pant, směr k protějšímu ostění (a_jamb) a směr křídla (a_leaf) ve stupních"""
+    if width <= 1e-6:
+        return None
+    mirror = (a_leaf - a_jamb) % 360 == 270
+    ref = msp.add_blockref("DVERE", hinge, dxfattribs={"layer": "DVERE", "xscale": width, "yscale": -width if mirror else width,
+                                                        "rotation": a_jamb % 360})
+    _attribs(ref, label, width)
+    return ref
+
+
+def _wall_layer_of(outlines, walls):
+    """obrys zdi → ZDIVO_PRICKY, když leží jen na obrysu příček, jinak ZDIVO_NOSNE"""
+    part = walls.get("partition") or []
+    other = [lp for m, lps in walls.items() if m != "partition" for lp in lps]
+
+    def on(loops, p):
+        for lp in loops:
+            n = len(lp)
+            for k in range(n):
+                (ax, ay), (bx, by) = lp[k], lp[(k + 1) % n]
+                dx, dy = bx - ax, by - ay
+                L2 = dx * dx + dy * dy
+                if L2 < 1e-9:
+                    continue
+                t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+                if math.hypot(ax + t * dx - p[0], ay + t * dy - p[1]) < 1.0:
+                    return True
+        return False
+    out = []
+    for a, b in outlines:
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        out.append("ZDIVO_PRICKY" if part and on(part, m) and not on(other, m) else "ZDIVO_NOSNE")
+    return out
+
+
+def _layout(doc, S, sw, sh):
+    """rozvržení pro tisk: formát ISO podle velikosti listu, jeden výřez přes celý list v měřítku 1:S, monochrome.ctb"""
+    pw, ph = sw / S, sh / S
+    land = pw >= ph
+    a, b = (pw, ph) if land else (ph, pw)
+    fmt, fw, fh = next(((n, w, h) for n, w, h in SHEETS if w >= a - 1 and h >= b - 1), SHEETS[-1])
+    if not land:
+        fw, fh = fh, fw
+    sc = f"1-{S:.0f}" if S >= 1 else f"{1 / S:.0f}-1"
+    name = f"{fmt} {sc}"
+    old = doc.layouts.get("Layout1") if "Layout1" in doc.layouts else None
+    if old is not None:
+        doc.layouts.rename("Layout1", name)
+    lay = doc.layouts.get(name) if name in doc.layouts else doc.layouts.new(name)
+    lay.page_setup(size=(fw, fh), margins=(0, 0, 0, 0), units="mm", scale=1, name=f"ISO_full_bleed_{fmt}_({max(fw, fh):.2f}_x_{min(fw, fh):.2f}_MM)",
+                   device="DWG To PDF.pc3")
+    try:
+        lay.dxf_layout.dxf.current_style_sheet = "monochrome.ctb"
+    except Exception:  # noqa: BLE001
+        pass
+    # výřez přes celý list papíru: střed papíru = střed listu v modelu, výška pohledu = výška listu → měřítko přesně 1:S
+    vp = lay.add_viewport(center=(fw / 2, fh / 2), size=(pw, ph), view_center_point=(sw / 2, sh / 2), view_height=sh,
+                          dxfattribs={"layer": "VYREZY"})
+    vp.dxf.flags = vp.dxf.flags | 16384      # zamčené zobrazení (posun kolečkem nezmění měřítko)
+    return name
+
+
+def _replace_duplicates(doc, msp, S, sw, sh, app):
+    """
+    Tahy ze skenu (XDATA app), které leží pod chytrým prvkem stejného druhu (text, kóta, šrafa, zeď, osa), se přesunou
+    do vypnuté netisknuté hladiny KRESBA_NAHRAZENA. V souboru zůstávají (nic se nevynechá), ale netisknou se dvakrát
+    a uchopování v AutoCADu nechytá dvě čáry přes sebe. Původní hladina zůstane v XDATA.
+    """
+    import numpy as np
+    import cv2
+    from ezdxf import bbox as ezbbox, path as ezpath
+
+    res = 0.25 * S                                   # mm modelu na pixel masky (0,25 mm papíru)
+    m = 20 * S                                       # okraj kolem listu
+    W, H = int((sw + 2 * m) / res) + 1, int((sh + 2 * m) / res) + 1
+    if W * H > 40e6:
+        return 0
+    masks = {k: np.zeros((H, W), np.uint8) for k in ("anot", "srafa", "zdi", "osy")}
+    tol = max(1, int(round(0.6 * S / res)))          # 0,6 mm papíru kolem čáry chytrého prvku
+
+    def P(pts):
+        a = np.asarray([(p[0], p[1]) for p in pts], float)
+        return np.round(((a + m) / res) * 4).astype(np.int32)
+
+    def line(mask, pts):
+        if len(pts) >= 2:
+            cv2.polylines(mask, [P(pts)], False, 255, 2 * tol + 1, cv2.LINE_8, shift=2)
+
+    def box(mask, e, grow):
+        try:
+            bb = ezbbox.extents([e], fast=True)
+        except Exception:  # noqa: BLE001
+            return
+        if not bb.has_data:
+            return
+        (x0, y0), (x1, y1) = (bb.extmin.x - grow, bb.extmin.y - grow), (bb.extmax.x + grow, bb.extmax.y + grow)
+        cv2.fillPoly(mask, [P([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])], 255, shift=2)
+
+    def flat(e):
+        try:
+            p = ezpath.make_path(e)
+            return [(v.x, v.y) for v in p.flattening(res)]
+        except Exception:  # noqa: BLE001
+            return []
+
+    skip = {"KONTROLA", "KOTY_DOPLNENE", "SKEN", "RAM_LISTU", "LEGENDA", "PODKLAD_CARY", "PODKLAD_NEZARAZENO", "MISTNOSTI_OBRYS"}
+    wall_layers = {"ZDIVO", "ZDIVO_NOSNE", "ZDIVO_PRICKY", "SLOUPY"}
+    kresba = []
+    for e in msp:
+        lay = e.dxf.layer
+        if e.has_xdata(app):
+            kresba.append(e)
+            continue
+        if lay in skip:
+            continue
+        t = e.dxftype()
+        if t in ("TEXT", "MTEXT"):
+            box(masks["anot"], e, 0.5 * S)
+        elif t == "DIMENSION":
+            try:
+                for v in e.virtual_entities():
+                    if v.dxftype() == "LINE":
+                        line(masks["anot"], [v.dxf.start, v.dxf.end])
+                    else:
+                        box(masks["anot"], v, 0.5 * S)
+            except Exception:  # noqa: BLE001
+                pass
+        elif t == "INSERT" and lay == "KOTY_VYSKOVE":
+            box(masks["anot"], e, 0.5 * S)
+        elif t == "HATCH" and e.dxf.pattern_name != "SOLID":
+            try:
+                for p in ezpath.from_hatch(e):
+                    pts = [(v.x, v.y) for v in p.flattening(res)]
+                    if len(pts) >= 3:
+                        cv2.fillPoly(masks["srafa"], [P(pts)], 255, shift=2)
+                        line(masks["srafa"], pts + pts[:1])
+            except Exception:  # noqa: BLE001
+                pass
+        elif lay in wall_layers and t in ("LINE", "LWPOLYLINE"):
+            pts = flat(e)
+            line(masks["zdi"], pts + (pts[:1] if t == "LWPOLYLINE" and e.closed else []))
+        elif lay == "OSY" and t == "LINE":
+            line(masks["osy"], [e.dxf.start, e.dxf.end])
+    which = {"TEXT_KRESBA": "anot", "KOTY_KRESBA": "anot", "KOTY_VYSKOVE": "anot", "SRAFA_KRESBA": "srafa", "KRESBA_ZDI": "zdi", "OSY_KRESBA": "osy"}
+    if "KRESBA_NAHRAZENA" not in doc.layers:
+        return 0
+    n = 0
+    for e in kresba:
+        k = which.get(e.dxf.layer)
+        if k is None or not masks[k].any():
+            continue
+        pts = flat(e)
+        if not pts:
+            continue
+        a = np.asarray(pts, float)
+        if len(a) >= 2:                              # zhustit úseky na krok masky
+            seg = []
+            for p0, p1 in zip(a[:-1], a[1:]):
+                c = max(1, int(np.hypot(*(p1 - p0)) / res))
+                seg.append(p0 + (p1 - p0) * (np.arange(c)[:, None] / c))
+            seg.append(a[-1:])
+            a = np.vstack(seg)
+        ij = np.round((a + m) / res).astype(int)
+        ok = (ij[:, 0] >= 0) & (ij[:, 0] < W) & (ij[:, 1] >= 0) & (ij[:, 1] < H)
+        if not ok.all():
+            continue
+        if (masks[k][ij[:, 1], ij[:, 0]] > 0).mean() >= 0.9:
+            orig = e.dxf.layer
+            e.dxf.layer = "KRESBA_NAHRAZENA"
+            e.set_xdata(app, [(1000, "kresba"), (1000, orig)])
+            n += 1
+    return n
+
+
+def _purge_layers(doc, msp):
+    used = {e.dxf.layer for e in msp}
+    for lay in list(doc.layers):
+        n = lay.dxf.name
+        if n in LEGACY_EMPTY and n not in used:
+            doc.layers.remove(n)
+
+
 def _setup(doc, S):
-    doc.header["$INSUNITS"] = 4          # mm
-    doc.header["$MEASUREMENT"] = 1
-    doc.header["$LTSCALE"] = S * 0.5
-    doc.header["$PSLTSCALE"] = 0
+    _linetypes(doc)
     if "CZ" not in doc.styles:
         doc.styles.add("CZ", font="arial.ttf")
     for name, color, lt, lw, on in LAYERS:
@@ -258,34 +564,20 @@ def _vector(msp, model, S):
         x0, y0, x1, y1 = op["rect"]
         horiz = op["wall_o"] == "h"
         if op["kind"] == "window":
-            for a, b in (((x0, y0), (x1, y0)), ((x0, y1), (x1, y1))) if horiz else (((x0, y0), (x0, y1)), ((x1, y0), (x1, y1))):
-                msp.add_line(a, b, dxfattribs={"layer": "OKNA"})
-            m = (y0 + y1) / 2 if horiz else (x0 + x1) / 2
-            g_ = min(0.4 * S, 0.15 * ((y1 - y0) if horiz else (x1 - x0)))
-            for o_ in (-g_, g_):
-                if horiz:
-                    msp.add_line((x0, m + o_), (x1, m + o_), dxfattribs={"layer": "OKNA"})
-                else:
-                    msp.add_line((m + o_, y0), (m + o_, y1), dxfattribs={"layer": "OKNA"})
+            _window(msp, x0, y0, x1, y1, horiz, op.get("label"))          # blok OKNO (zápis 23)
         elif op["kind"] == "door" and op.get("hinge"):
             hx, hy = op["hinge"]
             wd = op["width"]
-            # křídlo kolmo ke zdi z pantu, oblouk od křídla k protějšímu ostění
+            # křídlo kolmo ke zdi z pantu, oblouk od křídla k protějšímu ostění → blok DVERE
             if horiz:
                 ox = x1 if abs(hx - x0) < abs(hx - x1) else x0
                 side = 1 if hy >= (y0 + y1) / 2 else -1
-                leaf = (hx, hy + side * wd)
                 a_leaf, a_jamb = (90 if side > 0 else 270), (0 if ox > hx else 180)
             else:
                 oy = y1 if abs(hy - y0) < abs(hy - y1) else y0
                 side = 1 if hx >= (x0 + x1) / 2 else -1
-                leaf = (hx + side * wd, hy)
                 a_leaf, a_jamb = (0 if side > 0 else 180), (90 if oy > hy else 270)
-            msp.add_line((hx, hy), leaf, dxfattribs={"layer": "DVERE"})
-            s_a, e_a = sorted([a_leaf, a_jamb])
-            if e_a - s_a > 180:
-                s_a, e_a = e_a, s_a + 360
-            msp.add_arc((hx, hy), wd, s_a, e_a, dxfattribs={"layer": "DVERE"})
+            _door(msp, (hx, hy), a_leaf, a_jamb, wd, op.get("label"))
         else:
             msp.add_lwpolyline(op.get("corners") or [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "OTVORY_PROSTUPY"})
     for x0, y0, x1, y1 in sc.get("prostupy", []):
@@ -314,8 +606,10 @@ def _vector(msp, model, S):
 def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[str, dict]:
     """vrací (DXF jako text, zpráva z kontroly souboru)"""
     S = float(model.get("scale_den") or 100)
-    doc = ezdxf.new("R2013", setup=True)
+    # bez setup=True: ezdxf jinak přidá ~25 písem OpenSans, 12 kótovacích stylů EZ_* a palcové typy čar (zápis 23)
+    doc = ezdxf.new("R2013", setup=False)
     _setup(doc, S)
+    _blocks(doc)
     # měřená hodnota kóty (když uživatel text kóty smaže) v jednotkách předlohy
     unit = (model.get("drawing") or {}).get("dimension_unit") or "cm"
     ds = doc.dimstyles.get("KOTY")
@@ -331,22 +625,22 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
     msp.add_lwpolyline([(0, 0), (sw, 0), (sw, sh), (0, sh)], close=True, dxfattribs={"layer": "RAM_LISTU"})
 
     # ---------------- zdivo
+    # hladiny podle pravidel bod 9: obrysy ZDIVO_NOSNE / ZDIVO_PRICKY, šrafy SRAFA_<materiál> (dřív ZDIVO a ZDIVO_SRAFA)
     for mat, loops in model.get("walls", {}).items():
-        for lp in loops:
-            pass
         if not loops:
             continue
         for pat, sc, ang in HATCH.get(mat, HATCH["unknown"]):
-            h = msp.add_hatch(color=256, dxfattribs={"layer": "ZDIVO_SRAFA"})
+            h = msp.add_hatch(color=256, dxfattribs={"layer": WALL_HATCH_LAYER.get(mat, "SRAFA_OSTATNI")})
             h.set_pattern_fill(pat, scale=sc * S, angle=ang)
             for lp in loops:
                 h.paths.add_polyline_path(lp, is_closed=True)
-    for a, b in model.get("outlines", []):
-        msp.add_line(a, b, dxfattribs={"layer": "ZDIVO"})
+    outl = model.get("outlines", [])
+    for (a, b), lay in zip(outl, _wall_layer_of(outl, model.get("walls", {}))):
+        msp.add_line(a, b, dxfattribs={"layer": lay})
     for dw in model.get("diag_walls", []):
-        msp.add_lwpolyline(dw["pts"], close=True, dxfattribs={"layer": "ZDIVO"})
+        msp.add_lwpolyline(dw["pts"], close=True, dxfattribs={"layer": "ZDIVO_PRICKY" if dw["material"] == "partition" else "ZDIVO_NOSNE"})
         for pat, sc, ang in HATCH.get(dw["material"], HATCH["unknown"]):
-            h = msp.add_hatch(color=256, dxfattribs={"layer": "ZDIVO_SRAFA"})
+            h = msp.add_hatch(color=256, dxfattribs={"layer": WALL_HATCH_LAYER.get(dw["material"], "SRAFA_OSTATNI")})
             h.set_pattern_fill(pat, scale=sc * S, angle=ang)
             h.paths.add_polyline_path(dw["pts"], is_closed=True)
 
@@ -356,21 +650,8 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
         horiz = op["wall_o"] == "h"
         kind = op["kind"]
         if kind in ("window",):
-            # rám na lících + sklo uprostřed
-            if horiz:
-                ym = (y0 + y1) / 2
-                for y in (y0, y1):
-                    msp.add_line((x0, y), (x1, y), dxfattribs={"layer": "OKNA"})
-                g = min(0.4 * S, 0.15 * (y1 - y0))          # dvojitá čára skla ±0,4 mm na papíře
-                msp.add_line((x0, ym - g), (x1, ym - g), dxfattribs={"layer": "OKNA"})
-                msp.add_line((x0, ym + g), (x1, ym + g), dxfattribs={"layer": "OKNA"})
-            else:
-                xm = (x0 + x1) / 2
-                for x in (x0, x1):
-                    msp.add_line((x, y0), (x, y1), dxfattribs={"layer": "OKNA"})
-                g = min(0.4 * S, 0.15 * (x1 - x0))
-                msp.add_line((xm - g, y0), (xm - g, y1), dxfattribs={"layer": "OKNA"})
-                msp.add_line((xm + g, y0), (xm + g, y1), dxfattribs={"layer": "OKNA"})
+            # blok OKNO: rám na lících + dvojitá čára skla, atributy OZNACENI a SIRKA (výpis oken příkazem DATAEXTRACTION)
+            _window(msp, x0, y0, x1, y1, horiz, op.get("label"))
             if op.get("label"):
                 c = ((x0 + x1) / 2, (y0 + y1) / 2)
                 off = 3.5 * S * 0.5
@@ -388,8 +669,6 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
                 side = 1 if swing[1] > (y0 + y1) / 2 else -1
                 hy = y1 if side > 0 else y0
                 ox = x1 if hx == x0 else x0
-                leaf_end = (hx, hy + side * width)
-                msp.add_line((hx, hy), leaf_end, dxfattribs={"layer": "DVERE"})
                 a_leaf = 90 if side > 0 else 270
                 a_jamb = 0 if ox > hx else 180
             else:
@@ -397,14 +676,10 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
                 side = 1 if swing[0] > (x0 + x1) / 2 else -1
                 hx = x1 if side > 0 else x0
                 oy = y1 if hy == y0 else y0
-                leaf_end = (hx + side * width, hy)
-                msp.add_line((hx, hy), leaf_end, dxfattribs={"layer": "DVERE"})
                 a_leaf = 0 if side > 0 else 180
                 a_jamb = 90 if oy > hy else 270
-            s_a, e_a = sorted([a_leaf, a_jamb])
-            if e_a - s_a > 180:
-                s_a, e_a = e_a, s_a + 360
-            msp.add_arc((hx, hy), width, s_a, e_a, dxfattribs={"layer": "DVERE"})
+            # blok DVERE (křídlo + oblouk otevírání), atributy OZNACENI a SIRKA
+            _door(msp, (hx, hy), a_leaf, a_jamb, width, op.get("label"))
             if op.get("label"):
                 # popis na opačnou stranu, než se dveře otevírají (nepřekrývá zeď ani oblouk)
                 off = 2.0 * S
@@ -495,23 +770,32 @@ def export(model: dict, image_name: str | None = None, image_px=None) -> tuple[s
         img_def = doc.add_image_def(filename=image_name, size_in_pixel=tuple(image_px))
         msp.add_image(img_def, insert=(0, 0), size_in_units=(sw, sh), rotation=0, dxfattribs={"layer": "SKEN"})
 
-    # ---------------- legenda materiálů
-    lx, ly = sw + 10 * S, sh - 10 * S
-    _text(msp, "LEGENDA MATERIÁLŮ", (lx, ly), 3 * S, "TEXT", align=TextEntityAlignment.LEFT)
-    for k, mat in enumerate(model.get("walls", {}).keys()):
-        y = ly - (k + 1) * 9 * S
-        box = [(lx, y - 3 * S), (lx + 12 * S, y - 3 * S), (lx + 12 * S, y + 3 * S), (lx, y + 3 * S)]
-        msp.add_lwpolyline(box, close=True, dxfattribs={"layer": "ZDIVO"})
-        for pat, sc, ang in HATCH.get(mat, HATCH["unknown"]):
-            h = msp.add_hatch(color=256, dxfattribs={"layer": "ZDIVO_SRAFA"})
-            h.set_pattern_fill(pat, scale=sc * S, angle=ang)
-            h.paths.add_polyline_path(box, is_closed=True)
-        _text(msp, MAT_CZ.get(mat, mat), (lx + 16 * S, y), 2.5 * S, "TEXT", align=TextEntityAlignment.MIDDLE_LEFT)
+    # ---------------- legenda materiálů (jen když jsou materiály; vše v hladině LEGENDA – zápis 23)
+    mats = [m_ for m_, lps in model.get("walls", {}).items() if lps]
+    if mats:
+        lx, ly = sw + 10 * S, sh - 10 * S
+        _text(msp, "LEGENDA MATERIÁLŮ", (lx, ly), 3 * S, "LEGENDA", align=TextEntityAlignment.LEFT)
+        for k, mat in enumerate(mats):
+            y = ly - (k + 1) * 9 * S
+            box = [(lx, y - 3 * S), (lx + 12 * S, y - 3 * S), (lx + 12 * S, y + 3 * S), (lx, y + 3 * S)]
+            msp.add_lwpolyline(box, close=True, dxfattribs={"layer": "LEGENDA"})
+            for pat, sc, ang in HATCH.get(mat, HATCH["unknown"]):
+                h = msp.add_hatch(color=256, dxfattribs={"layer": "LEGENDA"})
+                h.set_pattern_fill(pat, scale=sc * S, angle=ang)
+                h.paths.add_polyline_path(box, is_closed=True)
+            _text(msp, MAT_CZ.get(mat, mat), (lx + 16 * S, y), 2.5 * S, "LEGENDA", align=TextEntityAlignment.MIDDLE_LEFT)
 
+    # ---------------- soubor pro AutoCAD (zápis 23): dvojí kresba, hlavička, hladiny, rozvržení, úklid
+    _layer_props(doc)
+    n_dup = _replace_duplicates(doc, msp, S, sw, sh, APP_SKEN)
+    _header(doc, S)
+    layout_name = _layout(doc, S, sw, sh)
+    _purge_layers(doc, msp)
     doc.set_modelspace_vport(height=sh * 1.1, center=(sw / 2, sh / 2))
     auditor = doc.audit()
     report = {"errors": len(auditor.errors), "fixes": len(auditor.fixes),
-              "entities": len(msp), "messages": [str(e.message) for e in auditor.errors][:20]}
+              "entities": len(msp), "messages": [str(e.message) for e in auditor.errors][:20],
+              "kresba_nahrazena": n_dup, "layout": layout_name}
     buf = io.StringIO()
     doc.write(buf)
     return buf.getvalue(), report

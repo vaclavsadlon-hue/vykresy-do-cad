@@ -37,7 +37,7 @@ def _entities_px(doc, mapper, mm_paper):
     S_flat = 0.02 / mm_paper * mapper.k          # 0,02 mm papíru v mm modelu
     for e in doc.modelspace():
         lay = e.dxf.layer
-        if lay not in VECTOR_LAYERS:
+        if lay not in VECTOR_LAYERS and lay != "KRESBA_NAHRAZENA":   # kresba pod chytrým prvkem (dxfout, zápis 23)
             continue
         # jen kresba převzatá ze skenu (XDATA VYKRESY_SKEN); prvky od AI ve stejných hladinách se nepočítají
         if not e.has_xdata("VYKRESY_SKEN"):
