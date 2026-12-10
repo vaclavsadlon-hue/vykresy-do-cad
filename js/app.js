@@ -784,6 +784,17 @@ const App = (() => {
       el.innerHTML = '';
       if (cloudErr) { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = 'Projekty z cloudu teď nejde načíst (' + cloudErr + ') – zobrazené jsou jen projekty v tomto zařízení.'; el.appendChild(n); }
       if (!all.length) { el.insertAdjacentHTML('beforeend', '<p class="empty" data-icon="folder">Zatím žádné projekty. Začněte vyfocením listu.</p>'); return; }
+      const loose = me ? list.filter(p => !p.owner) : [];
+      if (loose.length) {                  // projekty z doby bez účtu → nabídnout nahrání do účtu
+        const n = document.createElement('div'); n.className = 'acctbar';
+        n.innerHTML = `<span data-icon="cloud-up"><span>${loose.length === 1 ? '1 projekt je' : loose.length < 5 ? loose.length + ' projekty jsou' : loose.length + ' projektů je'} jen v tomto zařízení (z doby bez účtu).</span></span><button class="btn small primary">Nahrát do účtu</button>`;
+        n.querySelector('button').onclick = async () => {
+          try { for (const lp of loose) { const full = await Store.get(lp.id); if (full && !full.owner && Cloud.adopt(full)) await Store.put(full); } toast('Projekty se nahrávají do účtu.'); }
+          catch (err) { error(err, 'nahrání do účtu'); }
+          renderProjects();
+        };
+        el.appendChild(n);
+      }
       for (const p of all) {
         const d = document.createElement('div'); d.className = 'proj';
         const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" data-icon="cloud" title="Jen v cloudu – otevřením se stáhne">v cloudu</span>'
@@ -831,26 +842,41 @@ const App = (() => {
 
   /* ---------------- účet ---------------- */
   let regMode = false;
+  /** bez přihlášení je appka zamčená: přihlašovací obrazovka překryje vše, ostatní je nedostupné (inert) */
+  function setLocked(on) {
+    document.body.classList.toggle('locked', on);
+    for (const el of document.querySelectorAll('.screen:not(#scr-account), .tabbar, #cloudChip')) el.inert = on;
+    $('scr-account').setAttribute('aria-modal', on ? 'true' : 'false');
+  }
   function renderAccount(stt) {
     if (typeof Cloud === 'undefined') return;
     const s = stt || Cloud.status();
     const chip = $('cloudChip');
-    $('acctNoCloud').hidden = s.configured;
-    $('acctOut').hidden = !s.configured || !!s.user;
+    const wasLocked = document.body.classList.contains('locked');
+    setLocked(!s.user);
+    if (!s.user && !wasLocked && s.expired) toast('Přihlášení vypršelo – přihlaste se znovu. Rozpracovaná práce zůstává.', 8000);
+    if (s.user && wasLocked) { if (document.querySelector('#scr-account.active')) show('home'); else if (document.querySelector('#scr-home.active')) renderProjects(); }
+    $('acctTitle').textContent = s.user ? 'Účet' : 'Přihlášení';
+    $('acctWait').hidden = s.inited;
+    $('acctNoCloud').hidden = !s.inited || s.configured;
+    $('acctOut').hidden = !s.inited || !s.configured || !!s.user;
     $('acctIn').hidden = !s.user;
-    chip.hidden = !s.configured;
-    if (!s.configured) { $('acctBar').hidden = true; return; }
+    $('btnRegister').hidden = !s.fake;
+    $('delAcctBox').hidden = !s.fake;     // jediný společný účet se z appky mazat nedá
+    $('acctIntro').textContent = s.expired ? `Přihlášení účtu ${s.expired} vypršelo. Přihlaste se znovu – rozpracovaná práce i hotová čtení zůstávají v tomto zařízení a po přihlášení se dopíšou do cloudu.`
+      : 'Appka je jen pro přihlášené. Přihlaste se společným účtem – každý sken, čtení, oprava i export se pak ukládá do cloudu a projekty otevřete i v jiném zařízení.';
+    $('acctIntro').className = 'small ' + (s.expired ? 'bad' : 'muted');
+    chip.hidden = !s.user;
+    if (!s.user) { $('acctBar').hidden = true; return; }
     let txt, cls, ico;
-    if (!s.user) { txt = 'Přihlásit'; cls = ''; ico = 'user'; }
-    else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
+    if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
     else if (s.pending) { txt = `${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; ico = s.online ? 'cloud-up' : 'cloud-off'; }
     else { txt = 'uloženo'; cls = 'ok'; ico = 'cloud-check'; }
     chip.textContent = txt; chip.className = 'chip cloudchip ' + cls; chip.dataset.icon = ico;
-    chip.title = s.user ? `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '') : 'Přihlásit se k účtu';
+    chip.title = `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '');
     const bar = $('acctBar');
     bar.hidden = false;
-    bar.innerHTML = s.user ? `<span data-icon="${s.pending ? 'cloud-up' : 'cloud-check'}"><span><b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span></span><button class="btn small" data-icon="user" data-go-acct>Účet</button>`
-      : `<span class="muted" data-icon="cloud-off">Bez účtu – projekty jen v tomto zařízení.</span><button class="btn small primary" data-go-acct>Přihlásit / registrovat</button>`;
+    bar.innerHTML = `<span data-icon="${s.pending ? 'cloud-up' : 'cloud-check'}"><span><b>${esc(s.user.jmeno)}</b> · ${s.pending ? `čeká na nahrání: ${s.pending}${s.online ? '' : ' (offline)'}` : 'vše uloženo v cloudu'}</span></span><button class="btn small" data-icon="user" data-go-acct>Účet</button>`;
     bar.querySelector('[data-go-acct]').onclick = () => show('account');
     if (s.user) {
       $('acctName').textContent = s.user.jmeno + (s.fake ? ' (testovací cloud)' : '');
@@ -869,7 +895,7 @@ const App = (() => {
     $('loginPass2Row').hidden = !on;
     $('loginPass').autocomplete = on ? 'new-password' : 'current-password';
     $('btnLogin').textContent = on ? 'Založit účet' : 'Přihlásit';
-    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat';
+    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat (testovací cloud)';
     $('loginMsg').textContent = on ? 'Nový účet: zvolte jméno (3–32 znaků, bez diakritiky) a heslo (aspoň 6 znaků).' : '';
     $('loginMsg').className = 'small';
   }
@@ -878,7 +904,20 @@ const App = (() => {
     Cloud.subscribe((s) => { renderAccount(s); });
     $('cloudChip').addEventListener('click', () => show('account'));
     $('btnRegister').addEventListener('click', () => setRegMode(!regMode));
-    $('btnNoAcct').addEventListener('click', () => { try { localStorage.setItem('vykresy.noAccount', '1'); } catch (e) { /* nic */ } show('home'); });
+    let askOpened = 0;
+    const askShow = (on) => { $('loginForm').hidden = on; $('askForm').hidden = !on; if (on) { askOpened = Date.now(); $('askMsg').textContent = ''; $('askName').focus(); } };
+    $('btnAskAccess').addEventListener('click', () => askShow(true));
+    $('btnAskBack').addEventListener('click', () => askShow(false));
+    $('askForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('askMsg');
+      const done = () => { $('askForm').reset(); askShow(false); $('loginMsg').textContent = 'Žádost odeslána. Majitel appky se vám ozve.'; $('loginMsg').className = 'small ok'; };
+      if ($('askWeb').value || Date.now() - askOpened < 3000) return done();     // robot: tvářit se, že prošlo
+      msg.textContent = 'Odesílám…'; msg.className = 'small'; $('btnAskSend').disabled = true;
+      try { await Cloud.requestAccess({ jmeno: $('askName').value, kontakt: $('askContact').value, pozadovane: $('askUser').value, duvod: $('askReason').value }); done(); }
+      catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+      finally { $('btnAskSend').disabled = false; }
+    });
     $('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = $('loginName').value, pass = $('loginPass').value;
@@ -891,17 +930,24 @@ const App = (() => {
         const u = wasReg ? await Cloud.register(name, pass) : await Cloud.login(name, pass);
         $('loginPass').value = ''; $('loginPass2').value = ''; setRegMode(false);
         toast(wasReg ? `Účet ${u.jmeno} založen.` : `Přihlášen(a) jako ${u.jmeno}.`);
-        show('home');
+        if (project && project.owner && project.owner !== u.id) project = null;    // jiný účet → jeho projekt zavřít
+        else if (project && project.owner === u.id) cloud(C => C.saveProject(project));   // po vypršení dopsat, co vzniklo mezitím
+        if (document.querySelector('#scr-account.active')) show('home');
       } catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
       finally { $('btnLogin').disabled = false; }
     });
     $('btnLogout').addEventListener('click', async () => {
       const s = Cloud.status();
-      if (s.pending && !confirm(`Ještě se neodeslalo ${s.pending} změn${s.online ? '' : ' (jste offline)'}. Zůstanou v tomto zařízení a odešlou se po dalším přihlášení. Odhlásit?`)) return;
+      let loose = 0; try { loose = (await Store.list()).filter(p => !p.owner).length; } catch (e) { /* nic */ }
+      const warn = ['Po odhlášení půjde appka používat až po novém přihlášení.',
+        'Projekty v tomto zařízení zůstanou uložené (nic se nemaže) a po přihlášení se znovu zobrazí.'];
+      if (s.pending) warn.push(`Ještě se neodeslalo ${s.pending} změn${s.online ? '' : ' (jste offline)'} – odešlou se po dalším přihlášení.`);
+      if (loose) warn.push(`${loose} projekt(ů) je jen v tomto zařízení a není v účtu – zálohu udělá „Nahrát do účtu“.`);
+      if (!confirm(warn.join('\n\n') + '\n\nOdhlásit?')) return;
       busy('Odhlašuji…');
       try { await Cloud.logout(); } catch (e) { ErrLog.add('cloud – odhlášení', e); }
       if (project && project.owner) project = null;
-      idle(); renderProjects(); show('account');
+      idle(); show('home'); renderAccount();
     });
     $('btnSyncNow').addEventListener('click', () => { Cloud.kick(); toast('Synchronizuji…'); });
     $('btnHistory').addEventListener('click', async () => {
@@ -923,7 +969,7 @@ const App = (() => {
       if (!confirm(`Smazat účet „${u.jmeno}“ a VŠECHNA jeho data v cloudu? Nejde vrátit.`)) return;
       if (prompt(`Pro potvrzení napište jméno účtu (${u.jmeno}):`) !== u.jmeno) return toast('Smazání zrušeno.');
       busy('Mažu účet a data…');
-      try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('account'); }
+      try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('home'); renderAccount(); }
       catch (e) { error(e, 'smazání účtu', 'Účet se nepodařilo smazat'); }
     });
   }
@@ -1056,11 +1102,10 @@ const App = (() => {
     bindAccount();
     show('home');
     startCore();
-    if (typeof Cloud !== 'undefined') Cloud.init().then((cs) => {
-      renderAccount(cs);
-      if (cs.configured && !cs.user && !localStorage.getItem('vykresy.noAccount') && document.querySelector('#scr-home.active')) show('account');
-      else if (cs.user) renderProjects();
-    }).catch(e => ErrLog.add('cloud – start', e));
+    if (typeof Cloud !== 'undefined') {
+      renderAccount();                    // do ověření přihlášení zamčeno („Ověřuji přihlášení…“)
+      Cloud.init().then((cs) => { renderAccount(cs); if (cs.user) renderProjects(); }).catch(e => ErrLog.add('cloud – start', e));
+    }
     Store.persist();
     afterCrash();
     if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení.', 8000);

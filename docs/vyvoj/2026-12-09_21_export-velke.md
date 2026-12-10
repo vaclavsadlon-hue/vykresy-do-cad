@@ -84,7 +84,7 @@ Před změnou: export = DXF + PNG v plném rozlišení. U skenu 600 DPI přes 33
 - `js/worker.js`: `balik.py` v `PY_FILES`, `PY_VERSION`, `export_package` čeká na ezdxf.
 - `index.html`, `css/style.css`: volby, rámeček velikosti, box odkazu.
 - **Knihovna ZIP:** žádná nová – použitý `zipfile` ze standardní knihovny Pythonu v Pyodide (offline, bez CDN). fflate tedy není potřeba.
-- Verze: `sw.js` `v13-2026-12-09-export-velke` + `py/vykresy/balik.py` v `APP_FILES`; `app.js?v=9`, `cloud.js?v=2`, `pyrt.js?v=7`, `worker.js?v=12`, `style.css?v=4`.
+- Verze (po sloučení s main 2026-12-10, kde už byla stejná čísla): `sw.js` `v15-2026-12-10-export-velke` + `py/vykresy/balik.py` v `APP_FILES`; `PY_VERSION` `2026-12-10-export-velke`; `app.js?v=10`, `cloud.js?v=3`, `pyrt.js?v=8`, `worker.js?v=13`, `style.css?v=5`.
 - `NAVOD.md`: odstavec o velkých výkresech.
 
 ### Slepé uličky
@@ -105,14 +105,15 @@ Před změnou: export = DXF + PNG v plném rozlišení. U skenu 600 DPI přes 33
   | auto | auto | JPEG 300 DPI | 2,38 MB | 3,26 MB | ok |
 
   (syntetický list má zašuměné pozadí, PNG je proto větší než u reálného skenu.)
-- **Prohlížeč** (`?cloud=fake`, testovací režim, port 8775 – 8765 držela jiná session): testovací fotka → srovnání → testovací čtení → Export. Soubory se připravily samy, `auto` = PNG 229 DPI, 4,5 MB, zelená.
+- **Prohlížeč** (`?cloud=fake`, testovací režim, dočasná konfigurace v `launch.json` na portu 8775 – 8765 držela jiná session; konfigurace vrácena): testovací fotka → srovnání → testovací čtení → Export. Soubory se připravily samy, `auto` = PNG 229 DPI, 4,5 MB, zelená.
   - simulace iPhonu: jedno klepnutí → 3 soubory (`.dxf` octet-stream 525 670 B, `.png` 3 976 438 B, `.txt`), bez title,
   - simulace Androidu (pravidla z Chromia): DXF stažen, PNG + TXT sdíleny, hláška s nabídkou odkazu,
   - ZIP: iPhone sdílí `application/zip` 4 080 205 B, Android stáhne; ZIP rozebrán v prohlížeči (DXF deflate 102 kB z 526 kB, PNG uložený, TXT), DXF z něj přes `check_dxf` – audit 0 chyb, 0 oprav, 1 IMAGE,
   - odkaz: nahrání do testovacího cloudu, odkaz vrací 4 080 205 B, „Sdílet odkaz“ předá text s odkazem a datem platnosti,
   - JPEG 200 DPI: 1,0 MB; bez obrázku: 0,5 MB a tlačítko obrázku zakázané; simulované 2 části: tlačítko „část 1 z 2“ → DXF + TXT, „část 2 z 2“ → sken,
   - konzole bez chyb.
-- `tests/run_all.py`: viz výsledek níže.
+- `tests/run_all.py`: **PASS 6/6** (před sloučením; DXF 549 kB, audit 0). Testovací data `tests/data` (mimo git) zkopírována z hlavní složky.
+- **Po sloučení s main** (povinné přihlášení, know-how čtení): konflikty jen ve verzích a v exportu `cloud.js` (`requestAccess` + `shareLink`). Znovu: `test_export_velke.py` 8/8, prohlížeč (port 8791, přihlášený testovací účet) – iPhone 3 soubory, Android DXF stažen + zbytek sdílen, ZIP 4 080 425 B, odkaz vrací stejný ZIP, konzole bez chyb; `run_all` viz commit.
 
 ## Co musí uživatel ověřit v telefonu
 1. **iPhone, Mail:** Export → Sdílet → Mail → poslat sobě. Přijdou 3 přílohy (nebo ZIP), velikost odpovídá rámečku.
