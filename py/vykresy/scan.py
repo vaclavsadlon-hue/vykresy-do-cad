@@ -99,9 +99,10 @@ def _quad_from_contour(cnt):
 
 
 # ---------------------------------------------------------------- detekce listu
-def detect_page(img: np.ndarray, max_side: int = 1000) -> dict:
+def detect_page(img: np.ndarray, max_side: int = 1000, lens_correction: bool = True) -> dict:
     """
-    Najde list papíru. Vrací {"quad": [[x,y]×4] v px vstupu, "confidence": 0..1, "found": bool}.
+    Najde list papíru. Vrací {"quad": [[x,y]×4] v px vstupu, "confidence": 0..1, "found": bool,
+    "lens": odhad zkreslení objektivu z okrajů listu (k1 = 0, když se nepoužije)}.
     Když list nenajde, vrátí celé snímek (uživatel rohy doladí ručně).
     """
     gray = to_gray(img)
@@ -147,17 +148,29 @@ def detect_page(img: np.ndarray, max_side: int = 1000) -> dict:
         return {"quad": quad.tolist(), "confidence": 0.0, "found": False}
     q, c = best
     q = _refine_quad(c, q)
-    quad = refine_edges_fullres(gray, q / s)
+    quad, edge_pts = refine_edges_fullres(gray, q / s, return_points=True)
+    lens = {"k1": 0.0, "applied": False}
+    if lens_correction and edge_pts is not None and all(len(p) >= 20 for p in edge_pts):
+        lens = estimate_lens_k1(edge_pts, gray.shape)
+        if lens["applied"]:
+            cc, RR = np.array(lens["c"]), lens["R"]
+            qu = _quad_from_edges([lens_undistort(p, lens["k1"], cc, RR) for p in edge_pts])
+            if qu is not None:
+                quad = lens_distort(qu, lens["k1"], cc, RR)   # rohy na fotce (průsečík prohnutých stran)
+            else:
+                lens = {"k1": 0.0, "applied": False}
     # list uříznutý okrajem fotky: rohy leží na okraji → srovnání podle formátu papíru by bylo zkreslené
     m = 0.004 * max(H, W)
     partial = bool(np.sum((quad[:, 0] < m) | (quad[:, 1] < m) | (quad[:, 0] > W - 1 - m) | (quad[:, 1] > H - 1 - m)) >= 1)
-    return {"quad": quad.tolist(), "confidence": float(min(1.0, best_score * 1.5)), "found": True, "partial": partial}
+    return {"quad": quad.tolist(), "confidence": float(min(1.0, best_score * 1.5)), "found": True, "partial": partial,
+            "lens": lens}
 
 
-def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80) -> np.ndarray:
+def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80, return_points: bool = False):
     """
     Zpřesní rohy v plném rozlišení: podél každé strany najde v kolmém profilu
     nejstrmější přechod papír/podklad (subpixelově), proloží přímku a spočte průsečíky.
+    return_points: vrátí i body okrajů [(N,2)×4] (pro odhad zkreslení objektivu) a šířky přechodů
     """
     quad = np.asarray(quad, np.float64)
     g = cv2.GaussianBlur(gray, (0, 0), 1.2).astype(np.float32)
@@ -166,6 +179,8 @@ def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80
     diag = np.linalg.norm(quad[2] - quad[0])
     R = max(6.0, 0.012 * diag)
     lines = []
+    edge_pts = []
+    fail = (quad, None) if return_points else quad
     for i in range(4):
         a, b = quad[i], quad[(i + 1) % 4]
         u = (b - a) / max(1e-9, np.linalg.norm(b - a))
@@ -191,12 +206,14 @@ def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80
             o = (offs[k] + offs[k + 1]) / 2 + sub * 0.5
             pts.append(p + n * o)
         if len(pts) < 10:
-            return quad
+            return fail
         pts = np.array(pts, np.float32)
         line = cv2.fitLine(pts, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
         # druhé kolo bez odlehlých bodů
         vx, vy, x0, y0 = line
         dist = np.abs((pts[:, 0] - x0) * vy - (pts[:, 1] - y0) * vx)
+        # pro odhad zkreslení se zahodí jen hrubé chyby (prohnutí strany je u zkreslení skutečné)
+        edge_pts.append(pts[dist < max(4.0, 4 * np.median(dist) + 1.0)].astype(np.float64))
         keep = pts[dist < max(1.5, np.percentile(dist, 80))]
         if len(keep) >= 8:
             line = cv2.fitLine(keep, cv2.DIST_L2, 0, 0.01, 0.01).ravel()
@@ -205,12 +222,94 @@ def refine_edges_fullres(gray: np.ndarray, quad: np.ndarray, n_samples: int = 80
     for i in range(4):
         p = _line_intersection(lines[(i - 1) % 4], lines[i])
         if p is None:
-            return quad
+            return fail
         out.append(p)
     out = np.array(out)
     if np.max(np.linalg.norm(out - quad, axis=1)) > 3 * R:
-        return quad
-    return out
+        return fail
+    return (out, edge_pts) if return_points else out
+
+
+# ---------------------------------------------------------------- zkreslení objektivu
+# Model s jedním koeficientem (radiální, střed = střed fotky):
+#   bod na fotce  x_d = c + (x_u − c)·(1 + k1·r²),  r = |x_u − c| / (polovina úhlopříčky fotky)
+# k1 < 0 soudkovitost, k1 > 0 poduškovitost. Telefony zkreslení hlavního fotoaparátu většinou
+# opraví už v ISP, zbytek (~0,1–1 % v rohu) ale u A3 dělá prohnutí stran o 1–3 mm. Odhaduje se
+# z rovných okrajů listu: k1 je takové, aby po opravě ležely body každé strany na přímce.
+def lens_distort(pts, k1, c, R):
+    """bez zkreslení → na fotce"""
+    p = np.asarray(pts, np.float64)
+    d = (p - c) / R
+    return c + (p - c) * (1.0 + k1 * (d ** 2).sum(-1, keepdims=True))
+
+
+def lens_undistort(pts, k1, c, R, iters=8):
+    """na fotce → bez zkreslení (pevný bod, pro |k1| ≤ 0,1 konverguje za pár kroků)"""
+    p = np.asarray(pts, np.float64)
+    u = p.copy()
+    for _ in range(iters):
+        d = (u - c) / R
+        u = c + (p - c) / (1.0 + k1 * (d ** 2).sum(-1, keepdims=True))
+    return u
+
+
+def _line_rms(pts):
+    """RMS kolmých odchylek bodů od nejlépe proložené přímky (px)"""
+    q = pts - pts.mean(0)
+    s = np.linalg.svd(q, compute_uv=False)
+    return float(s[-1] / math.sqrt(max(1, len(pts))))
+
+
+def estimate_lens_k1(edge_pts, shape, k_max=0.08):
+    """
+    Odhad k1 z bodů 4 okrajů listu. Vrací {"k1", "rms0", "rms1", "edges_better", "applied"}.
+    Použije se jen tehdy, když oprava narovná okraje výrazně a konzistentně (≥ 3 strany ze 4) –
+    zvlněný nebo natržený okraj papíru (jen jedna strana prohnutá) zkreslení objektivu nepředstírá.
+    """
+    H, W = shape[:2]
+    c = np.array([W / 2.0, H / 2.0])
+    R = math.hypot(W, H) / 2.0
+
+    def per_edge(k):
+        return [_line_rms(lens_undistort(p, k, c, R)) for p in edge_pts]
+
+    def cost(k):
+        return float(sum(r ** 2 * len(p) for r, p in zip(per_edge(k), edge_pts)))
+
+    ks = np.linspace(-k_max, k_max, 33)
+    cs = [cost(k) for k in ks]
+    i = int(np.argmin(cs))
+    a, b = ks[max(0, i - 1)], ks[min(len(ks) - 1, i + 1)]
+    g = (math.sqrt(5) - 1) / 2
+    x1, x2 = b - g * (b - a), a + g * (b - a)
+    f1, f2 = cost(x1), cost(x2)
+    for _ in range(30):                        # zlatý řez
+        if f1 < f2:
+            b, x2, f2 = x2, x1, f1
+            x1 = b - g * (b - a); f1 = cost(x1)
+        else:
+            a, x1, f1 = x1, x2, f2
+            x2 = a + g * (b - a); f2 = cost(x2)
+    k = float((a + b) / 2)
+    e0, e1 = per_edge(0.0), per_edge(k)
+    n = sum(len(p) for p in edge_pts)
+    rms0 = math.sqrt(sum(r ** 2 * len(p) for r, p in zip(e0, edge_pts)) / n)
+    rms1 = math.sqrt(sum(r ** 2 * len(p) for r, p in zip(e1, edge_pts)) / n)
+    better = int(sum(1 for r0, r1 in zip(e0, e1) if r1 < 0.8 * r0 or r0 < 0.4))
+    applied = bool(rms0 > 0.5 and rms1 < 0.6 * rms0 and better >= 3 and abs(k) < 0.98 * k_max)
+    return {"k1": round(k, 5) if applied else 0.0, "k1_fit": round(k, 5), "rms0": round(rms0, 2), "rms1": round(rms1, 2),
+            "edges_better": better, "applied": applied, "c": c.tolist(), "R": R}
+
+
+def _quad_from_edges(edge_pts):
+    lines = [tuple(cv2.fitLine(p.astype(np.float32), cv2.DIST_L2, 0, 0.01, 0.01).ravel()) for p in edge_pts]
+    out = []
+    for i in range(4):
+        p = _line_intersection(lines[(i - 1) % 4], lines[i])
+        if p is None:
+            return None
+        out.append(p)
+    return np.array(out)
 
 
 # ---------------------------------------------------------------- srovnání perspektivy
@@ -228,23 +327,51 @@ def paper_size_for(quad, paper: str = "A3", custom_mm=None):
 
 
 def rectify(img: np.ndarray, quad, paper: str = "A3", custom_mm=None, dpi: float | None = None,
-            max_dpi: float = 400.0, max_px: int = 7000) -> dict:
+            max_dpi: float = 400.0, max_px: int = 7000, lens: dict | None = None) -> dict:
     """
     Srovná list do pravoúhlého obrázku v měřítku papíru.
+    lens: odhad zkreslení objektivu z detect_page (k1 ≠ 0 → srovnání i s opravou zkreslení;
+    quad zůstává v souřadnicích fotky).
     Vrací {"image": ndarray (šedotón), "dpi": float, "paper_mm": [w, h]}.
     """
-    pw, ph, wq, hq = paper_size_for(quad, paper, custom_mm)
+    k1 = float(lens.get("k1", 0.0)) if lens else 0.0
+    gray = to_gray(img)
+    q = np.asarray(quad, np.float64)
+    if k1:
+        H0, W0 = gray.shape
+        c = np.array(lens.get("c") or [W0 / 2.0, H0 / 2.0], np.float64)
+        R = float(lens.get("R") or math.hypot(W0, H0) / 2.0)
+        q = lens_undistort(q, k1, c, R)
+    pw, ph, wq, hq = paper_size_for(q, paper, custom_mm)
     native_dpi = min(wq / pw, hq / ph) * 25.4
     if dpi is None:
         dpi = min(max_dpi, native_dpi * 1.15)      # mírné převzorkování – nepřidá detail, ale nic neztratí
     dpi = min(dpi, max_px / (max(pw, ph) / 25.4))
     ow, oh = int(round(pw / 25.4 * dpi)), int(round(ph / 25.4 * dpi))
-    src = np.asarray(quad, np.float32)
+    src = np.asarray(q, np.float32)
     dst = np.float32([[0, 0], [ow - 1, 0], [ow - 1, oh - 1], [0, oh - 1]])
     M = cv2.getPerspectiveTransform(src, dst)
-    gray = to_gray(img)
-    out = cv2.warpPerspective(gray, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    return {"image": out, "dpi": float(dpi), "native_dpi": float(native_dpi), "paper_mm": [pw, ph], "M": M}
+    if not k1:
+        out = cv2.warpPerspective(gray, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    else:
+        # výstup → (homografie) bez zkreslení → (model objektivu) fotka; po pásech (paměť v Pyodide)
+        Mi = np.linalg.inv(M)
+        out = np.empty((oh, ow), np.uint8)
+        xs = np.arange(ow, dtype=np.float64)
+        step = max(16, int(2_000_000 // max(1, ow)))
+        for y0 in range(0, oh, step):
+            y1 = min(oh, y0 + step)
+            yy = np.repeat(np.arange(y0, y1, dtype=np.float64)[:, None], ow, 1)
+            xx = np.repeat(xs[None, :], y1 - y0, 0)
+            den = Mi[2, 0] * xx + Mi[2, 1] * yy + Mi[2, 2]
+            ux = (Mi[0, 0] * xx + Mi[0, 1] * yy + Mi[0, 2]) / den
+            uy = (Mi[1, 0] * xx + Mi[1, 1] * yy + Mi[1, 2]) / den
+            dx, dy = (ux - c[0]) / R, (uy - c[1]) / R
+            f = 1.0 + k1 * (dx * dx + dy * dy)
+            mx = (c[0] + (ux - c[0]) * f).astype(np.float32)
+            my = (c[1] + (uy - c[1]) * f).astype(np.float32)
+            out[y0:y1] = cv2.remap(gray, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return {"image": out, "dpi": float(dpi), "native_dpi": float(native_dpi), "paper_mm": [pw, ph], "M": M, "lens_k1": k1}
 
 
 # ---------------------------------------------------------------- kvalita snímku
@@ -321,6 +448,182 @@ def edge_sharpness(gray: np.ndarray) -> float:
     if len(ratios) < 2:
         return float("nan")                          # skoro prázdný papír – nelze posoudit
     return float(min(ratios))
+
+
+LINE_S0_MM = 0.25          # vlastní „šířka“ (σ) nejtenčích čar tužkou vč. pixelu – odečte se od změřené
+
+
+def line_blur(gray: np.ndarray, ppmm: float, pct: float = 99.5, quant: float = 0.5) -> dict:
+    """
+    Rozmazání podle šířky čar (prostor měřítek): odezva druhé derivace ve směru θ normovaná σ²
+    má u čáry s gaussovským profilem šířky s maximum při σ = s·√2. Měří se ve 4 směrech
+    (rozmazání pohybem je směrové) na nejsilnějších čarách výřezu; od změřené šířky se odečte
+    vlastní šířka tenké čáry (LINE_S0_MM). Výřez se předem zmenší na ~10 px/mm.
+    Vrací {"s_mm": [4 směry], "blur_mm": nejhorší směr, "blur_med_mm", "aniso": max/min}; prázdné → blur_mm = nan.
+    """
+    g = gray
+    f = 1.0
+    if ppmm > 10.5:
+        f = 10.0 / ppmm
+        g = cv2.resize(g, (max(8, int(g.shape[1] * f)), max(8, int(g.shape[0] * f))), interpolation=cv2.INTER_AREA)
+    pm = ppmm * f
+    ink = 255.0 - g.astype(np.float32)
+    scales = 0.6 * 2.0 ** (np.arange(0, 18) / 4.0)
+    ks = {0: np.array([[1, -2, 1]], np.float32), 90: np.array([[1], [-2], [1]], np.float32),
+          45: np.array([[1, 0, 0], [0, -2, 0], [0, 0, 1]], np.float32) / 2,
+          135: np.array([[0, 0, 1], [0, -2, 0], [1, 0, 0]], np.float32) / 2}
+    blurred = [cv2.GaussianBlur(ink, (0, 0), s) for s in scales]
+    ls = np.log(scales)
+    s_mm = []
+    for k in ks.values():
+        R = np.stack([s * s * np.maximum(-cv2.filter2D(b, -1, k), 0) for s, b in zip(scales, blurred)])
+        Rm = R.max(0)
+        thr = float(np.percentile(Rm, pct))
+        if thr < 4.0 * float(np.median(Rm)) + 0.5:
+            continue
+        m = Rm >= thr
+        Rv = R[:, m]
+        i = np.clip(Rv.argmax(0), 1, len(scales) - 2)
+        cols = np.arange(Rv.shape[1])
+        a, b, c = Rv[i - 1, cols], Rv[i, cols], Rv[i + 1, cols]
+        d = a - 2 * b + c
+        off = np.clip(np.where(np.abs(d) > 1e-6, 0.5 * (a - c) / np.where(np.abs(d) > 1e-6, d, 1), 0), -0.5, 0.5)
+        sel = float(np.exp(np.quantile(ls[i] + off * (ls[1] - ls[0]), quant)))
+        s_mm.append(sel / math.sqrt(2) / pm)
+    if len(s_mm) < 2:
+        return {"s_mm": s_mm, "blur_mm": float("nan"), "blur_med_mm": float("nan"), "aniso": float("nan")}
+    bl = [math.sqrt(max(s * s - LINE_S0_MM ** 2, 0.0)) for s in s_mm]
+    return {"s_mm": [round(s, 3) for s in s_mm], "blur_mm": float(max(bl)), "blur_med_mm": float(np.median(bl)),
+            "aniso": float(max(s_mm) / max(min(s_mm), 1e-6))}
+
+
+def _cz(v, n=2):
+    """číslo s desetinnou čárkou"""
+    return f"{v:.{n}f}".replace(".", ",")
+
+
+# hranice kvality fotky (ověřeno na syntetických datech, viz docs/vyvoj/2026-12-09_22_sken-nejlepsi.md)
+Q_MIN_DPI = 150.0          # pod tím se 0,25 mm čára rozpadá do 1–2 px
+Q_WARN_BLUR_MM = 0.18      # σ rozmazání v mm papíru (po odečtení vlastní šířky čáry)
+Q_BAD_BLUR_MM = 0.28
+Q_BAD_DPI = 100.0
+Q_LIGHT_RATIO = 0.30       # nejtmavší / nejsvětlejší místo papíru (stín do ~65 % vyrovnání zvládne bez ztráty přesnosti)
+Q_GLARE_FRAC = 0.004       # podíl přepálených pixelů papíru
+
+
+def photo_quality(gray: np.ndarray, quad, paper: str = "A3", lens: dict | None = None, partial: bool = False) -> dict:
+    """
+    Kontrola fotky listu před srovnáním: rozlišení (DPI v nejhorším místě), rozmazání v 9 místech
+    listu (σ v mm papíru), nerovnoměrné světlo / stín, odlesky, šikmý pohled. Vrací čísla a seznam
+    problémů česky ("issues": [{"level": "bad"|"warn", "text": …}]) – appka podle nich nabídne
+    vyfotit znovu.
+    """
+    t0 = time.perf_counter()
+    gray = to_gray(gray)
+    Hh, Ww = gray.shape
+    q = np.asarray(quad, np.float64)
+    if lens and lens.get("k1"):
+        qu = lens_undistort(q, lens["k1"], np.array(lens["c"]), lens["R"])
+    else:
+        qu = q
+    pw, ph, wq, hq = paper_size_for(qu, paper)
+    Hm = cv2.getPerspectiveTransform(np.float32([[0, 0], [pw, 0], [pw, ph], [0, ph]]), np.asarray(qu, np.float32))
+
+    def local_ppmm(u, v):
+        p = np.float32([[[u, v]], [[u + 1, v]], [[u, v + 1]]])
+        r = cv2.perspectiveTransform(p, Hm).reshape(3, 2)
+        return math.sqrt(abs(np.cross(r[1] - r[0], r[2] - r[0])))
+
+    dpis = [local_ppmm(fx * pw, fy * ph) * 25.4 for fy in (0.03, 0.5, 0.97) for fx in (0.03, 0.5, 0.97)]
+    blur = []
+    for fx, fy in ((0.5, 0.5), (0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)):
+        u, v = fx * pw, fy * ph
+        ppmm = local_ppmm(u, v)
+        cx, cy = cv2.perspectiveTransform(np.float32([[[u, v]]]), Hm).ravel()
+        r = int(20 * ppmm)                                 # výřez ~40 mm
+        x0, y0, x1, y1 = max(0, int(cx) - r), max(0, int(cy) - r), min(Ww, int(cx) + r), min(Hh, int(cy) + r)
+        if x1 - x0 < 40 or y1 - y0 < 40:
+            continue
+        b = line_blur(gray[y0:y1, x0:x1], ppmm)
+        if not math.isnan(b["blur_mm"]):
+            blur.append((b["blur_mm"], b["blur_med_mm"], fx, fy, b["aniso"]))
+    # světlo: jas papíru (lokální maximum potlačí kresbu) uvnitř listu
+    f = max(1, int(max(Hh, Ww) / 800))
+    sm = cv2.resize(gray, (Ww // f, Hh // f), interpolation=cv2.INTER_AREA)
+    mask = np.zeros(sm.shape, np.uint8)
+    cv2.fillConvexPoly(mask, (q / f).astype(np.int32), 1)
+    mask = cv2.erode(mask, np.ones((15, 15), np.uint8)) > 0
+    bg = cv2.dilate(sm, np.ones((9, 9), np.uint8))
+    out = {"dpi_min": round(min(dpis)), "dpi_max": round(max(dpis)), "blur_mm": None, "blur_med_mm": None,
+           "light_ratio": None, "paper_level": None, "glare": 0.0, "lens_k1": float(lens.get("k1", 0.0)) if lens else 0.0}
+    if mask.sum() > 200:
+        p5, p50, p95 = np.percentile(bg[mask], (5, 50, 95))
+        out["light_ratio"] = round(float(p5 / max(p95, 1.0)), 2)
+        out["paper_level"] = int(p50)
+        full_mask = cv2.resize(mask.astype(np.uint8), (Ww, Hh), interpolation=cv2.INTER_NEAREST) > 0
+        out["glare"] = round(float((gray[::2, ::2][full_mask[::2, ::2]] >= 252).mean()), 4)
+    if blur:
+        worst = max(blur, key=lambda b: b[0])
+        out["blur_mm"] = round(float(np.median([b[0] for b in blur])), 3)       # typické místo listu (nejhorší směr)
+        out["blur_worst_mm"] = round(worst[0], 3)                               # nejhorší místo (hloubka ostrosti)
+        out["blur_med_mm"] = round(float(np.median([b[1] for b in blur])), 3)
+        out["blur_where"] = [round(worst[2], 1), round(worst[3], 1)]
+        out["motion"] = round(float(np.median([b[4] for b in blur])), 2)     # >1,35 → rozmazání pohybem
+    iss = []
+    if partial:
+        # rohy mimo fotku → měřítko (DPI, mm rozmazání) je odhad z uříznutého listu; hlásí se jen to podstatné
+        iss.append({"level": "bad", "text": "List není celý v záběru – musí být vidět všechny 4 rohy, jinak bude sken zkreslený."})
+        out["issues"], out["ok"], out["ms"] = iss, False, int((time.perf_counter() - t0) * 1000)
+        return out
+    if out["dpi_min"] < Q_MIN_DPI:
+        iss.append({"level": "bad" if out["dpi_min"] < Q_BAD_DPI else "warn", "text": f"Nízké rozlišení: {out['dpi_min']} DPI v nejhorším místě (potřeba ≥ {Q_MIN_DPI:.0f}). "
+                                             "Přibližte telefon, nebo použijte Detailní sken z více fotek."})
+    if out["blur_mm"] is not None:
+        if out["blur_mm"] > Q_BAD_BLUR_MM:
+            iss.append({"level": "bad", "text": f"Rozmazané: {_cz(out['blur_mm'], 2)} mm (ostré je < {_cz(Q_WARN_BLUR_MM, 2)} mm). "
+                                                "Vyfoťte znovu – držte telefon klidně, ťukněte na kresbu pro zaostření."})
+        elif out["blur_mm"] > Q_WARN_BLUR_MM:
+            iss.append({"level": "warn", "text": f"Mírně rozmazané: {_cz(out['blur_mm'], 2)} mm. Ostřejší fotka zlepší přesnost."})
+        if out["blur_mm"] > Q_WARN_BLUR_MM and out.get("motion", 1) > 1.35:
+            iss[-1]["text"] += " Rozmazání je směrové – telefon se při focení pohnul (opřete lokty, držte 1 s po cvaknutí)."
+    if out["light_ratio"] is not None and out["light_ratio"] < Q_LIGHT_RATIO:
+        iss.append({"level": "warn", "text": f"Nerovnoměrné světlo nebo stín (nejtmavší místo {round(out['light_ratio'] * 100)} % nejsvětlejšího). "
+                                             "Svítí-li lampa z boku, otočte list nebo stoupněte, aby stín telefonu nepadal na výkres."})
+    if out["paper_level"] is not None and out["paper_level"] < 90:
+        iss.append({"level": "warn", "text": "Málo světla – rozsviťte, jinak fotka šumí."})
+    if out["glare"] > Q_GLARE_FRAC:
+        iss.append({"level": "warn", "text": f"Odlesk ({_cz(out['glare'] * 100, 1)} % papíru přepáleno). Nefoťte s bleskem a nakloňte světlo – lesklá tužka v odlesku mizí."})
+    if max(dpis) > 1.6 * min(dpis):
+        iss.append({"level": "warn", "text": "Fotka je hodně šikmo – vzdálená část listu má o "
+                                             f"{round((1 - min(dpis) / max(dpis)) * 100)} % menší rozlišení. Držte telefon kolmo nad středem listu."})
+    out["issues"] = iss
+    out["ok"] = not any(i["level"] == "bad" for i in iss)
+    out["ms"] = int((time.perf_counter() - t0) * 1000)
+    return out
+
+
+def part_quality(gray: np.ndarray, ppmm: float) -> dict:
+    """kontrola ostrosti fotky části listu (Detailní sken z více fotek); ppmm = px fotky na mm papíru"""
+    gray = to_gray(gray)
+    h, w = gray.shape
+    r = int(20 * ppmm)
+    blur = []
+    for fx, fy in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
+        cx, cy = int(fx * w), int(fy * h)
+        x0, y0, x1, y1 = max(0, cx - r), max(0, cy - r), min(w, cx + r), min(h, cy + r)
+        b = line_blur(gray[y0:y1, x0:x1], ppmm)
+        if not math.isnan(b["blur_mm"]):
+            blur.append((b["blur_mm"], b["aniso"]))
+    out = {"blur_mm": None, "motion": None, "issues": []}
+    if blur:
+        out["blur_mm"] = round(float(np.median([b[0] for b in blur])), 3)
+        out["motion"] = round(float(np.median([b[1] for b in blur])), 2)
+        if out["blur_mm"] > Q_BAD_BLUR_MM:
+            out["issues"].append({"level": "bad", "text": f"rozmazané {_cz(out['blur_mm'], 2)} mm – vyfoťte znovu"})
+        elif out["blur_mm"] > Q_WARN_BLUR_MM:
+            out["issues"].append({"level": "warn", "text": f"mírně rozmazané {_cz(out['blur_mm'], 2)} mm"})
+    out["ok"] = not any(i["level"] == "bad" for i in out["issues"])
+    return out
 
 
 def _clahe(gray):

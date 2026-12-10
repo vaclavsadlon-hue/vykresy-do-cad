@@ -14,9 +14,33 @@ const Corners = (() => {
       ? 'List se nepodařilo najít automaticky – přetáhněte kolečka do rohů papíru.'
       : 'Zkontrolujte rohy. Kolečkem táhněte přesně do rohu papíru (pod prstem se ukáže lupa).';
     document.getElementById('cornerFlat').hidden = !opts.onFlat;
+    showQuality(opts.quality, opts.onRetake);
     const sel = document.getElementById('cornerPaper');
     sel.value = opts.paper || 'A3';
     resize();
+  }
+
+  /** výsledek kontroly kvality fotky (py: photo_quality) – rozlišení, rozmazání, světlo, odlesk, zkreslení */
+  function showQuality(q, onRetake) {
+    const box = document.getElementById('cornerQuality'), txt = document.getElementById('cornerQText');
+    const btn = document.getElementById('cornerRetake');
+    if (!q || q.error) { box.hidden = true; return; }
+    const iss = q.issues || [];
+    const bad = iss.some(i => i.level === 'bad');
+    const facts = [];
+    if (q.dpi_min) facts.push(`${q.dpi_min} DPI`);
+    if (q.blur_mm != null) facts.push(`rozmazání ${q.blur_mm.toFixed(2).replace('.', ',')} mm`);
+    if (q.lens_k1) facts.push(`opraveno zkreslení objektivu ${(Math.abs(q.lens_k1) * 100).toFixed(1).replace('.', ',')} %`);
+    box.className = 'qbox ' + (bad ? 'bad' : iss.length ? 'warn' : 'ok');
+    const esc = (t) => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    txt.innerHTML = (iss.length ? `<b>${bad ? 'Fotka není dost dobrá' : 'Fotku by šlo vylepšit'}</b> (${esc(facts.join(', '))})<ul>`
+      + iss.map(i => `<li>${esc(i.text)}</li>`).join('') + '</ul>'
+      : `Kvalita fotky v pořádku: ${esc(facts.join(', '))}`);
+    btn.hidden = !(onRetake && iss.length);
+    btn.classList.toggle('primary', bad);
+    box.hidden = false;
+    if (typeof Diag !== 'undefined') Diag.event('photo_quality', { dpi_min: q.dpi_min, blur_mm: q.blur_mm, blur_worst_mm: q.blur_worst_mm,
+      light_ratio: q.light_ratio, glare: q.glare, lens_k1: q.lens_k1, issues: iss.map(i => i.level + ':' + i.text.slice(0, 40)) });
   }
 
   function resize() {
@@ -119,6 +143,7 @@ const Corners = (() => {
       st.opts.onFlat && st.opts.onFlat(document.getElementById('cornerPaper').value);
     });
     document.getElementById('cornerCancel').addEventListener('click', () => st && st.opts.onCancel && st.opts.onCancel());
+    document.getElementById('cornerRetake').addEventListener('click', () => st && st.opts.onRetake && st.opts.onRetake());
   }
 
   return { open, resize, bind, get state() { return st; } };

@@ -112,15 +112,21 @@ def c_ping():
     return {"python": sys.version.split()[0], "numpy": np.__version__, "opencv": cv2.__version__}
 
 
-def c_load_photo(_buf, w, h):
-    """fotka (šedotón) → detekce rohů listu"""
+def c_load_photo(_buf, w, h, paper="A3"):
+    """fotka (šedotón) → detekce rohů listu, odhad zkreslení objektivu a kontrola kvality fotky"""
     img = _gray(_buf, w, h)
     S["photo"] = img
     t = time.time()
     det = scan.detect_page(img)
+    S["lens"] = det.get("lens") if det.get("found") else None
     det["w"], det["h"] = w, h
     det["ms"] = int((time.time() - t) * 1000)
-    return det
+    if det.get("found"):
+        try:
+            det["quality"] = scan.photo_quality(img, det["quad"], paper, det.get("lens"), det.get("partial", False))
+        except Exception as e:                     # kontrola nesmí zablokovat skenování
+            det["quality"] = {"ok": True, "issues": [], "error": str(e)}
+    return _clean(det)
 
 
 def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
@@ -128,7 +134,8 @@ def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
     img = S.get("photo")
     if img is None:
         raise ValueError("Chybí fotka.")
-    rec = scan.rectify(img, quad, paper, custom_mm)
+    rec = scan.rectify(img, quad, paper, custom_mm, lens=S.get("lens"))
+    S.pop("lens", None)
     if role == "reference":
         t0 = time.time()
         S["ref"] = rec
@@ -143,11 +150,12 @@ def c_rectify(quad, paper="A3", role="sheet", custom_mm=None):
         h, w = rec["image"].shape
         prev = _preview(rec["image"], 420)
         ph, pw = prev.shape
-        return ({"w": w, "h": h, "dpi": rec["dpi"], "native_dpi": rec["native_dpi"], "paper_mm": rec["paper_mm"],
+        return ({"w": w, "h": h, "dpi": rec["dpi"], "native_dpi": rec["native_dpi"], "paper_mm": rec["paper_mm"], "lens_k1": rec["lens_k1"],
                  "grid": list(cm.shape), "content": cm.astype(np.uint8).ravel().tolist(), "prev_w": pw, "prev_h": ph,
                  "n_kp": len(tr.kp), "ms": int((time.time() - t0) * 1000)}, prev.tobytes())
     info = _set_sheet(rec["image"], rec["dpi"], rec["paper_mm"], "foto")
     info["native_dpi"] = rec["native_dpi"]
+    info["lens_k1"] = rec["lens_k1"]
     S.pop("photo", None)
     return info
 
@@ -283,6 +291,10 @@ def c_add_photo(_buf, w, h, rect_mm=None, max_dpi=650.0):
         H = H @ np.diag([1 / f, 1 / f, 1.0])
     S["kfs"].append({"image": img, "H_ref": H, "inliers": n_in})
     tr.mark_covered(mm.tolist())
+    try:
+        out["quality"] = scan.part_quality(img, dpi / 25.4 * (img.shape[1] / w))
+    except Exception as e:
+        out["quality"] = {"ok": True, "issues": [], "error": str(e)}
     out.update({"corners_mm": mm.tolist(), "photo_dpi": round(dpi), "stored_px": list(img.shape[::-1]), **_cov_list()})
     return _clean(out)
 
