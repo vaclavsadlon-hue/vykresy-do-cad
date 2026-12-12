@@ -5,6 +5,7 @@ asociativní šrafy (skupina 71), vložené bloky, rozvržení a měřítko vý�
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import tempfile
@@ -60,6 +61,36 @@ def check_dwg(path: str, timeout: float = 300.0) -> dict:
     a = re.search(r"^\s*((?:Celkem|Total)[^\n]*)", log, re.M)
     out["AUDIT"] = a.group(1).strip() if a else "?"
     out["lisp_chyby"] = re.findall(r"; chyba: (.*)", log)
+    return out
+
+
+DIMS_LISP = r'''
+(setq ss (ssget "_X" '((0 . "DIMENSION"))) i 0)
+(if ss (repeat (sslength ss) (setq d (entget (ssname ss i)) i (1+ i))
+  (princ (strcat "\nVKD|" (rtos (cadr (assoc 13 d)) 2 4) "|" (rtos (caddr (assoc 13 d)) 2 4) "|"
+                 (rtos (cadr (assoc 14 d)) 2 4) "|" (rtos (caddr (assoc 14 d)) 2 4) "|"
+                 (rtos (cadr (assoc 10 d)) 2 4) "|" (rtos (caddr (assoc 10 d)) 2 4) "|"
+                 (rtos (cdr (assoc 42 d)) 2 6) "|" (if (assoc 1 d) (cdr (assoc 1 d)) "") "|"
+                 (rtos (if (assoc 50 d) (cdr (assoc 50 d)) 0.0) 2 6) "|"
+                 (if (and (assoc 360 d) (dictsearch (cdr (assoc 360 d)) "ACAD_DIMASSOC")) "A" "-")))))
+(command "_.QUIT" "_Y")
+'''
+
+
+def dims_dwg(path: str, timeout: float = 300.0) -> list[dict]:
+    """všechny kóty v DWG: definiční body (13, 14), bod kótovací čáry (10), měřená hodnota (42),
+    text (1, „“ nebo „<>“ = měřená hodnota), úhel (50) a asociativita"""
+    wd = tempfile.mkdtemp(prefix="vk_koty_")
+    lines = [ln.strip() for ln in DIMS_LISP.splitlines() if ln.strip()]
+    r = accore.run_script("\n".join(lines) + "\n", drawing=os.path.abspath(path), workdir=wd, timeout=timeout)
+    out = []
+    for m in re.finditer(r"^VKD\|(.*)$", r["log"], re.M):
+        f = m.group(1).rstrip('"').split("|")
+        if len(f) < 10:
+            continue
+        num = lambda s: float(s.replace(",", "."))
+        out.append({"p13": (num(f[0]), num(f[1])), "p14": (num(f[2]), num(f[3])), "p10": (num(f[4]), num(f[5])),
+                    "measured": num(f[6]), "text": f[7], "angle": math.degrees(num(f[8])), "assoc": f[9].startswith("A")})
     return out
 
 

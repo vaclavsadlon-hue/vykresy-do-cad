@@ -925,22 +925,151 @@ class Reconstructor:
         cost = sum((res[ri] / 3.0) ** 2 if active[ri] else 25.0 for ri in dim_rows)
         if not commit:
             return {"cost": float(cost), "n_dims": len(dim_rows)}
+        # přesné dorovnání na zapsané kóty (zápis 28): projektant chce v kótě vidět přesně zapsané číslo,
+        # ne 9631 místo 9630 – kóty, které spolu souhlasí, platí přesně, rozpor zůstane viditelný
+        conflicts = set()
+        if self.opt.get("exact_dims", True):
+            res = A @ sol - b
+            sol, conflicts = self._exact_snap(A, b, Wt, active, kinds, dim_rows, link_rows, res, n, N, ow_rows,
+                                              drawn=np.array([c["px"] for c in cl]) * k)
+            res = A @ sol - b
         for ri in dim_rows:
             d = next(dd for dd in self.dims if dd["n"] == kinds[ri][1])
             d["residual"] = float(res[ri])
             d["used"] = bool(active[ri])
+            d["conflict"] = ri in conflicts
             if not active[ri]:
                 cx = (d["e0"] + d["e1"]) / 2
                 self.w("warn", f"Kóta „{d['text']}“ ({d['value']:.0f} mm) je v rozporu s ostatními kótami a kresbou (rozdíl {res[ri]:+.0f} mm) – zkontrolujte, zda je správně přečtená.",
                        cx if dim_o == "h" else d["line"], d["line"] if dim_o == "h" else cx, "dim")
         px = np.array([c["px"] for c in cl])
-        mm = np.array(sol[:n], np.float64)
+        mm_exact = np.array(sol[:n], np.float64)
+        mm = mm_exact.copy()
         # pro převodní funkci musí být pořadí rostoucí; shodné body spojíme
         for i in range(1, n):
             if mm[i] <= mm[i - 1]:
                 mm[i] = mm[i - 1] + 1e-3
         kk = float(sol[ik]) if 0.5 * k < sol[ik] < 2 * k else k
-        return {"px": px, "mm": mm, "index": index, "clusters": cl, "kk": kk, "cost": float(cost), "virt": virt or []}
+        return {"px": px, "mm": mm, "mm_exact": mm_exact, "index": index, "clusters": cl, "kk": kk, "cost": float(cost),
+                "virt": virt or []}
+
+    @staticmethod
+    def _exact_snap(A, b, Wt, active, kinds, dim_rows, link_rows, res, n, N, ow_rows=(), drawn=None):
+        """
+        Body mřížky tak, aby každá přijatá kóta platila PŘESNĚ a souřadnice byly celé mm (zápis 28).
+        Kóty se berou od nejlépe sedících (nejmenší odchylka nejmenších čtverců) a skládají se do stromu
+        (sjednocení s posunem). Kóta, která by uzavřela smyčku s jiným součtem, je rozpor – nezmění geometrii
+        a vrátí se v množině conflicts (nejisté místo k potvrzení). Potom vazby kóta → hrana (link) a sloučené
+        body (merge) se stejným pravidlem. Zbylé stupně volnosti (poloha každé skupiny, body bez kót, převod
+        ze skenu) se dopočítají nejmenšími čtverci ze stejných rovnic a polohy skupin se zaokrouhlí na celé mm.
+        """
+        def edge(ri):
+            row = A[ri, :n]
+            i1 = np.flatnonzero(row > 0.5)
+            i0 = np.flatnonzero(row < -0.5)
+            if len(i1) != 1 or len(i0) != 1:
+                return None
+            return int(i0[0]), int(i1[0]), float(b[ri])
+
+        dims_sorted = sorted((ri for ri in dim_rows if active[ri]), key=lambda ri: abs(res[ri]))
+        others = sorted([ri for ri in link_rows if active[ri]] + [ri for ri, k in enumerate(kinds) if k[0] == "merge" and active[ri]],
+                        key=lambda ri: abs(res[ri]))
+        # jmenovitá šířka otvoru z popisu (např. okno 900) až po kótách a vazbách – jen když s nimi nekoliduje
+        others += sorted((ri for ri in ow_rows if active[ri]), key=lambda ri: abs(res[ri]))
+        merges = {ri for ri, k in enumerate(kinds) if k[0] == "merge"} | set(ow_rows)
+        conflicts = set()
+        for _ in range(len(dims_sorted) + 1):
+            parent = list(range(n))
+            off = [0.0] * n                   # x_i = x_parent + off_i
+            adj = {}                          # přijaté hrany stromu: uzel → [(soused, řádek)]
+
+            def find(i):
+                path = []
+                while parent[i] != i:
+                    path.append(i)
+                    i = parent[i]
+                root = i
+                acc = 0.0
+                for q in reversed(path):        # od kořene dolů: off[q] vztáhnout přímo ke kořeni
+                    acc += off[q]
+                    off[q] = acc
+                    parent[q] = root
+                return root
+
+            def cycle_rows(i, j):
+                """řádky (rovnice) na cestě stromem z i do j"""
+                prev = {i: None}
+                todo = [i]
+                while todo:
+                    u = todo.pop()
+                    if u == j:
+                        break
+                    for v, r in adj.get(u, []):
+                        if v not in prev:
+                            prev[v] = (u, r)
+                            todo.append(v)
+                out = []
+                u = j
+                while prev.get(u):
+                    u, r = prev[u]
+                    out.append(r)
+                return out
+
+            restart = False
+            for ri in dims_sorted + others:
+                if ri in conflicts:
+                    continue
+                e = edge(ri)
+                if e is None:
+                    continue
+                i, j, v = e
+                ri_, rj_ = find(i), find(j)
+                oi, oj = (off[i] if i != ri_ else 0.0), (off[j] if j != rj_ else 0.0)
+                if ri_ != rj_:
+                    parent[rj_] = ri_
+                    off[rj_] = oi + v - oj
+                    adj.setdefault(i, []).append((j, ri))
+                    adj.setdefault(j, []).append((i, ri))
+                    continue
+                disc = (oj - oi) - v
+                if abs(disc) <= 0.01:
+                    continue
+                # smyčka s jiným součtem: rozpor nese kóta ve smyčce, jejíž zapsaná hodnota se nejvíc liší od délky
+                # v kresbě (ruční kresba v měřítku je nezávislý svědek), při shodě ta s větší odchylkou vyrovnání (vazba kóta → hrana a sloučení
+                # bodů samy rozpor nenesou; vazba s velkým rozdílem je spíš špatně přiřazená a jen se vynechá)
+                is_dim = ri in dim_rows
+                if not is_dim and (ri in merges or abs(disc) > 15.0):
+                    continue
+                cand = [r for r in cycle_rows(i, j) if r in dim_rows] + ([ri] if is_dim else [])
+                if not cand:
+                    continue
+                worst = max(cand, key=lambda r: (abs(b[r] - abs(drawn[edge(r)[1]] - drawn[edge(r)[0]])) if drawn is not None else 0.0,
+                                                 abs(res[r])))
+                conflicts.add(worst)
+                if worst != ri:
+                    restart = True              # vyřazená kóta už je ve stromu → postavit znovu
+                    break
+            if not restart:
+                break
+        roots = sorted({find(i) for i in range(n)})
+        col = {r: c for c, r in enumerate(roots)}
+        nr = len(roots)
+        T = np.zeros((N, nr + 2))
+        c0 = np.zeros(N)
+        for i in range(n):
+            r = find(i)
+            T[i, col[r]] = 1.0
+            c0[i] = off[i] if i != r else 0.0
+        T[n, nr] = 1.0
+        T[n + 1, nr + 1] = 1.0
+        act = active.copy()
+        for ri in conflicts:
+            act[ri] = False                   # rozporná kóta nepřitahuje polohu skupin
+        Ar = (A[act] @ T) * Wt[act, None]
+        br = (b[act] - A[act] @ c0) * Wt[act]
+        z, *_ = np.linalg.lstsq(Ar, br, rcond=None)
+        z[:nr] = np.round(z[:nr])
+        return T @ z + c0, conflicts
 
     def _tiny_dims(self, axis):
         """
@@ -1032,6 +1161,8 @@ class Reconstructor:
         self.gy = self.solve_axis("y")
         self.gx = self._tiny_dims("x")
         self.gy = self._tiny_dims("y")
+        self._whole_edges(self.gx, 0.0, float(self.W))
+        self._whole_edges(self.gy, 0.0, float(self.H))
 
     def fx(self, x):
         return self._map(self.gx, x)
@@ -1047,10 +1178,27 @@ class Reconstructor:
         kk = g.get("kk", self.k)
         if len(px) == 1:
             return mm[0] + (v - px[0]) * kk
+        klo, khi = g.get("kk_lo", kk), g.get("kk_hi", kk)
         out = np.interp(v, px, mm)
-        out = np.where(v < px[0], mm[0] + (v - px[0]) * kk, out)
-        out = np.where(v > px[-1], mm[-1] + (v - px[-1]) * kk, out)
+        out = np.where(v < px[0], mm[0] + (v - px[0]) * klo, out)
+        out = np.where(v > px[-1], mm[-1] + (v - px[-1]) * khi, out)
         return out
+
+    @staticmethod
+    def _whole_edges(g, lo_px, hi_px):
+        """sklon prodloužení mřížky za krajní body upraví tak, aby okraje listu (počátek souřadnic) padly na celé mm –
+        body mřížky (líce, osy, otvory) pak mají v modelu celé mm (zápis 28)"""
+        if g is None or len(g["px"]) < 2:
+            return
+        px, mm, kk = g["px"], g["mm"], g.get("kk")
+        if kk is None:
+            return
+        if px[0] - lo_px > 1e-6:
+            target = np.round(mm[0] + (lo_px - px[0]) * kk)
+            g["kk_lo"] = float((mm[0] - target) / (px[0] - lo_px))
+        if hi_px - px[-1] > 1e-6:
+            target = np.round(mm[-1] + (hi_px - px[-1]) * kk)
+            g["kk_hi"] = float((target - mm[-1]) / (hi_px - px[-1]))
 
     def X(self, x):
         return float(self.fx(x) - self.fx(0.0))
@@ -1061,7 +1209,7 @@ class Reconstructor:
     def axis_val(self, axis, tag, fallback_px):
         g = self.gx if axis == "x" else self.gy
         if g is not None and tag in g["index"]:
-            mm = g["mm"][g["index"][tag]]
+            mm = g.get("mm_exact", g["mm"])[g["index"][tag]]
             return float(mm - self.fx(0.0)) if axis == "x" else float(self.fy(self.H) - mm)
         return self.X(fallback_px) if axis == "x" else self.Y(fallback_px)
 
@@ -1372,6 +1520,11 @@ class Reconstructor:
         self.snap_dims()
         self.prep_axes()
         self.build_maps()
+        for d in self.dims:                    # rozpor při přesném dorovnání → značka v hladině KONTROLA (zápis 28)
+            if d.get("conflict") and d.get("used") and d["o"] in ("h", "v"):
+                cx = (d["e0"] + d["e1"]) / 2
+                self.w("warn", f"Kóta „{d['text']}“ nesouhlasí s ostatními kótami o {d.get('residual', 0):+.0f} mm – ve výkrese je délka podle ostatních kót.",
+                       cx if d["o"] == "h" else d["line"], d["line"] if d["o"] == "h" else cx, "dim")
         self.wall_rects()
         self.opening_geom()
         self.wall_union()
@@ -1429,6 +1582,9 @@ class Reconstructor:
                 rec = {"type": "linear", "angle": 90, "p1": (xl, y0), "p2": (xl, y1), "base": (xl, y0)}
             meas = abs((rec["p2"][0] - rec["p1"][0]) if d["o"] == "h" else (rec["p2"][1] - rec["p1"][1]))
             rec.update(text=d.get("text"), value=d.get("value"), measured=meas, used=d.get("used", False))
+            if d.get("conflict"):
+                rec["conflict"] = True
+                rec["check"] = f"rozpor kót: napsáno {d['value']:.0f}, podle ostatních kót {meas:.0f} mm"
             if d.get("value") and abs(meas - d["value"]) > max(10.0, 0.005 * d["value"]):
                 rec["override"] = d.get("text")
                 rec["check"] = f"napsáno {d['value']:.0f}, v geometrii {meas:.0f} mm"
@@ -1570,17 +1726,18 @@ class Reconstructor:
             if d.get("value") and d.get("used") is False and d["o"] != "d":
                 add(f"rozpor:{txt}:{round(tx or 0)}:{round(ty or 0)}", "dim_conflict",
                     f"Kóta „{txt}“ odporuje ostatním kótám (o {d.get('residual', 0):+.0f} mm) – ve výkrese je podle ostatních kót. Opravte ji nebo potvrďte.", tx, ty)
-        # měkký rozpor: kóty přijaté, ale navzájem nesedí o víc než ~3 mm – rozdíl se rozpočítal, uživatel musí rozhodnout
-        for o, name in (("h", "vodorovné"), ("v", "svislé")):
-            soft = [d for d in self.dims if d["o"] == o and d.get("used") and d.get("value")
-                    and abs(d.get("residual", 0)) > max(3.0, 0.002 * d["value"])]
-            if soft:
-                soft.sort(key=lambda d: -abs(d["residual"]))
-                lst = ", ".join(f"„{d['text']}“ ({d['residual']:+.0f} mm)" for d in soft[:6]) + (" …" if len(soft) > 6 else "")
-                d0 = soft[0]["src"]
-                add(f"rozpor_mekky:{o}:" + ",".join(sorted(str(d["text"]) for d in soft)), "dim_conflict",
-                    f"{name.capitalize()} kóty spolu nesouhlasí: {lst}. Rozdíl je rozpočítaný mezi ně – opravte špatně přečtenou kótu, nebo potvrďte.",
-                    d0.get("text_x"), d0.get("text_y"))
+        # rozpor při přesném dorovnání (zápis 28): ostatní kóty platí přesně, tahle ne – ve výkrese má jinou délku,
+        # než je napsáno; nic se nerozpočítává ani neschovává, uživatel opraví nebo potvrdí
+        for d in self.dims:
+            if not (d.get("conflict") and d.get("used") and d.get("value")):
+                continue
+            s = d["src"]
+            txt = s.get("value_text") or d.get("text") or ""
+            tx, ty = s.get("text_x"), s.get("text_y")
+            delta = d.get("residual", 0.0)
+            add(f"rozpor_kota:{txt}:{round(tx or 0)}:{round(ty or 0)}", "dim_conflict",
+                f"Kóta „{txt}“ nesouhlasí s ostatními kótami: podle nich je délka {d['value'] + delta:.0f} mm, napsáno {d['value']:.0f} mm "
+                f"(rozdíl {delta:+.0f} mm). Ve výkrese je délka podle ostatních kót – opravte špatně přečtenou kótu, nebo potvrďte.", tx, ty)
         dim_tagged = self._dimensioned_clusters()
         for wl in self.walls:
             src = wl["src"]

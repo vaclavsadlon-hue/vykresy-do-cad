@@ -253,29 +253,41 @@
 ;;; bod koty: kdyz lezi na koncovem bode / prusecniku kresby, pouzije se uchopeni -> asociativni kota
 (defun vk:kbod (p / q)
   (setq p (vk:pt p))
-  (cond ((and (setq q (osnap p "_end")) (< (distance p q) 0.5)) (list "_end" p))
-        ((and (setq q (osnap p "_int")) (< (distance p q) 0.5)) (list "_int" p))
+;; jen presna shoda: uchopeni o zlomek mm vedle by kota merila jinou hodnotu, nez je zapsana (zapis 28)
+  (cond ((and (setq q (osnap p "_end")) (< (distance p q) 0.01)) (list "_end" p))
+        ((and (setq q (osnap p "_int")) (< (distance p q) 0.01)) (list "_int" p))
         (T (list "_non" p))))
 
 ;;; vrcholy skutecne nakreslene kresby (obrysy zdi, cary, osy) pro hledani pocatku pomocnych car
-(setq vk:*vrcholy* nil)
+(setq vk:*vrcholy* nil vk:*poloha-textu* nil)
 (defun vk:vrcholy-sestav (/ e d ty)
   (setq vk:*vrcholy* nil e (entnext))
   (while e
     (setq d (entget e) ty (cdr (assoc 0 d)))
-    (if (and (/= (cdr (assoc 67 d)) 1) (not (member (cdr (assoc 8 d)) '("KOTY" "KONTROLA" "VYREZY" "TEXT"))))
+    (if (and (/= (cdr (assoc 67 d)) 1) (not (member (cdr (assoc 8 d)) '("KOTY" "KONTROLA" "VYREZY" "TEXT" "KOTY_VYSKOVE" "OZNACENI"))))
       (cond ((= ty "LWPOLYLINE") (foreach p d (if (= (car p) 10) (setq vk:*vrcholy* (cons (cdr p) vk:*vrcholy*)))))
             ((= ty "LINE") (setq vk:*vrcholy* (cons (cdr (assoc 10 d)) (cons (cdr (assoc 11 d)) vk:*vrcholy*))))))
     (setq e (entnext e)))
   (length vk:*vrcholy*))
-;;; bod p lezi na kotovaci care; najde vrchol kresby se stejnou souradnici podel koty (+-3 mm) nejblize care
-(defun vk:najdi (p smer cara / best bd a c)
-  (setq bd 1e99 best nil)
+;;; bod p lezi na kotovaci care; najde vrchol kresby se stejnou souradnici podel koty nejblize care.
+;;; Presna shoda (do 0,01 mm) ma prednost: kota pak meri presne zapsanou hodnotu a je asociativni.
+;;; Vrchol do 3 mm vedle jen urci, kam az vede pomocna cara; souradnice podel koty zustane presna (zapis 28).
+(defun vk:najdi (p smer cara / best bd a c t0 k)
+  (setq bd 1e99 best nil t0 (if (= smer "H") (car p) (cadr p)))
   (foreach v vk:*vrcholy*
     (setq a (if (= smer "H") (car v) (cadr v)) c (if (= smer "H") (cadr v) (car v)))
-    (if (and (<= (abs (- a (if (= smer "H") (car p) (cadr p)))) 3.0) (< (abs (- c cara)) bd))
-      (setq bd (abs (- c cara)) best v)))
-  (if best (list (car best) (cadr best)) p))
+    (if (<= (abs (- a t0)) 3.0)
+      (progn
+        (setq k (+ (abs (- c cara)) (if (<= (abs (- a t0)) 0.01) 0.0 1e9)))
+        (if (< k bd) (setq bd k best v)))))
+  (cond ((null best) p)
+        ((= smer "H") (list t0 (cadr best)))
+        (T (list (car best) t0))))
+
+;;; posun textu koty (popisek bez kolize, zapis 28)
+(defun vk:kota-text (d p)
+  (command "_.DIMTEDIT" d (vk:pt p))
+  (while (vk:aktivni) (command "")))
 
 ;;; retez kot: smer "H" / "V" / "A" (sikma), cara = y (H) / x (V) / odsazeni (A)
 ;;; hledat = T: body lezi na kotovaci care a pocatky pomocnych car se najdou na kresbe
@@ -304,6 +316,8 @@
   (foreach d dims
     (if (and texty (nth i texty) (/= (nth i texty) ""))
       (entmod (vk:subst 1 (nth i texty) (entget d))))
+    (if (and vk:*poloha-textu* (nth i vk:*poloha-textu*))
+      (vk:kota-text d (nth i vk:*poloha-textu*)))
     (setq i (1+ i)))
   (setvar "CLAYER" old)
   (length dims))

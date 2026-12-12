@@ -16,6 +16,8 @@ import math
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
+from . import popisky
+
 LAYERS = [
     # název, barva ACI, typ čáry, tloušťka (1/100 mm), zapnuto
     ("ZDIVO", 7, "Continuous", 50, True),
@@ -677,6 +679,133 @@ def _dim_text_pos(d, S, prev_end, next_start):
     return (p1[0] - up, c)
 
 
+def _dim_chain_neighbors(dims, d, S):
+    """sousedé kóty v řetězci (stejný směr a kótovací čára): (předchozí, další) nebo None"""
+    horiz = d.get("angle", 0) == 0
+    line = d["p1"][1] if horiz else d["p1"][0]
+    tol = 0.5 * S
+
+    def ends(e):
+        return (min(e["p1"][0], e["p2"][0]), max(e["p1"][0], e["p2"][0])) if horiz else (min(e["p1"][1], e["p2"][1]), max(e["p1"][1], e["p2"][1]))
+    lo, hi = ends(d)
+    same = [e for e in dims if e is not d and e.get("type") == "linear" and e.get("angle") == d.get("angle")
+            and abs((e["p1"][1] if horiz else e["p1"][0]) - line) < tol]
+    prev_end = next((e for e in same if abs(ends(e)[1] - lo) < tol), None)
+    next_start = next((e for e in same if abs(ends(e)[0] - hi) < tol), None)
+    return prev_end, next_start
+
+
+def _opening_label(op, S):
+    """(text, bod, výška, úhel, hladina, zarovnání) popisu otvoru – stejně jako v _openings"""
+    if not op.get("label"):
+        return None
+    x0, y0, x1, y1 = op["rect"]
+    horiz = op["wall_o"] == "h"
+    if op["kind"] == "window":
+        off = 2.5 * S
+        p = ((x0 + x1) / 2, y1 + off) if horiz else (x1 + off, (y0 + y1) / 2)
+        return op["label"], p, 2.5 * S, 0 if horiz else 90, "bc"
+    if op["kind"] in ("door", "double_door", "gate"):
+        return None                       # poloha závisí na křídle – kreslí _openings, jen hrubá překážka níže
+    return op["label"], ((x0 + x1) / 2, (y0 + y1) / 2), 2.5 * S, 0 if horiz else 90, "mc"
+
+
+def plan_labels(model, S):
+    """
+    Rozmístění popisků bez kolizí (zápis 28): texty dlouhých kót, bubliny os, místnosti, texty a popisy otvorů
+    jsou pevné; texty krátkých kót, značky prvků (F1, ST1 …) a výškové kóty se posunou na nejbližší volné místo,
+    značky a výškové kóty s odkazovou čarou. Vrací {"dim": {index: bod textu}, "mark": {i: (bod, [čáry])},
+    "level": {i: (bod, čára|None)}, "moved": [...]}.
+    """
+    R = popisky.Rozmisteni(S)
+    h = 2.5 * S
+    up = (1.0 + 1.25) * S
+    dims = model.get("dims", [])
+    plan = {"dim": {}, "mark": {}, "level": {}}
+    short = []
+    for i, d in enumerate(dims):
+        txt = str(d.get("override") or d.get("text") or "")
+        if d.get("type") != "linear" or not txt:
+            continue
+        horiz = d.get("angle", 0) == 0
+        p1, p2 = d["p1"], d["p2"]
+        lo, hi = (min(p1[0], p2[0]), max(p1[0], p2[0])) if horiz else (min(p1[1], p2[1]), max(p1[1], p2[1]))
+        line = p1[1] if horiz else p1[0]
+        prev_end, next_start = _dim_chain_neighbors(dims, d, S)
+        loc = _dim_text_pos(d, S, prev_end, next_start)
+        rot = 0 if horiz else 90
+        if loc is None:
+            mid = (lo + hi) / 2
+            R.prekazka(popisky.text_box((mid, line + up) if horiz else (line - up, mid), txt, h, rot))
+        else:
+            short.append((i, txt, horiz, lo, hi, line, loc, rot))
+    for ax in model.get("axes", []):
+        b, r = ax.get("bubble"), ax.get("r") or 5 * S
+        if b is not None:
+            R.prekazka((b[0] - r, b[1] - r, b[0] + r, b[1] + r))
+    for r in model.get("rooms", []):
+        x, y = r["p"]
+        n = max([len(str(r.get(k) or "")) for k in ("number", "name", "floor")] + [9])
+        w = n * 3.5 * S * popisky.CHAR_W / 2
+        R.prekazka((x - w, y - 7 * S, x + w, y + 7 * S))
+    for t in model.get("texts", []):
+        R.prekazka(popisky.text_box(t["p"], t["text"], t["h"], t.get("rot", 0)))
+    # pohyblivé: texty krátkých kót – výchozí poloha podle řetězce, jinak na druhé straně, pod čarou, kousek dál
+    for i, txt, horiz, lo, hi, line, loc, rot in short:
+        need = (len(txt) * 2.5 * 0.75 + 1.5) * S
+        off = need / 2 + 1.0 * S
+        along = [hi + off, lo - off, (lo + hi) / 2]
+        acc = [up, -(1.0 + 2.5 + 0.5) * S]
+        pos = [loc] + [((c, line + u) if horiz else (line - u, c)) for c in along for u in acc]
+        base = popisky.text_box(loc, txt, h, rot)
+        ring = [(dx, dy) for dx, dy in R.kandidati(max_paper=3.0, step_paper=0.75)]
+        cands = [(p[0] - loc[0] + dx, p[1] - loc[1] + dy) for p in pos for dx, dy in ring]
+        dx, dy = R.umisti(base, cands, name=f"kóta {txt}")
+        plan["dim"][i] = (loc[0] + dx, loc[1] + dy)
+    # popisy otvorů: jen malý posun podél zdi nebo od ní (bez odkazové čáry)
+    plan["open"] = {}
+    for i, op in enumerate(model.get("openings", [])):
+        lab = _opening_label(op, S)
+        if not lab:
+            continue
+        box = popisky.text_box(lab[1], lab[0], lab[2], lab[3], lab[4])
+        dx, dy = R.umisti(box, R.kandidati(max_paper=4.0, step_paper=0.5, smery=[0, 180, 90, 270]), name=lab[0])
+        plan["open"][i] = (lab[1][0] + dx, lab[1][1] + dy)
+    for i, mk in enumerate(model.get("marks", [])):
+        box = _mark_box(mk, S)
+        dx, dy = R.umisti(box, name=mk["text"])
+        p = (mk["p"][0] + dx, mk["p"][1] + dy)
+        lines = []
+        if not mk.get("leader") and (dx, dy) != (0.0, 0.0):
+            ld = R.odkaz(tuple(mk["p"]), popisky.shift(box, dx, dy))
+            if ld:
+                lines.append(ld)
+        plan["mark"][i] = (p, lines)
+    for i, L in enumerate(model.get("levels") or []):
+        x, y = L["p"]
+        box = (x - 1.4 * S, y, x + 11 * S, y + 5.7 * S)
+        dx, dy = R.umisti(box, name=L["text"])
+        p = (x + dx, y + dy)
+        plan["level"][i] = (p, ((x, y), p) if (dx, dy) != (0.0, 0.0) else None)
+    plan["moved"] = R.moved
+    plan["boxes"] = R.boxes
+    return plan
+
+
+def _mark_box(mk, S):
+    x, y = mk["p"]
+    h = 3.5 * S
+    tw = max(1, len(mk["text"])) * h * 0.9
+    fr = mk.get("frame") or "none"
+    if fr == "circle":
+        r = max(tw / 2 + 1.0 * S, 4.0 * S)
+        return (x - r, y - r, x + r, y + r)
+    if fr in ("rectangle", "hexagon", "triangle", "other"):
+        hw, hh = tw / 2 + 1.5 * S, h / 2 + 1.5 * S
+        return (x - hw, y - hh, x + hw, y + hh)
+    return popisky.text_box((x, y), mk["text"], h)
+
+
 def _wall_polylines(msp, model, S):
     """obrysy zdí jako uzavřené LWPOLYLINE + asociativní HATCH podle materiálu (neurčený materiál bez šrafy)"""
     n = 0
@@ -712,8 +841,8 @@ def _wall_polylines(msp, model, S):
     return n
 
 
-def _openings(msp, model, S):
-    for op in model.get("openings", []):
+def _openings(msp, model, S, plan=None):
+    for oi, op in enumerate(model.get("openings", [])):
         x0, y0, x1, y1 = op["rect"]
         horiz = op["wall_o"] == "h"
         kind = op["kind"]
@@ -722,6 +851,8 @@ def _openings(msp, model, S):
             if op.get("label"):
                 off = 2.5 * S
                 p = ((x0 + x1) / 2, y1 + off) if horiz else (x1 + off, (y0 + y1) / 2)
+                if plan is not None and oi in plan.get("open", {}):
+                    p = plan["open"][oi]
                 _text(msp, op["label"], p, 2.5 * S, "OKNA", 0 if horiz else 90, TextEntityAlignment.BOTTOM_CENTER)
         elif kind in ("door", "double_door", "gate"):
             width = (x1 - x0) if horiz else (y1 - y0)
@@ -749,14 +880,15 @@ def _openings(msp, model, S):
         else:
             # otvor bez výplně: obrys ostění je v obrysu zdi; popis k otvoru
             if op.get("label"):
-                _text(msp, op["label"], ((x0 + x1) / 2, (y0 + y1) / 2), 2.5 * S, "OKNA", 0 if horiz else 90)
+                p = (plan or {}).get("open", {}).get(oi) or ((x0 + x1) / 2, (y0 + y1) / 2)
+                _text(msp, op["label"], p, 2.5 * S, "OKNA", 0 if horiz else 90)
 
 
-def _dims(msp, model, S):
+def _dims(msp, model, S, plan=None):
     dims = [d for d in model.get("dims", [])]
     # řetězce: stejný směr a stejná kótovací čára → kvůli umístění textů krátkých kót
     lin = [d for d in dims if d["type"] == "linear"]
-    for d in dims:
+    for di, d in enumerate(dims):
         try:
             kw = {"dimstyle": "KOTY", "dxfattribs": {"layer": "KOTY"}}
             if d.get("override"):
@@ -774,6 +906,8 @@ def _dims(msp, model, S):
                 prev_end = next((e for e in same if abs(ends(e)[1] - lo) < tol), None)
                 next_start = next((e for e in same if abs(ends(e)[0] - hi) < tol), None)
                 loc = _dim_text_pos(d, S, prev_end, next_start)
+                if plan is not None and di in plan["dim"]:
+                    loc = plan["dim"][di]
                 if loc is not None:
                     kw["location"] = loc
                 dim = msp.add_linear_dim(base=d["base"], p1=d["p1"], p2=d["p2"], angle=d["angle"], **kw)
@@ -801,9 +935,12 @@ def _axes(msp, model, S):
                 _text(msp, ax["label"], b, 5.0 * S, "OSY_ZNACKY")
 
 
-def _marks(msp, model, S):
-    for mk in model.get("marks", []):
+def _marks(msp, model, S, plan=None):
+    for i, mk in enumerate(model.get("marks", [])):
         x, y = mk["p"]
+        extra = []
+        if plan is not None and i in plan["mark"]:
+            (x, y), extra = plan["mark"][i]
         h = 3.5 * S
         tw = max(1, len(mk["text"])) * h * 0.9
         fr = mk.get("frame") or "none"
@@ -826,6 +963,8 @@ def _marks(msp, model, S):
         if mk.get("leader"):
             lx, ly = mk["leader"]
             msp.add_line(edge(lx, ly), (lx, ly), dxfattribs={"layer": "OZNACENI"})
+        for a, b in extra:                      # odkaz posunuté značky k jejímu místu (zápis 28)
+            msp.add_line(edge(*a), a, dxfattribs={"layer": "OZNACENI"})
 
 
 def _region_hatches(msp, model, S):
@@ -851,13 +990,16 @@ def _region_hatches(msp, model, S):
                 h.paths.add_polyline_path(hr["poly"], is_closed=True)
 
 
-def _levels(msp, model, S):
+def _levels(msp, model, S, plan=None):
     lv = model.get("levels") or []
     if not lv:
         return
     _level_block(msp.doc, S)
-    for L in lv:
-        ref = msp.add_blockref("VYSKOVA_KOTA", L["p"], dxfattribs={"layer": "KOTY_VYSKOVE"})
+    for i, L in enumerate(lv):
+        p, ld = (plan["level"].get(i) if plan is not None else None) or (L["p"], None)
+        if ld:
+            msp.add_line(ld[0], ld[1], dxfattribs={"layer": "KOTY_VYSKOVE"})
+        ref = msp.add_blockref("VYSKOVA_KOTA", p, dxfattribs={"layer": "KOTY_VYSKOVE"})
         ref.add_auto_attribs({"VYSKA": L["text"]})
 
 
@@ -1093,11 +1235,12 @@ def export(model: dict, image_name: str | None = None, image_px=None, embed_imag
 
     n_walls = _wall_polylines(msp, model, S)
     _region_hatches(msp, model, S)
-    _openings(msp, model, S)
-    _dims(msp, model, S)
+    plan = plan_labels(model, S)
+    _openings(msp, model, S, plan)
+    _dims(msp, model, S, plan)
     _axes(msp, model, S)
-    _marks(msp, model, S)
-    _levels(msp, model, S)
+    _marks(msp, model, S, plan)
+    _levels(msp, model, S, plan)
     _insulation(msp, model, S)
     for t in model.get("texts", []):
         layer = "RAZITKO" if t.get("category") == "title_block" else "TEXT"
@@ -1184,7 +1327,8 @@ def export(model: dict, image_name: str | None = None, image_px=None, embed_imag
     plotted = sum(1 for e in msp if doc.layers.get(e.dxf.layer).dxf.plot != 0 and doc.layers.get(e.dxf.layer).is_on())
     report = {"errors": len(auditor.errors), "fixes": len(auditor.fixes), "entities": len(msp), "plotted": plotted,
               "messages": [str(e.message) for e in auditor.errors][:20], "podklad": n_podklad, "walls_polylines": n_walls,
-              "layout": layout_name, "kresba_nahrazena": 0, "attach": attach}
+              "layout": layout_name, "kresba_nahrazena": 0, "attach": attach,
+              "popisky_posunute": len(plan["moved"]), "popisky_kolize": popisky.kolize(plan["boxes"])}
     buf = io.StringIO()
     doc.write(buf)
     text, report["classes"] = _strip_raster_classes(buf.getvalue())

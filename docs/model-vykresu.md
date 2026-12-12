@@ -88,11 +88,12 @@ Seznam úseček `[p1, p2]` (jen pro kontrolu; `walls` je obsahuje).
 - Kreslí se jako bloky OKNO/DVERE s atributy `label`, `width_mm`, `height_mm`.
 
 ### `dims[]` – kóty
-`{type, angle, p1, p2, base, text, value, measured, used, override?}`
+`{type, angle, p1, p2, base, text, value, measured, used, conflict?, override?}`
 - `type`: `"linear"` (`angle` 0 = vodorovná, 90 = svislá) nebo `"aligned"`.
 - `p1`, `p2` jsou definiční body na kótovací čáře; `base` je bod kótovací čáry.
 - `text` je text kóty, jak je napsaný; `value` je číslo v mm.
-- `measured` je skutečná délka `p1`–`p2` v mm. Rozdíl proti `value` nad 5 mm hlásí `uncertain`.
+- `measured` je skutečná délka `p1`–`p2` v mm. Od zápisu 28 je geometrie dorovnaná **přesně** na zapsané kóty v celých mm, takže `measured == value` u každé kóty bez rozporu.
+- `conflict: true` znamená, že kóta odporuje ostatním kótám (smyčka kót s jiným součtem). Ve výkrese má délku podle ostatních kót, je v `uncertain` (druh `dim_conflict`) a ve `warnings` se značkou pro hladinu KONTROLA. Kreslit ji s textem z papíru (`text`).
 - `used: false` znamená, že kóta byla v rozporu a nebyla použita k vyrovnání.
 - `override` je případný text ručně zadaný uživatelem.
 - Kreslit jako asociativní kótu (DIMENSION) ve stylu KOTY s textem `text`. Pozor na `drawing.dimension_unit`: když jsou kóty v cm, faktor délek je 0,1.

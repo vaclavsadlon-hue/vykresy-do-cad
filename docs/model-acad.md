@@ -61,7 +61,7 @@ AutoCAD zdi sjednotí: nejdřív nosné, příčky se k nim napojí (odečtou se
 | `texty` | `[text\|null,...]` | volitelně: text na papíře, když se liší od skutečného rozměru (jinak AutoCAD píše změřenou hodnotu) |
 | `nejiste`, `poznamka` | | |
 
-Leží-li bod na rohu kresby (vrchol obrysu zdi), AutoCAD kótu na roh **naváže** (asociativní kóta, `DIMASSOC 2`). Když se zeď protáhne, kóta se přepočítá.
+Počátek pomocné čáry se hledá mezi nakreslenými vrcholy se **stejnou** souřadnicí podél kóty (do 0,01 mm); vrchol do 3 mm vedle jen určí, kam vede pomocná čára. Kóta tak vždy měří přesně souřadnice z modelu (zápis 28). Leží-li bod na rohu kresby (vrchol obrysu zdi), AutoCAD kótu na roh **naváže** (asociativní kóta, `DIMASSOC 2`). Když se zeď protáhne, kóta se přepočítá.
 
 ### `mistnosti[]`
 `{"cislo": "101", "nazev": "Obývací pokoj", "plocha": 27.47, "podlaha": "parkety", "p": [x,y]}`: blok `MISTNOST` s atributy. `p` je střed popisu, plocha je v m², tak jak je na výkresu.
@@ -70,7 +70,10 @@ Leží-li bod na rohu kresby (vrchol obrysu zdi), AutoCAD kótu na roh **naváž
 `{"oznaceni": "A", "p1": [x,y], "p2": [x,y], "znacka": "p1|p2|obe"}`: čára `OSY` (čerchovaná) a blok `OSA` (kroužek s písmenem) na zvoleném konci.
 
 ### `texty[]`, `cary[]`, `schodiste[]`, `srafy[]`, `nejista[]`
-- `texty`: `{"text", "p": [x,y], "vyska": 2.5 (mm na papíře), "rot": 0, "vrstva": "TEXT"}`
+- `texty`: `{"text", "p": [x,y], "vyska": 2.5 (mm na papíře), "rot": 0, "vrstva": "TEXT"}`. Značky prvků mají `"vrstva": "OZNACENI"`, volitelně `"ramecek": "kruh|obdelnik"` a `"odkaz": [x,y]` (konec odkazové čáry).
+- `vyskove`: `{"text": "+5,600", "p": [x,y]}` – výšková kóta: trojúhelník s hrotem v `p`, čárka a text (hladina `KOTY_VYSKOVE`).
+
+**Rozmístění popisků (zápis 28):** generátor před kreslením rozmístí značky, výškové kóty a texty krátkých kót tak, aby se nepřekrývaly (`py/vykresy/popisky.py`, stejný algoritmus jako v `dxfout.py`). Posunutý popisek dostane odkazovou čáru ke svému místu, text kóty se posune příkazem `DIMTEDIT`. Pevné jsou texty dlouhých kót, bubliny os, místnosti, popisy otvorů a obyčejné texty.
 - `cary`: `{"druh": "hrana_skryta|hrana_nad|pohled|izolace_tepelna|izolace_hydro|schody|ostatni", "body": [[x,y],...], "uzavrena": false}`
 - `schodiste`: `{"cary": [[[x,y],[x,y]], ...], "sipka": [[x,y],...], "popis": "17×170/280", "p": [x,y]}`
 - `srafy`: `{"material": "beton", "obrys": [[x,y],...]}`: plochy mimo zdi (podlahy v řezu, základy)
