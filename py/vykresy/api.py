@@ -467,25 +467,26 @@ def _protocol(name, rep, image_name=None):
     return "\n".join(L)
 
 
-def c_export(name="vykres", image_name=None):
+def c_export(name="vykres", image_name=None, styl=None):
     from . import dxfout
 
     if S.get("model") is None:
         raise ValueError("Nejdřív spusťte rekonstrukci.")
     H, W = S["sheet"].shape
     _report("export", 0, 1, "Zapisuji DXF…")
-    text, rep = dxfout.export(S["model"], image_name or f"{name}_sken.png", (W, H))
+    text, rep = dxfout.export(S["model"], image_name or f"{name}_sken.png", (W, H), styl=styl)
     proto = _protocol(name, rep, image_name or f"{name}_sken.png")
     return _clean({"report": rep, "protocol": proto, "chars": len(text)}), text.encode("utf-8")
 
 
-def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85, pdf=False):
+def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85, pdf=False, styl=None):
     """
     Celý export pro sdílení e-mailem: DXF (odkaz na obrázek se správným názvem a rozměrem), obrázek skenu
     ve zvolené kvalitě, protokol a případně ZIP. Binární výstup = soubory za sebou, offsety v meta["files"].
       image: auto | png | jpg | jpg_small | none   (auto = nejlepší kvalita, která se vejde do limitu e-mailu)
       pack:  auto | files | zip                     (auto = ZIP, když samostatné soubory přesáhnou bezpečný limit)
       pdf:   True = přiložit i PDF k tisku (pdfout.py, kreslí z modelu; zápis 32)
+      styl:  styl kanceláře (styl_kancelare.json z uceni.py styl, zápis 40) – hladiny, kóty a písmo DXF; jde i do modelu pro AutoCAD
     """
     from . import balik, dxfout
 
@@ -493,6 +494,8 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
         raise ValueError("Nejdřív spusťte rekonstrukci.")
     if pack not in ("auto", "files", "zip"):
         raise ValueError(f"Neznámé balení {pack}")
+    from . import kancelar
+    styl = kancelar.nacti(styl)          # chybný styl → česká chyba ještě před prací
     budget = int(budget_b or balik.SAFE_B)
     sheet = _need_sheet()
     H, W = sheet.shape
@@ -508,7 +511,7 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     del clean
     img_name = f"{name}_sken.{img['ext']}" if img else None
     _report("export", 1, 3, "Zapisuji DXF…")
-    text, rep = dxfout.export(S["model"], img_name, (img["w"], img["h"]) if img else None)
+    text, rep = dxfout.export(S["model"], img_name, (img["w"], img["h"]) if img else None, styl=styl)
     dxf_b = text.encode("utf-8")
     del text
     S["_dxf_len"] = len(dxf_b)
@@ -527,7 +530,7 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
     total_files = sum(len(f[3]) for f in files)
     # model pro AutoCAD (autocad/nakresli.py → DWG): jde ke stažení a do ZIP, mezi samostatné přílohy e-mailu ne
-    model_file = ("model", f"{name}_model.json", "application/json", c_model_json()[1])
+    model_file = ("model", f"{name}_model.json", "application/json", c_model_json(styl=styl)[1])
     zip_b = None
     if pack == "zip" or (pack == "auto" and total_files > budget):
         _report("export", 2, 3, "Balím ZIP…")
@@ -611,14 +614,33 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
-def c_model_json(underlay=False):
-    """model výkresu jako samostatný JSON (docs/model-vykresu.md) – pro kreslení jinde než v DXF (AutoCAD → DWG)"""
+def c_model_json(underlay=False, styl=None):
+    """model výkresu jako samostatný JSON (docs/model-vykresu.md) – pro kreslení jinde než v DXF (AutoCAD → DWG).
+    styl: styl kanceláře → model ho nese v klíči styl_kancelare (AutoCAD ho pak použije sám, zápis 40)"""
+    from . import kancelar
     from . import model as mdl
 
     if not S.get("model"):
         raise ValueError("Nejdřív spusťte rekonstrukci.")
     text = mdl.dumps(S["model"], underlay=bool(underlay))
+    st = kancelar.nacti(styl)
+    if st:
+        d = json.loads(text)
+        d["styl_kancelare"] = st.kompaktni()
+        text = json.dumps(d, ensure_ascii=False, indent=1, allow_nan=False)
     return {"chars": len(text), "format": mdl.FORMAT, "version": mdl.VERSION}, text.encode("utf-8")
+
+
+def c_styl_info(styl=None, scale=100):
+    """kontrola nahraného stylu kanceláře (Nastavení) → souhrn (mapování hladin, kótovací styl, písmo)
+    a „kompaktni“ = jen používané části stylu, které appka uloží v zařízení"""
+    from . import kancelar
+
+    st = kancelar.nacti(styl)
+    if not st:
+        raise ValueError("styl kanceláře je prázdný")
+    S_ = float((S.get("model") or {}).get("scale_den") or scale or 100)
+    return dict(st.souhrn(S_), kompaktni=st.kompaktni())
 
 
 def c_check_dxf(_buf):

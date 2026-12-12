@@ -947,13 +947,18 @@ const App = (() => {
   const EXP_KEY = 'vykresy.export';
   const EXP_DEF = { image: 'auto', pack: 'auto', pdf: false };
   let expOpts = (() => { try { return { ...EXP_DEF, ...JSON.parse(localStorage.getItem(EXP_KEY) || '{}') }; } catch (e) { return { ...EXP_DEF }; } })();
-  const optsSig = () => expOpts.image + '/' + expOpts.pack + (expOpts.pdf ? '/pdf' : '');
+  // styl kanceláře (zápis 40): styl_kancelare.json z nastroje/uceni/uceni.py styl, uložený jen v tomto zařízení
+  const STYL_KEY = 'vykresy.styl';
+  const loadStyl = () => { try { const s = JSON.parse(localStorage.getItem(STYL_KEY) || 'null'); return s && s.format === 'vykresy-styl-kancelare' ? s : null; } catch (e) { return null; } };
+  const stylSig = () => { const t = localStorage.getItem(STYL_KEY) || ''; let h = 0; for (let i = 0; i < t.length; i += 7) h = (h * 31 + t.charCodeAt(i)) | 0; return t ? '/s' + t.length + ':' + h : ''; };
+  const optsSig = () => expOpts.image + '/' + expOpts.pack + (expOpts.pdf ? '/pdf' : '') + stylSig();
   const fmtMB = (b) => { if (b < 0.95e6) return Math.max(1, Math.round(b / 1e3)) + ' kB'; const d = b < 10e6 ? 1 : 0; return (b / 1e6).toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' MB'; };
   const canLink = () => typeof Cloud !== 'undefined' && !!Cloud.user && Cloud.ready;
 
   /** jádro vytvoří DXF + obrázek skenu + protokol (+ ZIP) najednou; binární výstup se rozřeže na soubory */
   async function exportPackage(name, opts) {
-    const ex = await PY.call('export_package', { name, image: opts.image, pack: opts.pack, pdf: !!opts.pdf });
+    const styl = loadStyl();
+    const ex = await PY.call('export_package', { name, image: opts.image, pack: opts.pack, pdf: !!opts.pdf, ...(styl ? { styl } : {}) });
     const bin = ex._bin;
     const files = {};
     for (const f of ex.files) files[f.role] = new File([bin.subarray(f.offset, f.offset + f.size)], f.name, { type: f.type });
@@ -1542,6 +1547,31 @@ const App = (() => {
     // [první použití] upozornění po dočtení, průvodce, vývojářský režim
     $('setNotify').addEventListener('change', (e) => { settings.notify = e.target.checked; saveSettings(); if (settings.notify) askNotify(); else renderNotify(); });
     renderNotify();
+    // styl kanceláře: nahrát (ověří jádro), odebrat
+    const renderStyl = (info) => {
+      const s = loadStyl();
+      $('btnStylDel').hidden = !s;
+      if (!s) { $('stylInfo').textContent = 'Nenahraný – výkresy mají standardní hladiny appky.'; return; }
+      const zdroj = (s.zdroj || []).slice(0, 2).join(', ');
+      const n = s.pocet_vykresu || (s.zdroj || []).length || 1;
+      let t = `Nahraný (z ${n} ${n === 1 ? 'výkresu' : 'výkresů'}${zdroj ? ', ' + zdroj : ''}).`;
+      if (info) t += ` Hladiny: ${Object.entries(info.mapovani || {}).slice(0, 4).map(([a, b]) => a + ' → ' + b).join(', ')}${Object.keys(info.mapovani || {}).length > 4 ? ` a ${Object.keys(info.mapovani).length - 4} dalších` : ''}. Kóty ${info.koty || 'standardní'} (podle měřítka výkresu), písmo ${info.pismo || 'standardní'}.`;
+      $('stylInfo').textContent = t;
+    };
+    $('inStyl').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      let data;
+      try { data = JSON.parse(await f.text()); } catch (err) { return toast('Soubor není platný JSON.', 5000); }
+      if (!data || data.format !== 'vykresy-styl-kancelare') return toast('Tohle není styl kanceláře (styl_kancelare.json z uceni.py styl).', 6000);
+      let info = null;
+      try { info = await PY.call('styl_info', { styl: data }); } catch (err) { return toast('Styl nejde použít: ' + (err.message || err), 7000); }
+      try { localStorage.setItem(STYL_KEY, JSON.stringify(info.kompaktni || data)); } catch (err) { return toast('Styl se nevešel do úložiště zařízení.', 6000); }
+      localStorage.setItem(STYL_KEY + '.info', JSON.stringify({ ...info, kompaktni: undefined }));
+      renderStyl(info); toast('Styl kanceláře nahraný – použije se při exportu.');
+    });
+    $('btnStylDel').addEventListener('click', () => { localStorage.removeItem(STYL_KEY); localStorage.removeItem(STYL_KEY + '.info'); renderStyl(); toast('Styl kanceláře odebraný.'); });
+    renderStyl((() => { try { return JSON.parse(localStorage.getItem(STYL_KEY + '.info') || 'null'); } catch (e) { return null; } })());
     $('setTest').addEventListener('change', renderDev);
     $('setDiag').addEventListener('change', renderDev);
     const howTo = () => { if (typeof Pruvodce !== 'undefined') Pruvodce.open('foto'); };

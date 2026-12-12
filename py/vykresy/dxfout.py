@@ -1215,11 +1215,15 @@ def _purge_all(doc, msp):
                 pass
 
 
-def export(model: dict, image_name: str | None = None, image_px=None, embed_image: bool = False) -> tuple[str, dict]:
-    """čistý výkres podle porozumění (zápis 25) → (DXF jako text, zpráva z kontroly souboru)"""
+def export(model: dict, image_name: str | None = None, image_px=None, embed_image: bool = False, styl=None) -> tuple[str, dict]:
+    """čistý výkres podle porozumění (zápis 25) → (DXF jako text, zpráva z kontroly souboru)
+    styl: styl kanceláře (kancelar.nacti – JSON / dict / Styl); bez něj standardní hladiny appky (zápis 40)"""
+    from . import kancelar
+    styl = kancelar.nacti(styl)
     S = float(model.get("scale_den") or 100)
     doc = ezdxf.new("R2013", setup=False)
     _setup(doc, S)
+    kancelar.dxf_priprav(doc, styl, S)
     if PODKLAD not in doc.layers:
         doc.layers.add(PODKLAD, color=8, linetype="Continuous", lineweight=13).off()
     _blocks(doc)
@@ -1322,6 +1326,7 @@ def export(model: dict, image_name: str | None = None, image_px=None, embed_imag
     _header(doc, S)
     layout_name = _layout_ext(doc, S, ext)
     _purge_all(doc, msp)
+    styl_rep = kancelar.dxf_dokonci(doc, styl, S)
     doc.set_modelspace_vport(height=(ext[3] - ext[1]) * 1.1, center=((ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2))
     auditor = doc.audit()
     plotted = sum(1 for e in msp if doc.layers.get(e.dxf.layer).dxf.plot != 0 and doc.layers.get(e.dxf.layer).is_on())
@@ -1329,6 +1334,8 @@ def export(model: dict, image_name: str | None = None, image_px=None, embed_imag
               "messages": [str(e.message) for e in auditor.errors][:20], "podklad": n_podklad, "walls_polylines": n_walls,
               "layout": layout_name, "kresba_nahrazena": 0, "attach": attach,
               "popisky_posunute": len(plan["moved"]), "popisky_kolize": popisky.kolize(plan["boxes"])}
+    if styl_rep:
+        report["styl_kancelare"] = styl_rep
     buf = io.StringIO()
     doc.write(buf)
     text, report["classes"] = _strip_raster_classes(buf.getvalue())

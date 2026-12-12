@@ -324,6 +324,16 @@
       <button id="btnHowTo2" class="btn" data-icon="camera">Jak správně vyfotit A3</button>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="folder"><div><b>Styl kanceláře</b><small>hladiny, kóty a písmo jako u vašeho projektanta</small></div></div>
+      <p id="stylInfo" class="small muted">Nenahraný – výkresy mají standardní hladiny appky.</p>
+      <div class="row">
+        <label class="btn" for="inStyl" tabindex="0" data-icon="download">Nahrát styl_kancelare.json</label>
+        <button id="btnStylDel" class="btn" data-icon="trash" hidden>Odebrat</button>
+      </div>
+      <input id="inStyl" type="file" accept=".json,application/json" hidden>
+      <p class="muted small">Soubor vytvoří na počítači <code>nastroje/uceni/uceni.py styl</code> z hotových výkresů kanceláře. Zůstává jen v tomto zařízení; použije se v DXF i v modelu pro AutoCAD.</p>
+    </div>
+    <div class="card">
       <div class="card-head" data-icon="archive"><div><b>Úložiště a aplikace</b></div></div>
       <div id="storageInfo" class="small muted"></div>
       <button id="btnUpdate" class="btn" data-icon="refresh">Aktualizovat aplikaci</button>

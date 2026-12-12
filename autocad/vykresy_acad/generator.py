@@ -753,9 +753,11 @@ def to_script_lines(lisp: str) -> list[str]:
     return out
 
 
-def program(model: dict, out_dwg: str | None) -> tuple[str, list[str]]:
+def program(model: dict, out_dwg: str | None, styl=None) -> tuple[str, list[str]]:
+    """styl: styl kanceláře (styl_kancelare.json / dict) – jinak ten, který nese model v klíči styl_kancelare (zápis 40)"""
+    from . import kancelar_acad
     g = Generator(model)
-    body = g.build(out_dwg)
+    body = kancelar_acad.vloz(g.build(out_dwg), styl if styl is not None else model.get("styl_kancelare"), g.S)
     return library_text() + "\n" + body + "\n", g.warn
 
 

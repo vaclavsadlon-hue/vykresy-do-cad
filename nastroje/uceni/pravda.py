@@ -66,6 +66,8 @@ class Extractor:
         else:
             self.f = None                    # určí se z kót
             self.units_src = "odhad z kót"
+        # palce / stopy v hlavičce bývají omyl šablony (zápis 38: 10 z 11 DWG mělo $INSUNITS = 1 a kóty 2500, 7500 …)
+        self.imperial = not units and ins in (1, 2)
         self.segs = defaultdict(list)       # role → [(p, q, layer)]
         self.circles, self.arcs, self.hatches, self.dims, self.texts, self.inserts = [], [], [], [], [], []
         self.layer_counts = defaultdict(lambda: defaultdict(int))
@@ -89,11 +91,17 @@ class Extractor:
     def collect(self):
         for e in self.doc.modelspace():
             self._entity(e, None, 0)
+        ms = sorted(d["raw_len"] for d in self.dims if d["raw_len"] > 0)
+        if self.imperial and ms and ms[len(ms) // 2] > 100:
+            # stavební kóty v palcích by měly medián nejvýš desítky (100 in = 2,5 m je už velká místnost) → hlavička lže
+            ins_name = self.units_src
+            self.f = None
+            self.units_src = f"{ins_name} nesedí na kóty"
         if self.f is None:
-            ms = sorted(d["raw_len"] for d in self.dims if d["raw_len"] > 0)
             med = ms[len(ms) // 2] if ms else 1000
             self.f = 1.0 if med > 300 else 10.0 if med > 30 else 1000.0
-            self.units_src = f"odhad z kót (medián {med:g} → {'mm' if self.f == 1 else 'cm' if self.f == 10 else 'm'})"
+            self.units_src = (f"{self.units_src}; " if self.imperial else "") + \
+                f"odhad z kót (medián {med:g} → {'mm' if self.f == 1 else 'cm' if self.f == 10 else 'm'})"
         return self
 
     def _entity(self, e, parent_layer, depth):
