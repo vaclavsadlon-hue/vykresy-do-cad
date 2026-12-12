@@ -83,12 +83,6 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt playwright==1.55.0
-      - name: Cache Pyodide a knihoven z CDN
-        uses: actions/cache@v4
-        with:
-          path: tests/data/cdn-cache
-          key: cdn-${{ hashFiles('js/worker.js', 'js/img.js', 'index.html') }}
-          restore-keys: cdn-
       - name: Cache prohlížeče
         uses: actions/cache@v4
         with:

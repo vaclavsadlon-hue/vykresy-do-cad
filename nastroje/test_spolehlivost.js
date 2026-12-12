@@ -116,6 +116,7 @@
     ok('4 stejný výkres se čte v jiné kartě → odmítnuto, nic se neposílá', lr === 'locked' && calls.length === 0 && dlgOpen() && /čte jinde/.test(dlgTitle()), `${lr}, ${dlgTitle()}`);
     release(); await lockP; closeDlg();
     // jiná karta uložila další část téhož čtení → zápis z této karty ji nesmí přepsat
+    if (!App.project || !App.project.read) throw new Error('po znovuotevření projektu není načtený projekt ani čtení – jádro (Pyodide) nejspíš nenaběhlo, viz konzole (importScripts / sítě)');
     const cfgR = App.project.read.cfg;
     const allKeys = AI.plan(App.project.sheet, cfgR).jobs.map(AI.jobKey);
     const missing = allKeys.filter(x => !App.project.read.parts[x]);
