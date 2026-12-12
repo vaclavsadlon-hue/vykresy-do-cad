@@ -34,3 +34,6 @@ IMG_*
 
 # výstupy tests/test_pdf.py
 tests/out/
+
+# Projekty uživatele pro učení appky (skeny + DWG/DXF projektanta) – nikdy necommitovat, repo je veřejné
+projekty-uceni/
