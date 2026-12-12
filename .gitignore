@@ -31,3 +31,6 @@ testovaci-vykresy/
 IMG_*
 *.dwg
 !autocad/priklady/*.dwg
+
+# výstupy tests/test_pdf.py
+tests/out/

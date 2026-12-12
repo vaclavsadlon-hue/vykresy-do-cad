@@ -774,15 +774,15 @@ const App = (() => {
   /* ---------------- export ---------------- */
   // Volby přílohy pro e-mail (obrázek skenu, ZIP) – viz py/vykresy/balik.py a docs/vyvoj/2026-12-09_21_export-velke.md
   const EXP_KEY = 'vykresy.export';
-  const EXP_DEF = { image: 'auto', pack: 'auto' };
+  const EXP_DEF = { image: 'auto', pack: 'auto', pdf: false };
   let expOpts = (() => { try { return { ...EXP_DEF, ...JSON.parse(localStorage.getItem(EXP_KEY) || '{}') }; } catch (e) { return { ...EXP_DEF }; } })();
-  const optsSig = () => expOpts.image + '/' + expOpts.pack;
+  const optsSig = () => expOpts.image + '/' + expOpts.pack + (expOpts.pdf ? '/pdf' : '');
   const fmtMB = (b) => { if (b < 0.95e6) return Math.max(1, Math.round(b / 1e3)) + ' kB'; const d = b < 10e6 ? 1 : 0; return (b / 1e6).toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' MB'; };
   const canLink = () => typeof Cloud !== 'undefined' && !!Cloud.user && Cloud.ready;
 
   /** jádro vytvoří DXF + obrázek skenu + protokol (+ ZIP) najednou; binární výstup se rozřeže na soubory */
   async function exportPackage(name, opts) {
-    const ex = await PY.call('export_package', { name, image: opts.image, pack: opts.pack });
+    const ex = await PY.call('export_package', { name, image: opts.image, pack: opts.pack, pdf: !!opts.pdf });
     const bin = ex._bin;
     const files = {};
     for (const f of ex.files) files[f.role] = new File([bin.subarray(f.offset, f.offset + f.size)], f.name, { type: f.type });
@@ -799,7 +799,7 @@ const App = (() => {
     let r;
     try { r = await exportPackage(name, opts); } finally { idle(); }
     const { ex, files } = r;
-    const all = [files.dxf, files.img, files.scr, files.txt, files.zip].filter(Boolean);
+    const all = [files.dxf, files.img, files.scr, files.pdf, files.txt, files.zip].filter(Boolean);
     lastExport = {
       name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
       dxf: files.dxf, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
@@ -819,14 +819,14 @@ const App = (() => {
   function renderExport() {
     const has = !!(project && project.result);
     const gate = has && uncGate();
-    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has || gate;
+    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt', 'btnPdf']) $(id).disabled = !has || gate;
     $('expUnc').hidden = !gate;
     if (gate) $('expUncText').innerHTML = `<b>${uncLeft()} ${uncLeft() === 1 ? 'místo není' : uncLeft() < 5 ? 'místa nejsou' : 'míst není'} potvrzeno.</b> Výkres se kreslí načisto podle kót – co nejde určit jistě (rozpor v kótách, nečitelné číslo, zeď bez kóty, měřítko), je potřeba potvrdit nebo opravit, jinak bude v DXF chyba.`;
     $('btnPodklad').hidden = !(project && !project.result);
     if (lastExport && !lastExport.png && exportFresh()) $('btnDlPng').disabled = true;
     $('btnBackup').disabled = !project;
     $('expOpts').hidden = !has;
-    $('expImage').value = expOpts.image; $('expPack').value = expOpts.pack;
+    $('expImage').value = expOpts.image; $('expPack').value = expOpts.pack; $('expPdf').checked = !!expOpts.pdf;
     $('expLinkBox').hidden = !(has && canLink());
     renderSize(); renderLink();
     if (!project) { $('expSummary').textContent = 'Nejdřív naskenujte a přečtěte výkres.'; return; }
@@ -868,7 +868,7 @@ const App = (() => {
     el.hidden = false;
     const cur = ex.parts[ex.part] || ex.parts[0];
     if (n > 1) $('btnShareTitle').textContent = `Sdílet / odeslat – část ${ex.part + 1} z ${n}`;
-    $('btnShareSub').textContent = `${cur.map(i => ex.share[i].name.replace(/^.*?(_sken|_protokol)?\.(\w+)$/, (_, s, e) => e === 'zip' ? 'ZIP' : s === '_sken' ? 'sken' : s === '_protokol' ? 'protokol' : 'DXF')).join(' + ')} · ${fmtMB(partBytes(cur))} (e-mail, Disk, WhatsApp…)`;
+    $('btnShareSub').textContent = `${cur.map(i => ex.share[i].name.replace(/^.*?(_sken|_protokol)?\.(\w+)$/, (_, s, e) => e === 'zip' ? 'ZIP' : e === 'pdf' ? 'PDF' : e === 'scr' ? 'skript' : s === '_sken' ? 'sken' : s === '_protokol' ? 'protokol' : 'DXF')).join(' + ')} · ${fmtMB(partBytes(cur))} (e-mail, Disk, WhatsApp…)`;
   }
 
   /** soubory exportu připravit hned po otevření obrazovky Export – sdílení pak proběhne okamžitě */
@@ -964,6 +964,29 @@ const App = (() => {
       Img.download(f, f.name);
       if (kind === 'png' && ex.scr) Img.download(ex.scr, ex.scr.name);   // skript, který sken v AutoCADu připojí přesně pod výkres
       op('stazeni', 'staženo ' + f.name, { druh: kind, velikost: f.size });
+    } catch (e) { error(e, 'export'); }
+  }
+
+  /** PDF k tisku + náhled PNG z modelu výkresu (py/vykresy/pdfout.py, zápis 32) – bez ezdxf, kreslí se během zlomku sekundy */
+  async function pdfPrint() {
+    if (uncGate()) { renderExport(); toast('Nejdřív potvrďte nejistá místa (Kontrola → K potvrzení), nebo zvolte „Exportovat i tak“.', 6000); return; }
+    try {
+      if (!project || !project.result) throw new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).');
+      if (dirty || !PY.isReady || sheetGen !== PY.generation) await reconstruct(true);
+      const name = safeName(project.name);
+      busy('Kreslím PDF k tisku…');
+      let ex;
+      try { ex = await PY.call('export_pdf', { name, dpi: 100 }); } finally { idle(); }
+      const bin = ex._bin, f = {};
+      for (const m of ex.files) f[m.role] = new File([bin.subarray(m.offset, m.offset + m.size)], m.name, { type: m.type });
+      const img = $('expPdfPrev');
+      if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+      img.dataset.url = URL.createObjectURL(f.png); img.src = img.dataset.url;
+      $('expPdfInfo').textContent = `${ex.info.format} ${ex.info.scale} · PDF ${fmtMB(f.pdf.size)}` + (ex.info.warning ? ' · ' + ex.info.warning : '') +
+        (ex.info.unconfirmed ? ` · v razítku: NEPOTVRZENO ${ex.info.unconfirmed} míst` : '');
+      $('expPdfBox').hidden = false;
+      Img.download(f.pdf, f.pdf.name);
+      op('pdf', `PDF k tisku ${ex.info.format} ${ex.info.scale}, ${fmtMB(f.pdf.size)}`, { info: ex.info });
     } catch (e) { error(e, 'export'); }
   }
 
@@ -1316,6 +1339,8 @@ const App = (() => {
     $('btnDlZip').addEventListener('click', () => dl('zip'));
     $('expImage').addEventListener('change', (e) => setExportOpt('image', e.target.value));
     $('expPack').addEventListener('change', (e) => setExportOpt('pack', e.target.value));
+    $('expPdf').addEventListener('change', (e) => setExportOpt('pdf', e.target.checked));
+    $('btnPdf').addEventListener('click', pdfPrint);
     $('btnLink').addEventListener('click', makeLink);
     $('btnLinkShare').addEventListener('click', shareLinkNow);
     $('btnLinkCopy').addEventListener('click', copyLink);

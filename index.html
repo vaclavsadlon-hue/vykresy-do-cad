@@ -261,6 +261,7 @@
           <option value="zip">Vše v jednom ZIP</option>
         </select>
       </label>
+      <label class="check"><input type="checkbox" id="expPdf"> Přiložit PDF k tisku (A3/A2 v měřítku, s razítkem)</label>
       <p class="small muted">Automaticky: co nejlepší kvalita, aby e-mail prošel do každé schránky (do 7 MB). ZIP zmenší DXF asi 5× a drží DXF se skenem pohromadě.</p>
       <div id="expSize" class="exp-size" hidden></div>
     </div>
@@ -276,6 +277,7 @@
       </div>
       <div class="group">
         <button id="btnDlZip" class="btn wide" data-icon="archive" disabled>Stáhnout vše jako ZIP</button>
+        <button id="btnPdf" class="btn wide" data-icon="download" disabled>PDF k tisku (s náhledem)</button>
         <button id="btnDlDxf" class="btn wide" data-icon="download" disabled>Stáhnout DXF</button>
         <button id="btnDlPng" class="btn wide" data-icon="image" disabled>Stáhnout vyčištěný sken</button>
         <button id="btnDlTxt" class="btn wide" data-icon="download" disabled>Stáhnout protokol (TXT)</button>
@@ -284,6 +286,7 @@
       </div>
     </div>
     <p class="muted small note" data-icon="info">Obrázek skenu dejte do stejné složky jako DXF (ze ZIPu rozbalte vše do jedné složky) – v AutoCADu je to podklad v hladině SKEN.</p>
+    <figure id="expPdfBox" class="card" style="margin:0 0 12px" hidden><img id="expPdfPrev" alt="Náhled PDF k tisku" style="width:100%;height:auto;background:#fff"><figcaption id="expPdfInfo" class="small muted"></figcaption></figure>
     <pre id="expProto" class="proto" hidden></pre>
   </section>
 
