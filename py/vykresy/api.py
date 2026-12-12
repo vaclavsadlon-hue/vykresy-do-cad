@@ -520,15 +520,17 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
             files.append(("scr", f"{name}_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
     files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
     total_files = sum(len(f[3]) for f in files)
+    # model pro AutoCAD (autocad/nakresli.py → DWG): jde ke stažení a do ZIP, mezi samostatné přílohy e-mailu ne
+    model_file = ("model", f"{name}_model.json", "application/json", c_model_json()[1])
     zip_b = None
     if pack == "zip" or (pack == "auto" and total_files > budget):
         _report("export", 2, 3, "Balím ZIP…")
-        zip_b = balik.make_zip([(n, b) for _, n, _, b in files])
+        zip_b = balik.make_zip([(n, b) for _, n, _, b in files + [model_file]])
     shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else [f[1:] for f in files]
     sizes = [len(b) for _, _, b in shared]
     total = sum(sizes)
     out, meta, off = [], [], 0
-    for role, n, mime, b in files:
+    for role, n, mime, b in files + [model_file]:
         meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
         out.append(b)
         off += len(b)

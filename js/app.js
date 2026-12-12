@@ -796,10 +796,10 @@ const App = (() => {
     let r;
     try { r = await exportPackage(name, opts); } finally { idle(); }
     const { ex, files } = r;
-    const all = [files.dxf, files.img, files.scr, files.txt, files.zip].filter(Boolean);
+    const all = [files.dxf, files.img, files.scr, files.txt, files.model, files.zip].filter(Boolean);
     lastExport = {
       name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
-      dxf: files.dxf, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
+      dxf: files.dxf, model: files.model, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
       share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
     if (!onlyOpts) {
@@ -816,7 +816,7 @@ const App = (() => {
   function renderExport() {
     const has = !!(project && project.result);
     const gate = has && uncGate();
-    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has || gate;
+    for (const id of ['btnShare', 'btnDlZip', 'btnDlDxf', 'btnDlModel', 'btnDlPng', 'btnDlTxt']) $(id).disabled = !has || gate;
     $('expUnc').hidden = !gate;
     if (gate) $('expUncText').innerHTML = `<b>${uncLeft()} ${uncLeft() === 1 ? 'místo není' : uncLeft() < 5 ? 'místa nejsou' : 'míst není'} potvrzeno.</b> Výkres se kreslí načisto podle kót – co nejde určit jistě (rozpor v kótách, nečitelné číslo, zeď bez kóty, měřítko), je potřeba potvrdit nebo opravit, jinak bude v DXF chyba.`;
     $('btnPodklad').hidden = !(project && !project.result);
@@ -835,6 +835,9 @@ const App = (() => {
       : 'Výkres ještě není přečtený – jde jen uložit záloha.');
     $('expProto').hidden = !lastExport; if (lastExport) $('expProto').textContent = lastExport.protocol;
   }
+
+  /** krátké jméno souboru do podtitulku tlačítka Sdílet */
+  const shareLabel = (n) => /\.zip$/i.test(n) ? 'ZIP' : /\.scr$/i.test(n) ? 'skript pro sken' : /\.txt$/i.test(n) ? 'protokol' : /\.dxf$/i.test(n) ? 'DXF' : 'sken';
 
   /** velikost přílohy a upozornění – uživatel ji vidí před odesláním */
   function renderSize() {
@@ -865,7 +868,7 @@ const App = (() => {
     el.hidden = false;
     const cur = ex.parts[ex.part] || ex.parts[0];
     if (n > 1) $('btnShareTitle').textContent = `Sdílet / odeslat – část ${ex.part + 1} z ${n}`;
-    $('btnShareSub').textContent = `${cur.map(i => ex.share[i].name.replace(/^.*?(_sken|_protokol)?\.(\w+)$/, (_, s, e) => e === 'zip' ? 'ZIP' : s === '_sken' ? 'sken' : s === '_protokol' ? 'protokol' : 'DXF')).join(' + ')} · ${fmtMB(partBytes(cur))} (e-mail, Disk, WhatsApp…)`;
+    $('btnShareSub').textContent = `${cur.map(i => shareLabel(ex.share[i].name)).join(' + ')} · ${fmtMB(partBytes(cur))} (e-mail, Disk, WhatsApp…)`;
   }
 
   /** soubory exportu připravit hned po otevření obrazovky Export – sdílení pak proběhne okamžitě */
@@ -1309,6 +1312,7 @@ const App = (() => {
     });
     $('btnShare').addEventListener('click', share);
     $('btnDlDxf').addEventListener('click', () => dl('dxf'));
+    $('btnDlModel').addEventListener('click', () => dl('model'));
     $('btnDlPng').addEventListener('click', () => dl('png'));
     $('btnDlZip').addEventListener('click', () => dl('zip'));
     $('expImage').addEventListener('change', (e) => setExportOpt('image', e.target.value));
