@@ -2,7 +2,7 @@
 'use strict';
 const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.28.3/full/';
 const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'balik.py', 'model.py', 'popisky.py', 'pismo.py', 'pdfout.py', 'api.py'];
-const PY_VERSION = '2026-12-12-presnost-kot';   // zvýšit při změně .py (obchází cache)
+const PY_VERSION = '2026-12-12-slouceni';   // zvýšit při změně .py (obchází cache)
 
 // ezdxf (export DXF): přibalený wheel z vlastního webu, závislosti z Pyodide CDN (žádné PyPI za běhu).
 // Když wheel chybí, záloha: micropip z PyPI (původní cesta).

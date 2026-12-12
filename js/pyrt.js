@@ -65,7 +65,7 @@ const PY = (() => {
     generation++;
     const t0 = performance.now();
     startRec = { id: Date.now(), t: new Date().toISOString(), gen: generation, online: navigator.onLine };
-    worker = new Worker('js/worker.js?v=19');
+    worker = new Worker('js/worker.js?v=20');
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'progress') { listeners.forEach(fn => fn(m)); return; }
