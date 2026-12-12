@@ -47,6 +47,7 @@ jak se pracovalo, jaká byla řešení a slepé uličky, a příprava pro budouc
 | [32](2026-12-10_32_pdf-tisk.md) | 2026-12-12 | PDF k tisku a náhled z modelu výkresu (vlastní zápis PDF, písmo VykresySans), PDF v exportním balíku | nasazeno; 0,25 s v Pyodide |
 | [33](2026-12-10_33_navod.md) | 2026-12-12 | `NAVOD.md` podle současné appky + slovníček, `autocad/NAVOD_AUTOCAD.md`, audit přístupnosti (jen zapsaný) | sloučeno |
 | [34](2026-12-12_34_model-do-exportu.md) | 2026-12-12 | Export: stažení modelu výkresu (JSON) pro AutoCAD, model i v ZIPu | nasazeno |
+| [35](2026-12-12_35_autocad-mcp-server.md) | 2026-12-12 | MCP server pro AutoCAD: 29 nástrojů (kreslení po krocích, úpravy zdí a otvorů, dotazy, rozvržení, tisk), bez okna (accoreconsole) i do běžícího AutoCADu (COM), povolené složky, bez libovolného LISPu; `.mcp.json` | sloučeno; testy 31/31 (v CI), scénář 17/17 v AutoCADu 2027, AUDIT 0 |
 
 Pravidla pro čtení, kótování a výstup: [`../pravidla-vykresu.md`](../pravidla-vykresu.md).
 Skutečné testovací výkresy (mimo git): `testovaci-vykresy/` – `IMG_3252–3255.jpeg` (iPhone, výkres s kótami v mm, osami, výškami, značkami F1/D1/ST1), `Prujezd_sken.png` (výsledek průjezdu – rozmazaný, zdvojené čáry).

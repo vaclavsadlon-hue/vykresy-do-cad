@@ -19,10 +19,11 @@ AutoCAD si výkres **nakreslí sám svými příkazy**, jako by ho kreslil člov
 | zdi, šrafy, bloky, rozvržení | ano | ano |
 | co potřebujete | nic navíc | AutoCAD a jednorázovou přípravu |
 
-> **Zatím omezené.** Appka v telefonu ještě **nemá tlačítko na stažení souboru, ze kterého AutoCAD kreslí**
-> (takzvaný model výkresu). Z vlastního výkresu z telefonu si proto dnes DWG tímto postupem sami neuděláte.
-> Model připraví vývojář; vyzkoušet postup můžete na přiloženém ukázkovém domě. Pro běžnou práci otevřete DXF
-> a uložte ho jako DWG (hlavní návod, [část 7](../NAVOD.md#7-otevření-v-autocadu)).
+> **Odkud vzít model výkresu.** V appce v telefonu otevřete **Export** a stiskněte **Stáhnout model pro AutoCAD (JSON)**
+> (model je i v ZIPu jako `…_model.json`). Soubor si pošlete do počítače a nechte z něj AutoCAD nakreslit DWG
+> (postup níže: `python autocad\nakresli.py model.json vystup.dwg --kontrola`).
+> Nejistá místa, která jste v appce potvrdili, mohou být v modelu zatím ještě vedená jako nepotvrzená – v DWG je pak uvidíte
+> ve vypnuté hladině KONTROLA.
 
 ## Co je potřeba (jednou)
 - Počítač s Windows a **AutoCADem 2027**.
