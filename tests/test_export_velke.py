@@ -86,7 +86,7 @@ def test_cista_funkce():
 
 def test_png_soubory():
     meta, f = _package(image="png", pack="files")
-    assert meta["pack"] == "files" and set(f) == {"dxf", "img", "txt", "scr"}   # scr = připojení skenu (DXF je bez rastru)
+    assert meta["pack"] == "files" and set(f) == {"dxf", "img", "txt", "scr", "model"}   # scr = připojení skenu (DXF je bez rastru)
     doc, err, imgs = _audit(f["dxf"][1])
     assert err == 0 and meta["report"]["errors"] == 0
     png = cv2.imdecode(np.frombuffer(f["img"][1], np.uint8), cv2.IMREAD_GRAYSCALE)
@@ -103,11 +103,13 @@ def test_zip_jde_otevrit():
     assert meta["pack"] == "zip" and meta["share"] == ["vykres.zip"]
     z = zipfile.ZipFile(io.BytesIO(f["zip"][1]))
     assert z.testzip() is None
-    assert sorted(z.namelist()) == ["vykres.dxf", "vykres_protokol.txt", "vykres_sken.png", "vykres_sken_pripojit.scr"]
+    assert sorted(z.namelist()) == ["vykres.dxf", "vykres_model.json", "vykres_protokol.txt", "vykres_sken.png", "vykres_sken_pripojit.scr"]
     assert z.getinfo("vykres_sken.png").compress_type == zipfile.ZIP_STORED
     assert z.getinfo("vykres.dxf").compress_type == zipfile.ZIP_DEFLATED
     dxf = z.read("vykres.dxf")
     assert dxf == f["dxf"][1]
+    assert z.read("vykres_model.json") == f["model"][1]          # model pro autocad/nakresli.py
+    assert json.loads(f["model"][1])["format"] == "vykresy-model"
     _, err, _ = _audit(dxf)
     assert err == 0
     zi = z.getinfo("vykres.dxf")
