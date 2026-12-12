@@ -79,6 +79,12 @@ Počátek pomocné čáry se hledá mezi nakreslenými vrcholy se **stejnou** so
 - `srafy`: `{"material": "beton", "obrys": [[x,y],...]}`: plochy mimo zdi (podlahy v řezu, základy)
 - `nejista`: `{"p": [x,y]}` nebo `{"box": [x0,y0,x1,y1]}`, `"co"`, `"poznamka"`: rámeček a text v netisknuté hladině `KONTROLA`
 
+## id prvků a model vedle výkresu (MCP server, zápis 35)
+Každý prvek (`zdi`, `otvory`, `koty`, `osy`, `mistnosti`, `texty`, `cary`, `srafy`, `schodiste`, `vyskove`, `nejista`) má `id`. Chybějící id doplní generátor (`K1`, `M2`, `OS1` …). MCP server ukládá model vedle výkresu jako `x.vk.json`. Entity v DWG nesou v XDATA aplikace `VYKRESY` skupinu a id:
+- `STAVBA`: sjednocené zdi (id `ZDI`), otvory (id otvoru), řetězce kót (id kóty),
+- `PRVEK`: osy, texty, místnosti, šrafy ploch, čáry …,
+- `LIST`: razítko.
+
 ## Co z modelu udělá AutoCAD (`autocad/`)
 | prvek | objekt v DWG | hladina |
 |---|---|---|

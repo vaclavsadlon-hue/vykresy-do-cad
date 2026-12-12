@@ -6,8 +6,11 @@
 
 (setq vk:*chyby* nil vk:*S* 100.0 vk:*zdi* nil vk:*vyrezy* nil)
 
-(defun vk:chyba (txt) (setq vk:*chyby* (cons txt vk:*chyby*)) (princ (strcat "\nVK|CHYBA|" txt)))
-(defun vk:info (k v) (princ (strcat "\nVK|" k "|" (if (= (type v) 'STR) v (vl-princ-to-string v)))))
+(if (not vk:*vystup*) (setq vk:*vystup* nil))
+;;; vysledky jdou do konzole a (kroky MCP serveru) i do souboru v UTF-8
+(defun vk:zapis (s) (if vk:*vystup* (write-line s vk:*vystup*)) (princ (strcat "\n" s)))
+(defun vk:chyba (txt) (setq vk:*chyby* (cons txt vk:*chyby*)) (vk:zapis (strcat "VK|CHYBA|" txt)))
+(defun vk:info (k v) (vk:zapis (strcat "VK|" k "|" (if (= (type v) 'STR) v (vl-princ-to-string v)))))
 
 ;;; bezi prikaz? (bit 1; bit 4 = bezi skript, ten se nepocita)
 (defun vk:aktivni () (= 1 (logand 1 (getvar "CMDACTIVE"))))
@@ -48,7 +51,11 @@
                        (apply 'append (mapcar '(lambda (x) (list (cons 49 (float x)) '(74 . 0))) pat))))))
   (princ))
 
+(setq vk:*jen-nove* nil)
 (defun vk:vrstva (name col lt lw plot desc / d e)
+  (if (not (and vk:*jen-nove* (tblsearch "LAYER" name))) (vk:vrstva-nastav name col lt lw plot desc))
+  (princ))
+(defun vk:vrstva-nastav (name col lt lw plot desc / d e)
   (if (not (tblsearch "APPID" "AcAecLayerStandard")) (regapp "AcAecLayerStandard"))
   (if (or (null lt) (not (tblsearch "LTYPE" lt))) (setq lt "Continuous"))
   (setq d (list '(0 . "LAYER") '(100 . "AcDbSymbolTableRecord") '(100 . "AcDbLayerTableRecord") (cons 2 name) '(70 . 0)
@@ -78,9 +85,9 @@
                    '("DIMCLRD" 256) '("DIMCLRE" 256) '("DIMCLRT" 256) '("DIMLWD" -1) '("DIMLWE" -1) '("DIMATFIT" 3) '("DIMTIX" 0))
     (setvar (car p) (cadr p)))
   (setvar "DIMSCALE" vk:*S*)
-  (if (tblsearch "DIMSTYLE" name)
-    (command "_.-DIMSTYLE" "_S" name "_Y")
-    (command "_.-DIMSTYLE" "_S" name))
+  ;; existujici styl: AutoCAD se pta na predefinovani jen kdyz se lisi (jinak by "_Y" byl neznamy prikaz)
+  (command "_.-DIMSTYLE" "_S" name)
+  (while (vk:aktivni) (command "_Y"))
   (princ))
 
 ;;; ------------------------------------------------------------ bloky
@@ -388,3 +395,165 @@
   (foreach p vk:*stare* (if (cdr p) (vl-catch-all-apply 'setvar (list (car p) (cdr p)))))
   (setq vk:*stare* nil)
   (princ))
+
+;;; ============================================================ kroky MCP serveru (zapis 35)
+;;; Kazdy prvek modelu nese v XDATA aplikace VYKRESY skupinu (STAVBA = zdi, otvory, koty;
+;;; PRVEK = osy, texty, mistnosti, srafy ...; LIST = razitko) a id z modelu (Z1, O3, K2 ...).
+(defun vk:vystup-otevri (cesta) (setq vk:*vystup* (open cesta "w" "utf8")) (princ))
+(defun vk:vystup-zavri () (if vk:*vystup* (progn (write-line "VK|KONEC|1" vk:*vystup*) (close vk:*vystup*) (setq vk:*vystup* nil))) (princ))
+
+(defun vk:oznac (e skup id / d)
+  (if (not (tblsearch "APPID" "VYKRESY")) (regapp "VYKRESY"))
+  (setq d (entget e))
+  (if d (entmod (append d (list (list -3 (list "VYKRESY" (cons 1000 skup) (cons 1000 id))))))))
+(defun vk:oznac-od (zn skup id / n ty)
+  (setq n 0)
+  (foreach e (vk:od-znacky zn)
+    (setq ty (cdr (assoc 0 (entget e))))
+    (if (not (member ty '("ATTRIB" "SEQEND" "VERTEX")))
+      (progn (vk:oznac e skup id) (setq n (1+ n)))))
+  n)
+;;; (skupina id) entity, nebo nil
+(defun vk:znacka (e / x)
+  (setq x (assoc -3 (entget e '("VYKRESY"))))
+  (if x (mapcar 'cdr (cdr (cadr x)))))
+;;; vsechny oznacene entity (skup nebo ids nil = libovolne)
+(defun vk:oznacene (skup ids / e r z)
+  (setq e (entnext) r nil)
+  (while e
+    (setq z (vk:znacka e))
+    (if (and z (or (null skup) (= (car z) skup)) (or (null ids) (member (cadr z) ids))) (setq r (cons e r)))
+    (setq e (entnext e)))
+  (reverse r))
+(defun vk:smaz-oznacene (skup ids / n)
+  (setq n 0)
+  (foreach e (vk:oznacene skup ids) (if (entget e) (progn (entdel e) (setq n (1+ n)))))
+  n)
+
+;;; zacatek a konec kroku: stejna nastaveni jako pri kresleni celeho vykresu, existujici hladiny se nemeni
+(defun vk:krok-zacni (S)
+  (setq vk:*chyby* nil vk:*zdi* nil vk:*vyrezy* nil vk:*vrcholy* nil vk:*poloha-textu* nil vk:*jen-nove* T)
+  (if (/= (getvar "CTAB") "Model") (setvar "CTAB" "Model"))
+  (vk:init S)
+  (princ))
+(defun vk:krok-konec ()
+  (setvar "CLAYER" "0")
+  (setq vk:*jen-nove* nil)
+  (vk:info "CHYB" (length vk:*chyby*))
+  (foreach p vk:*stare* (if (cdr p) (vl-catch-all-apply 'setvar (list (car p) (cdr p)))))
+  (setq vk:*stare* nil)
+  (princ))
+(defun vk:uloz (cesta)
+  (command "_.SAVEAS" "2018" cesta)
+  (while (vk:aktivni) (command "_Y"))
+  (vk:info "ULOZENO" cesta))
+
+;;; natazeni krizovym oknem (jako STRETCH projektanta): vrcholy uvnitr okna se posunou o (dx dy),
+;;; bloky s vkladacim bodem v okne se posunou cele; asociativni koty a srafy se prepocitaji samy
+(defun vk:natahni (x0 y0 x1 y1 dx dy / m ss)
+  (setq m (max 2000.0 (- x1 x0) (- y1 y0)))
+  (command "_.ZOOM" "_W" (list (- x0 m) (- y0 m)) (list (+ x1 m) (+ y1 m)))
+  (setq ss (ssget "_C" (list x1 y1) (list x0 y0)))
+  (if ss
+    (progn
+      (command "_.STRETCH" "_C" (list x1 y1) (list x0 y0) "" "_non" '(0.0 0.0) "_non" (list (float dx) (float dy)))
+      (while (vk:aktivni) (command ""))
+      (vk:info "NATAZENO" (sslength ss)))
+    (vk:chyba "v okne natazeni nic neni"))
+  (princ))
+;;; posun oznacenych entit danych typu (napr. popisy otvoru u posunute zdi)
+(defun vk:posun-oznacene (ids typy dx dy / n)
+  (setq n 0)
+  (foreach e (vk:oznacene nil ids)
+    (if (member (cdr (assoc 0 (entget e))) typy)
+      (progn (command "_.MOVE" e "" "_non" '(0.0 0.0) "_non" (list (float dx) (float dy))) (setq n (1+ n)))))
+  n)
+;;; vymena bloku u vlozeni (podle id nebo puvodniho nazvu); atributy zustanou
+(defun vk:vymen-blok (ids stary novy / n d e)
+  (setq n 0)
+  (if (not (tblsearch "BLOCK" novy)) (vk:chyba (strcat "blok neexistuje: " novy))
+    (progn
+      (setq e (entnext))
+      (while e
+        (setq d (entget e))
+        (if (and (= (cdr (assoc 0 d)) "INSERT")
+                 (or (and ids (member (cadr (vk:znacka e)) ids)) (and stary (= (strcase (cdr (assoc 2 d))) (strcase stary)))))
+          (progn (entmod (vk:subst 2 novy d)) (entupd e) (setq n (1+ n))))
+        (setq e (entnext e)))))
+  (vk:info "VYMENENO" n)
+  n)
+
+;;; ------------------------------------------------------------ dotazy (radky VK|...|pole oddelena |)
+(defun vk:rt (x) (rtos x 2 2))
+(defun vk:bod (p) (strcat (vk:rt (car p)) "," (vk:rt (cadr p))))
+(defun vk:dotaz-objekty (/ e d ty z xs ys ex)
+  (setq e (entnext))
+  (while e
+    (setq d (entget e) ty (cdr (assoc 0 d)))
+    (if (and (/= (cdr (assoc 67 d)) 1) (not (member ty '("ATTRIB" "SEQEND" "VERTEX"))))
+      (progn
+        (setq z (vk:znacka e) xs nil ys nil ex "")
+        (foreach p d (if (and (member (car p) (if (= ty "HATCH") '(0) '(10 11 13 14))) (listp (cdr p)) (numberp (cadr p)))
+                       (setq xs (cons (cadr p) xs) ys (cons (caddr p) ys))))
+        (cond ((= ty "INSERT") (setq ex (cdr (assoc 2 d))))
+              ((= ty "TEXT") (setq ex (cdr (assoc 1 d))))
+              ((= ty "HATCH") (setq ex (strcat (cdr (assoc 2 d)) (if (= 1 (cdr (assoc 71 d))) " asoc" ""))))
+              ((= ty "DIMENSION") (setq ex (vk:rt (cdr (assoc 42 d))))))
+        (vk:zapis (strcat "VK|OBJ|" (cdr (assoc 5 d)) "|" ty "|" (cdr (assoc 8 d)) "|" (if z (car z) "") "|" (if z (cadr z) "") "|"
+                          (if xs (strcat (vk:rt (apply 'min xs)) "," (vk:rt (apply 'min ys)) "," (vk:rt (apply 'max xs)) "," (vk:rt (apply 'max ys))) "")
+                          "|" ex))))
+    (setq e (entnext e)))
+  (princ))
+(defun vk:dotaz-hladiny (/ t0 n e d cnt a x)
+  (setq cnt nil e (entnext))
+  (while e (setq d (entget e))
+    (if (not (member (cdr (assoc 0 d)) '("ATTRIB" "SEQEND" "VERTEX")))
+      (setq cnt (if (setq a (assoc (cdr (assoc 8 d)) cnt)) (subst (cons (car a) (1+ (cdr a))) a cnt) (cons (cons (cdr (assoc 8 d)) 1) cnt))))
+    (setq e (entnext e)))
+  (setq t0 (tblnext "LAYER" T))
+  (while t0
+    (setq n (cdr (assoc 2 t0)) d (entget (tblobjname "LAYER" n) '("AcAecLayerStandard"))
+          x (cadr (assoc -3 d)))
+    (vk:zapis (strcat "VK|HLADINA|" n "|" (itoa (abs (cdr (assoc 62 t0)))) "|" (cdr (assoc 6 t0)) "|"
+                      (itoa (if (assoc 370 d) (cdr (assoc 370 d)) -3)) "|" (if (= 0 (cdr (assoc 290 d))) "ne" "ano") "|"
+                      (if (< (cdr (assoc 62 t0)) 0) "vyp" (if (= 1 (logand 1 (cdr (assoc 70 t0)))) "zmraz" "zap")) "|"
+                      (itoa (if (setq a (assoc n cnt)) (cdr a) 0)) "|"
+                      (if (and x (caddr x)) (cdr (caddr x)) "")))
+    (setq t0 (tblnext "LAYER")))
+  (princ))
+(defun vk:dotaz-bloky (/ b n cnt e d a tags s)
+  (setq cnt nil e (entnext))
+  (while e (setq d (entget e))
+    (if (= (cdr (assoc 0 d)) "INSERT")
+      (setq cnt (if (setq a (assoc (cdr (assoc 2 d)) cnt)) (subst (cons (car a) (1+ (cdr a))) a cnt) (cons (cons (cdr (assoc 2 d)) 1) cnt))))
+    (setq e (entnext e)))
+  (setq b (tblnext "BLOCK" T))
+  (while b
+    (setq n (cdr (assoc 2 b)))
+    (if (and (/= (substr n 1 1) "*") (= 0 (logand 4 (cdr (assoc 70 b)))))
+      (progn
+        (setq tags "" s (cdr (assoc -2 b)))
+        (while s (setq d (entget s)) (if (= (cdr (assoc 0 d)) "ATTDEF") (setq tags (strcat tags (if (= tags "") "" ",") (cdr (assoc 2 d))))) (setq s (entnext s)))
+        (vk:zapis (strcat "VK|BLOK|" n "|" (itoa (if (setq a (assoc n cnt)) (cdr a) 0)) "|" tags))))
+    (setq b (tblnext "BLOCK")))
+  (princ))
+(defun vk:dotaz-koty (/ e d z)
+  (setq e (entnext))
+  (while e
+    (setq d (entget e))
+    (if (and (= (cdr (assoc 0 d)) "DIMENSION") (/= (cdr (assoc 67 d)) 1))
+      (progn
+        (setq z (vk:znacka e))
+        (vk:zapis (strcat "VK|KOTA|" (cdr (assoc 5 d)) "|" (if z (cadr z) "") "|" (rtos (cdr (assoc 42 d)) 2 4) "|"
+                          (if (assoc 1 d) (cdr (assoc 1 d)) "") "|"
+                          (if (and (assoc 360 d) (dictsearch (cdr (assoc 360 d)) "ACAD_DIMASSOC")) "A" "-") "|"
+                          (vk:bod (cdr (assoc 13 d))) "|" (vk:bod (cdr (assoc 14 d)))))))
+    (setq e (entnext e)))
+  (princ))
+(defun vk:dotaz-rozsah ()
+  (command "_.ZOOM" "_E")
+  (vk:info "ROZSAH" (strcat (vk:bod (getvar "EXTMIN")) "," (vk:bod (getvar "EXTMAX")))))
+
+;;; po smazani a znovu nakresleni rozvrzeni: razitko a stary vyrez pryc
+(defun vk:smaz-list () (vk:smaz-oznacene "LIST" nil))
+(setvar "USERS5" "vk:knihovna")

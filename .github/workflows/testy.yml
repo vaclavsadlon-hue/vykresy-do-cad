@@ -51,6 +51,9 @@ jobs:
       - name: Kvalita skenu
         if: ${{ !cancelled() }}
         run: python tests/test_sken_kvalita.py
+      - name: MCP server pro AutoCAD (protokol, bezpečnost, úpravy modelu – bez AutoCADu)
+        if: ${{ !cancelled() }}
+        run: python tests/test_autocad_mcp.py
       - name: Rozpoznání čar (jen obrázek ke kontrole)
         if: ${{ !cancelled() }}
         run: python tests/test_linework.py

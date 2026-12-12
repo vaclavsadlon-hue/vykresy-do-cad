@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "vykresy-autocad": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["autocad/mcp_server.py"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
