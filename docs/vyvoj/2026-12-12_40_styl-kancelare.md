@@ -50,7 +50,7 @@ a písmo kanceláře (ISOCPEUR). Bez stylu se nemění nic. K tomu tři drobnost
   `_krok` připojí dovětek ke každému měnícímu kroku, když model styl nese.
 - Webová appka: karta **Nastavení → Styl kanceláře** (`index.html`, `js/app.js`): nahrát JSON → jádro ho ověří (`styl_info`)
   → uloží se kompaktní styl do `localStorage` (`vykresy.styl`) → `export_package` ho dostane; podpis exportu (`optsSig`) zahrnuje styl.
-- `tests/test_styl_kancelare.py` (nový) + `tests/data/styl_kancelare_test.json` (smyšlené názvy): načtení a kontrola,
+- `tests/test_styl_kancelare.py` (nový) + `tests/styl_kancelare_test.json` (smyšlené názvy): načtení a kontrola,
   bez stylu beze změny, DXF se stylem (1:100 i 1:50), příkazy jádra, AutoLISP, drobnosti z učení; `--autocad` scénář
   MCP serveru, `--styl CESTA` skutečný styl (jen lokálně).
 
@@ -71,7 +71,7 @@ a písmo kanceláře (ISOCPEUR). Bez stylu se nemění nic. K tomu tři drobnost
 | DXF syntetika + testovací styl, 1:100 | 2943 entit, 20 kót ve stylu M100 (šikmé čárky, DIMSCALE 100), písmo ISOCPEUR, audit 0 chyb / 0 oprav, PNG `tests/out/styl_kancelare_test.png` |
 | DXF syntetika + testovací styl, 1:50 | kóty K50 (styl kanceláře se stejným měřítkem), audit 0 |
 | DXF syntetika + skutečný styl | 17 hladin appky → 6 hladin kanceláře, 203 entit přesunuto, M100, ISOCPEUR, audit 0 |
-| DXF bez stylu | stejné hladiny a počet entit jako před změnou |
+| DXF bez stylu | **bajtově shodné** s jádrem před změnou (commit 54886a5, `PYTHONHASHSEED=1`; liší se jen časová značka zápisu ezdxf) |
 | DWG `nakresli.py --kontrola --styl` testovací, 1:100 | AUDIT „0 chyb, opraveno 0“, DIMSTYLE M100, TEXTSTYLE ISOCPEUR, 20/20 kót asociativních, **20/20 kót shodných s výkresem bez stylu** (body, změřená hodnota, text), 4,4 s |
 | DWG skutečný styl, 1:50 (A2) | AUDIT 0, kóty **M50**, 20/20 asociativních a shodných, hladiny „01 velmi tlustá plná“, „00 kóty“, „00 šrafy“, „DVERE_OKNA“, „00 popis“, „00 osy“ |
 | DWG → DXF → PNG | blok kóty má `_Oblique` a MTEXT ISOCPEUR (kóty přegenerované), barvy hladin kanceláře |
@@ -92,3 +92,15 @@ Stávající testy: viz konec zápisu.
 - Obnovit styl v knihovně: `python nastroje/uceni/uceni.py import` (přepočítá `_vystup/styl.json` s razítkem) a `uceni.py styl`.
 - Pyodide: `kancelar.py` je čistý Python, v prohlížeči ověřen `styl_info`; export DXF se stylem v Pyodide (ezdxf 1.4.5 stejně jako lokálně)
   nebyl spuštěn, protože appka je za přihlášením.
+
+## Stávající testy (2026-12-12, po změnách)
+| Test | Výsledek |
+|---|---|
+| `tests/test_styl_kancelare.py` (+ `--autocad`) | 6/6 + scénář MCP v AutoCADu prošel |
+| `tests/test_autocad_mcp.py --autocad` | vše prošlo (AUDIT 0, kóty po posunu sedí) |
+| `nastroje/uceni/test_uceni.py` | 18/18 kontrol |
+| `tests/test_export_velke.py` | 8/8 |
+| `tests/test_pdf.py` | 6/6 |
+| `tests/run_all.py` (po `make_scan_data.py`) | PASS 6/6 (zdi ≤ 18 mm, otvory ≤ 34 mm, plochy ≤ 0,36 %, audit 0, čistota 0/0) |
+
+Test stylu je přidaný do CI (`.github/workflows/testy.yml`, bez AutoCADu).

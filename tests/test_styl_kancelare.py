@@ -5,7 +5,7 @@ python tests/test_styl_kancelare.py              # testy, DXF + PNG náhled do t
 python tests/test_styl_kancelare.py --autocad    # navíc MCP server se stylem v AutoCADu bez okna
 python tests/test_styl_kancelare.py --styl CESTA # navíc skutečný styl (např. projekty-uceni/_knihovna/styl_kancelare.json)
 
-Ověřuje se syntetickým stylem tests/data/styl_kancelare_test.json (smyšlené názvy):
+Ověřuje se syntetickým stylem tests/styl_kancelare_test.json (smyšlené názvy):
   - načtení a kontrola (neplatný formát, zlé jméno hladiny, netisknutá hladina jako cíl, kótovací styl podle měřítka, písmo),
   - bez stylu je DXF beze změny (stejný text jako dřív),
   - se stylem: hladiny kanceláře (jméno, barva, typ a tloušťka čáry), žádná entita na přejmenované hladině appky,
@@ -29,7 +29,7 @@ from vykresy import dxfout, kancelar  # noqa: E402
 
 D = os.path.join(HERE, "data")
 OUT = os.path.join(HERE, "out")
-STYL = os.path.join(D, "styl_kancelare_test.json")
+STYL = os.path.join(HERE, "styl_kancelare_test.json")      # smyšlený styl (tests/data je mimo git)
 _state = {}
 
 

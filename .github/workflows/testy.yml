@@ -54,6 +54,9 @@ jobs:
       - name: MCP server pro AutoCAD (protokol, bezpečnost, úpravy modelu – bez AutoCADu)
         if: ${{ !cancelled() }}
         run: python tests/test_autocad_mcp.py
+      - name: Styl kanceláře (DXF, AutoLISP, drobnosti učení – bez AutoCADu)
+        if: ${{ !cancelled() }}
+        run: python tests/test_styl_kancelare.py
       - name: Rozpoznání čar (jen obrázek ke kontrole)
         if: ${{ !cancelled() }}
         run: python tests/test_linework.py

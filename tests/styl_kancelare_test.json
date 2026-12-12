@@ -1,0 +1,38 @@
+{
+ "format": "vykresy-styl-kancelare",
+ "version": 1,
+ "zdroj": ["smyslena-kancelar.dxf"],
+ "pocet_vykresu": 2,
+ "jednotky": "mm",
+ "hladiny": [
+  {"name": "10 zeď tlustá", "role": "zdi", "color": 210, "linetype": "Continuous", "lineweight_mm": 0.5, "plot": true},
+  {"name": "11 příčka", "role": "pricky", "color": 90, "linetype": "Continuous", "lineweight_mm": 0.25, "plot": true},
+  {"name": "12 šrafy", "role": "srafy", "color": 253, "linetype": "Continuous", "lineweight_mm": 0.13, "plot": true},
+  {"name": "20 kóty", "role": "koty", "color": 2, "linetype": "Continuous", "lineweight_mm": 0.13, "plot": true},
+  {"name": "21 osy", "role": "osy", "color": 7, "linetype": "DASHDOT", "lineweight_mm": 0.13, "plot": true},
+  {"name": "30 popis", "role": "text", "color": 7, "linetype": "Continuous", "lineweight_mm": 0.13, "plot": true},
+  {"name": "OTVORY_DVERE", "role": "okna", "color": 7, "linetype": "Continuous", "lineweight_mm": null, "plot": true},
+  {"name": "40 skryté", "role": "skryte", "color": 130, "linetype": "HIDDEN", "lineweight_mm": 0.25, "plot": true},
+  {"name": "RAMEČEK", "role": "razitko", "color": 7, "linetype": "Continuous", "lineweight_mm": null, "plot": false},
+  {"name": "zlá\"hladina", "role": "jine", "color": 7, "linetype": "Continuous", "lineweight_mm": 0.13, "plot": true}
+ ],
+ "mapovani_hladin": {
+  "ZDIVO": "10 zeď tlustá", "ZDIVO_NOSNE": "10 zeď tlustá", "ZDIVO_PRICKY": "11 příčka", "ZDIVO_SRAFA": "12 šrafy",
+  "OKNA": "OTVORY_DVERE", "DVERE": null, "KOTY": "20 kóty", "KOTY_VYSKOVE": null, "TEXT": "30 popis", "MISTNOSTI": null,
+  "OSY": "21 osy", "OSY_ZNACKY": "21 osy", "RAZITKO": "RAMEČEK", "SCHODY": null, "HRANY_SKRYTE": "40 skryté",
+  "SKRYTE": "40 skryté", "OZNACENI": "30 popis", "KONTROLA": "zlá\"hladina"
+ },
+ "koty": [
+  {"name": "K50", "used": 40, "dimtxt": 2.5, "dimasz": 2.0, "dimblk": "_OBLIQUE", "dimexe": 2.0, "dimexo": 2.0, "dimgap": 0.6,
+   "dimdec": 0, "dimscale": 50.0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimclrd": 256, "dimclre": 256, "dimclrt": 256,
+   "dimlwd": 13, "dimlwe": 13, "dimtxsty": "ISOCPEUR", "dimzin": 8, "dimdsep": 44},
+  {"name": "Standard", "used": 10, "dimtxt": 125.0, "dimasz": 100.0, "dimblk": "_ArchTick", "dimexe": 50.0, "dimtxsty": "ISOCPEUR"}
+ ],
+ "pisma": [
+  {"name": "Standard", "font": "arial.ttf", "width": 1.0, "used": 30},
+  {"name": "ISOCPEUR", "font": "isocpeur.ttf", "width": 1.0, "used": 100}
+ ],
+ "bloky": [],
+ "razitko": null,
+ "rozvrzeni": []
+}
