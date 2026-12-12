@@ -479,12 +479,13 @@ def c_export(name="vykres", image_name=None):
     return _clean({"report": rep, "protocol": proto, "chars": len(text)}), text.encode("utf-8")
 
 
-def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85):
+def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85, pdf=False):
     """
     Celý export pro sdílení e-mailem: DXF (odkaz na obrázek se správným názvem a rozměrem), obrázek skenu
     ve zvolené kvalitě, protokol a případně ZIP. Binární výstup = soubory za sebou, offsety v meta["files"].
       image: auto | png | jpg | jpg_small | none   (auto = nejlepší kvalita, která se vejde do limitu e-mailu)
       pack:  auto | files | zip                     (auto = ZIP, když samostatné soubory přesáhnou bezpečný limit)
+      pdf:   True = přiložit i PDF k tisku (pdfout.py, kreslí z modelu; zápis 32)
     """
     from . import balik, dxfout
 
@@ -518,6 +519,11 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
         files.append(("img", img_name, img["mime"], img_b))
         if rep.get("attach"):
             files.append(("scr", f"{name}_sken_pripojit.scr", "text/plain", (rep["attach"]["script"] + "\r\n").encode("utf-8")))
+    if pdf:
+        from . import pdfout
+        _report("export", 1, 3, "Kreslím PDF k tisku…")
+        pr = pdfout.render(S["model"], name, png=False)
+        files.append(("pdf", f"{name}.pdf", "application/pdf", pr["pdf"]))
     files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
     total_files = sum(len(f[3]) for f in files)
     zip_b = None
@@ -543,6 +549,32 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
         "limits": {"safe": balik.SAFE_B, "max": balik.MAX_B},
     }
     return _clean(res), b"".join(out)
+
+
+def c_export_pdf(name="vykres", dpi=100.0, kontrola=False, fmt=None, pdf=True, png=True):
+    """
+    PDF k tisku + náhled PNG z modelu výkresu (pdfout.py, zápis 32). Nepotřebuje ezdxf.
+    Binární výstup = soubory za sebou (PDF, PNG), offsety v meta["files"] jako u export_package.
+      kontrola: náhled s nepotvrzenými místy (červeně; do PDF se nikdy netisknou)
+    """
+    from . import pdfout
+
+    if S.get("model") is None:
+        raise ValueError("Nejdřív spusťte rekonstrukci.")
+    _report("export", 0, 1, "Kreslím PDF k tisku…")
+    r = pdfout.render(S["model"], name, fmt=fmt, pdf=bool(pdf), png=bool(png), dpi=float(dpi), kontrola=bool(kontrola))
+    files = []
+    if r["pdf"] is not None:
+        files.append(("pdf", f"{name}.pdf", "application/pdf", r["pdf"]))
+    if r["png"] is not None:
+        files.append(("png", f"{name}_nahled.png", "image/png", r["png"]))
+    out, meta, off = [], [], 0
+    for role, n, mime, b in files:
+        meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
+        out.append(b)
+        off += len(b)
+    _report("export", 1, 1, "Hotovo")
+    return _clean({"info": r["info"], "files": meta, "total": off}), b"".join(out)
 
 
 def c_export_podklad(name="vykres", image="auto", quality=85):
