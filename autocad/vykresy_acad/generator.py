@@ -205,6 +205,40 @@ def bbox(model):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+# ------------------------------------------------------------------ id prvků (kroky MCP serveru, zápis 35)
+ID_PREFIX = {"zdi": "Z", "otvory": "O", "koty": "K", "osy": "OS", "mistnosti": "M", "texty": "T", "cary": "C",
+             "schodiste": "SCH", "srafy": "S", "vyskove": "V", "nejista": "N"}
+
+
+def doplnit_id(model: dict) -> dict:
+    """každý prvek modelu dostane jednoznačné id (zdi mají vlastní, ostatní K1, M2 …); mění model na místě"""
+    used = set()
+    for key in ID_PREFIX:
+        for el in model.get(key, []) or []:
+            if el.get("id"):
+                used.add(str(el["id"]))
+    for key, pre in ID_PREFIX.items():
+        n = 0
+        for el in model.get(key, []) or []:
+            if not el.get("id"):
+                while True:
+                    n += 1
+                    if f"{pre}{n}" not in used:
+                        break
+                el["id"] = f"{pre}{n}"
+                used.add(el["id"])
+    return model
+
+
+def nove_id(model: dict, key: str) -> str:
+    used = {str(el.get("id")) for k in ID_PREFIX for el in model.get(k, []) or []}
+    n = 0
+    while True:
+        n += 1
+        if f"{ID_PREFIX[key]}{n}" not in used:
+            return f"{ID_PREFIX[key]}{n}"
+
+
 # ------------------------------------------------------------------ generátor
 class Generator:
     def __init__(self, model: dict):
@@ -219,6 +253,20 @@ class Generator:
         self.walls = {w["id"]: w for w in model.get("zdi", []) if w.get("id")}
         self.used_layers = {"ZDIVO_NOSNE", "ZDIVO_PRICKY", "KOTY", "TEXT", "VYREZY", "RAZITKO", "KONTROLA"}
         self.warn: list[str] = []
+        doplnit_id(model)
+        self.tagging = True      # každý prvek dostane XDATA VYKRESY (skupina, id) – kroky MCP serveru ho podle toho najdou
+
+    def _mark(self):
+        if self.tagging:
+            self.emit("(setq vk:zn (entlast))")
+
+    def _tag(self, skup: str, ident):
+        if self.tagging:
+            self.emit(f"(vk:oznac-od vk:zn {lstr(skup)} {lstr(ident)})")
+
+    @staticmethod
+    def _ok(el, only):
+        return only is None or el.get("id") in only
 
     def emit(self, s: str):
         self.out.append(s)
@@ -261,6 +309,7 @@ class Generator:
 
     def walls_and_openings(self):
         ctr = _centroid(self.m)
+        self._mark()
         groups = {}
         order = []
         for w in self.m.get("zdi", []):
@@ -301,8 +350,11 @@ class Generator:
                 "(list %s %s %s '(%s))" % (lstr(g[0]), lstr(g[1]), lstr(g[2]),
                                            " ".join("(%s %s %s)" % (lstr(p), num(sc), num(a)) for p, sc, a in g[3]))
                 for g in (groups[k] for k in nosne)) + "))")
+        self._tag("STAVBA", "ZDI")
         for o, w, s, e, d, n, t, wd in inserts:
+            self._mark()
             self.opening(o, w, s, e, d, n, t, wd, ctr)
+            self._tag("STAVBA", o.get("id", ""))
 
     def opening(self, o, w, s, e, d, n, t, wd, ctr):
         S = self.S
@@ -485,10 +537,13 @@ class Generator:
         hw, hh = tw / 2 + 1.0 * S, h / 2 + 1.0 * S
         return (x - hw, y - hh, x + hw, y + hh)
 
-    def levels(self):
+    def levels(self, only=None):
         """výškové kóty: trojúhelník s hrotem v bodě, vodorovná čárka a text nad ní (jako blok VYSKOVA_KOTA v DXF)"""
         S = self.S
         for li, lv in enumerate(self.m.get("vyskove", [])):
+            if not self._ok(lv, only):
+                continue
+            self._mark()
             p, ld = self.level_pos.get(li, (tuple(lv["p"]), None))
             x, y = p
             hw, hh = 1.4 * S, 2.4 * S
@@ -497,16 +552,18 @@ class Generator:
             self.emit(f"(vk:text {lstr(lv['text'])} {qpt((x + 5.5 * S, y + hh + 0.8 * S + 1.25 * S))} {num(2.5 * S)} 0 \"KOTY_VYSKOVE\" 1)")
             if ld:
                 self.emit(f"(vk:cara \"KOTY_VYSKOVE\" {pts(list(ld))} nil)")
+            self._tag("PRVEK", lv["id"])
 
-    def dims(self):
+    def dims(self, only=None):
         n = 0
         # uchopení (osnap) hledá v aktuálním pohledu: nejdřív zobrazit celou kresbu
         self.emit('(command "_.ZOOM" "_E")')
         for k in self.m.get("koty", []):
             smer = {"h": "H", "v": "V"}.get(k.get("smer", "h"), "A")
             body = k["body"]
-            if len(body) < 2:
+            if len(body) < 2 or not self._ok(k, only):
                 continue
+            self._mark()
             texty = k.get("texty") or []
             ki = self.m["koty"].index(k)
             polohy = [getattr(self, "dim_text_pos", {}).get((ki, i)) for i in range(len(body) - 1)]
@@ -519,18 +576,26 @@ class Generator:
             n += len(body) - 1
             if k.get("nejiste"):
                 self.unsure(tuple(body[0]), "kóta", k.get("poznamka", ""))
+            self._tag("STAVBA", k["id"])
         return n
 
-    def rooms(self):
+    def rooms(self, only=None):
         for r in self.m.get("mistnosti", []):
+            if not self._ok(r, only):
+                continue
+            self._mark()
             area = r.get("plocha")
             a = (f"{float(area):.2f}".replace(".", ",") + " m²") if area not in (None, "") else ""
             attrs = [r.get("cislo", ""), r.get("nazev", ""), a, r.get("podlaha", "")]
             self.emit(f"(vk:vloz \"MISTNOST\" \"MISTNOSTI\" {qpt(r['p'])} 1 1 0 (list {' '.join(lstr(x) for x in attrs)}))")
+            self._tag("PRVEK", r["id"])
 
-    def axes(self):
+    def axes(self, only=None):
         S = self.S
         for o in self.m.get("osy", []):
+            if not self._ok(o, only):
+                continue
+            self._mark()
             p1, p2 = tuple(o["p1"]), tuple(o["p2"])
             self.emit(f"(vk:cara \"OSY\" {pts([p1, p2])} nil)")
             d = _unit(_sub(p2, p1))
@@ -539,10 +604,14 @@ class Generator:
             for p, out in ends:
                 c = _add(p, _mul(out, 4.0 * S))
                 self.emit(f"(vk:vloz \"OSA\" \"OSY_ZNACKY\" {qpt(c)} 1 1 0 (list {lstr(o.get('oznaceni', ''))}))")
+            self._tag("PRVEK", o["id"])
 
-    def texts_lines(self):
+    def texts_lines(self, only=None):
         S = self.S
         for ti, t in enumerate(self.m.get("texty", [])):
+            if not self._ok(t, only):
+                continue
+            self._mark()
             lay = t.get("vrstva") if t.get("vrstva") in LAYERS else "TEXT"
             h = float(t.get('vyska', 2.5)) * S
             p, leaders = getattr(self, "text_pos", {}).get(ti, (tuple(t["p"]), []))
@@ -555,17 +624,29 @@ class Generator:
                 self.emit(f"(vk:cara {lstr(lay)} {pts([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])} T)")
             for a, b in leaders:
                 self.emit(f"(vk:cara {lstr(lay)} {pts([a, b])} nil)")
+            self._tag("PRVEK", t["id"])
         for c in self.m.get("cary", []):
+            if not self._ok(c, only):
+                continue
+            self._mark()
             lay = LINE_LAYER.get(c.get("druh", "ostatni"), "HRANY_POHLED")
             self.emit(f"(vk:cara {lstr(lay)} {pts(c['body'])} {'T' if c.get('uzavrena') else 'nil'})")
+            self._tag("PRVEK", c["id"])
         for st in self.m.get("schodiste", []):
+            if not self._ok(st, only):
+                continue
+            self._mark()
             for ln in st.get("cary", []):
                 self.emit(f"(vk:cara \"SCHODY\" {pts(ln)} nil)")
             if st.get("sipka"):
                 self.emit(f"(vk:cara \"SCHODY\" {pts(st['sipka'])} nil)")
             if st.get("popis") and st.get("p"):
                 self.emit(f"(vk:text {lstr(st['popis'])} {qpt(st['p'])} {num(2.5 * S)} 0 \"SCHODY\" 1)")
+            self._tag("PRVEK", st["id"])
         for sr in self.m.get("srafy", []):
+            if not self._ok(sr, only):
+                continue
+            self._mark()
             mat = material(sr.get("material"))
             lay, pats = MATERIALS[mat]
             if sr.get("vzor"):
@@ -573,9 +654,14 @@ class Generator:
                 lay = lay if sr.get("material") else "SRAFA_OSTATNI"
             self.emit(f"(vk:srafa-plocha {pts(sr['obrys'])} \"HRANY_POHLED\" {lstr(lay)} '(%s))" %
                       " ".join("(%s %s %s)" % (lstr(p), num(sc), num(a)) for p, sc, a in pats))
+            self._tag("PRVEK", sr["id"])
         for u in self.m.get("nejista", []):
+            if not self._ok(u, only):
+                continue
+            self._mark()
             p = u.get("p") or ((u["box"][0] + u["box"][2]) / 2, (u["box"][1] + u["box"][3]) / 2)
             self.unsure(p, u.get("co", ""), u.get("poznamka", ""), u.get("box"))
+            self._tag("PRVEK", u["id"])
 
     def unsure(self, p, what, note, box=None):
         S = self.S
@@ -600,12 +686,29 @@ class Generator:
         if need_w > okno[2] - okno[0] or need_h > okno[3] - okno[1]:
             self.warn.append(f"výkres {need_w:.0f}×{need_h:.0f} mm se v 1:{S:.0f} nevejde do výřezu na {fmt}")
         name = f"{fmt} 1-{int(S)}"
+        self.emit("(vk:smaz-list)")
         self.emit(f"(vk:rozvrzeni {lstr(name)} {lstr(media)} {sw} {sh} {num(cx)} {num(cy)} '({' '.join(num(v) for v in okno)}))")
         r = self.m.get("razitko") or {}
         pole = [("Akce", r.get("akce", "")), ("Výkres", r.get("vykres", self.m.get("nazev", ""))),
                 ("Měřítko", f"1:{int(S)}"), ("Datum", r.get("datum", "")), ("Č. výkresu", r.get("cislo", "")),
                 ("Zdroj", r.get("zdroj", "překresleno z ručního výkresu"))]
+        self.emit("(setq vk:zn (entlast))")
         self.emit(f"(vk:razitko {lstr(name)} {sw} {sh} (list {' '.join('(list %s %s)' % (lstr(a), lstr(b)) for a, b in pole)}))")
+        self.emit('(vk:oznac-od vk:zn "LIST" "RAZITKO")')
+
+    def body(self) -> None:
+        """celý výkres bez nastavení konce (pro kroky MCP serveru)"""
+        self.plan_labels()
+        self.setup()
+        self.walls_and_openings()
+        self.axes()
+        self.texts_lines()
+        self.levels()
+        self.dims()
+        self.rooms()
+        self.layout()
+        for w in self.warn:
+            self.emit(f"(vk:info \"VAROVANI\" {lstr(w)})")
 
     def build(self, out_dwg: str | None) -> str:
         self.plan_labels()
@@ -626,6 +729,16 @@ class Generator:
 def library_text() -> str:
     with open(LIB, encoding="ascii") as f:
         return f.read()
+
+
+def library_version() -> str:
+    """otisk knihovny: podle něj zive.py pozná, jestli už ji výkres v běžícím AutoCADu má načtenou"""
+    import hashlib
+    return "vk:" + hashlib.sha1(library_text().encode("ascii")).hexdigest()[:10]
+
+
+def library_for_session() -> str:
+    return library_text().replace('(setvar "USERS5" "vk:knihovna")', f'(setvar "USERS5" "{library_version()}")')
 
 
 def to_script_lines(lisp: str) -> list[str]:
