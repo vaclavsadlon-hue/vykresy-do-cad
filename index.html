@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="ikony/ikona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=10">
 <link rel="stylesheet" href="css/ikony.css?v=1">
 </head>
 <body class="locked">
@@ -30,13 +30,19 @@
   <section id="scr-home" class="screen active">
     <div id="acctBar" class="acctbar" hidden></div>
     <div class="actions">
-      <label class="bigbtn hero" for="inPhoto" tabindex="0"><span class="ico" data-icon="camera"></span><span class="txt"><b>Vyfotit list</b><small>jedna fotka v plném rozlišení – rychlé, pro A4/A3</small></span><span class="go-chev" data-icon="chevron"></span></label>
-      <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
-      <div class="group">
-        <button class="bigbtn" id="btnMulti"><span class="ico" data-icon="multi"></span><span class="txt"><b>Detailní sken z více fotek</b><small>přehled + 4–6 fotek částí listu v plném rozlišení – nejpřesnější, až 600 DPI</small></span><span class="go-chev" data-icon="chevron"></span></button>
-        <button class="bigbtn" id="btnSweep"><span class="ico" data-icon="sweep"></span><span class="txt"><b>Průjezd zblízka</b><small>přehled + pomalé přejetí telefonem s naváděním</small></span><span class="go-chev" data-icon="chevron"></span></button>
-        <label class="bigbtn" for="inFile" tabindex="0"><span class="ico" data-icon="image"></span><span class="txt"><b>Z galerie / PDF / zálohy</b><small>fotka, sken, PDF nebo záloha projektu</small></span><span class="go-chev" data-icon="chevron"></span></label>
+      <div class="hero-wrap">
+        <label class="bigbtn hero" for="inPhoto" tabindex="0"><span class="ico" data-icon="camera"></span><span class="txt"><span class="rec">Doporučeno</span><b>Vyfotit list</b><small>celý výkres na jednu fotku – stačí pro A4 i A3</small></span><span class="go-chev" data-icon="chevron"></span></label>
+        <button id="btnHowTo" class="linkbtn" data-icon="info">Jak správně vyfotit A3</button>
       </div>
+      <input id="inPhoto" type="file" accept="image/*" capture="environment" hidden>
+      <details id="moreWays" class="more">
+        <summary><span><b>Další způsoby</b><small>přesnější sken z více fotek, průjezd, galerie, PDF, záloha</small></span></summary>
+        <div class="group">
+          <button class="bigbtn" id="btnMulti"><span class="ico" data-icon="multi"></span><span class="txt"><b>Detailní sken z více fotek</b><small>celý list + 4–6 fotek jeho částí – nejpřesnější, pro drobné písmo</small></span><span class="go-chev" data-icon="chevron"></span></button>
+          <button class="bigbtn" id="btnSweep"><span class="ico" data-icon="sweep"></span><span class="txt"><b>Průjezd zblízka</b><small>celý list + pomalé přejetí telefonem, appka navádí</small></span><span class="go-chev" data-icon="chevron"></span></button>
+          <label class="bigbtn" for="inFile" tabindex="0"><span class="ico" data-icon="image"></span><span class="txt"><b>Z galerie, PDF nebo zálohy</b><small>hotová fotka, sken, PDF nebo záloha projektu</small></span><span class="go-chev" data-icon="chevron"></span></label>
+        </div>
+      </details>
       <input id="inFile" type="file" accept="image/*,application/pdf,.json,application/json" hidden>
     </div>
     <h2>Uložené projekty</h2>
@@ -293,62 +299,84 @@
   <!-- ================= NASTAVENÍ ================= -->
   <section id="scr-settings" class="screen">
     <h2>Nastavení</h2>
+    <h3 class="set-group">Základní</h3>
     <div class="card">
-      <div class="card-head" data-icon="cpu"><div><b>Claude</b><small>klíč a způsob čtení výkresu</small></div></div>
+      <div class="card-head" data-icon="cpu"><div><b>Klíč pro čtení výkresů</b><small>výkres čte umělá inteligence Claude</small></div></div>
       <label class="field">API klíč Anthropic
         <input id="setKey" type="password" autocomplete="off" placeholder="sk-ant-…" spellcheck="false">
       </label>
-      <p class="muted small">Klíč zůstává jen v tomto zařízení (v prohlížeči). Výkres se posílá přímo do Anthropic.</p>
+      <p class="muted small">Klíč zůstává jen v tomto zařízení. Výkres se posílá přímo firmě Anthropic, která čtení účtuje. Klíč založíte na <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (postup je v průvodci).</p>
       <div class="row"><button id="btnTestKey" class="btn" data-icon="check-circle">Ověřit klíč</button><span id="keyInfo" class="small"></span></div>
     </div>
     <div class="card">
-      <div class="card-head" data-icon="sliders"><div><b>Čtení a výpočet</b><small>přesnost, rychlost a paměť</small></div></div>
-      <label class="field">Model
-        <select id="setModel">
-          <option value="claude-opus-5-5">Claude Opus 5.5 (doporučeno)</option>
-          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (levnější)</option>
-          <option value="claude-fable-5-2">Claude Fable 5.2 (nejschopnější, dražší)</option>
-        </select>
-      </label>
-      <label class="field">Pečlivost čtení
-        <select id="setEffort"><option value="medium">střední</option><option value="high" selected>vysoká (doporučeno)</option><option value="xhigh">velmi vysoká</option></select>
-      </label>
-      <label class="field">Dělení listu na výřezy
-        <select id="setTiles"><option value="auto" selected>automaticky (A3 = 12 výřezů, A4 = 6)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option><option value="12">12</option><option value="16">16</option></select>
-      </label>
-      <label class="field">Způsob čtení
-        <select id="setDepth"><option value="check" selected>důkladné – 1 průchod + kontrola úplnosti (doporučeno)</option><option value="max">nejdetailnější – 3 zaměřené průchody + kontrola (asi o třetinu déle)</option><option value="fast">rychlé – 1 průchod</option></select>
-      </label>
-      <label class="field">Úspora tokenů
-        <select id="setSaving"><option value="safe" selected>bezpečná – prázdné výřezy se neposílají (doporučeno)</option><option value="eco">úsporný výstup – kratší odpovědi, jen střed výřezu (riziko drobných vynechávek)</option><option value="off">vypnutá – posílat i prázdné výřezy</option></select>
-      </label>
-      <label class="field">Odeslání
-        <select id="setBatch"><option value="0" selected>hned – výsledek za několik minut</option><option value="1">dávka – o 50 % levněji, výsledek obvykle do 1 h (nejvýš 24 h)</option></select>
+      <div class="card-head" data-icon="clock"><div><b>Cena a čekání</b><small>kdy chcete výsledek</small></div></div>
+      <label class="field">Kdy chcete výsledek
+        <select id="setBatch"><option value="0" selected>hned – za několik minut</option><option value="1">do hodiny – za poloviční cenu (nejvýš 24 h)</option></select>
       </label>
       <p id="estInfo" class="muted small"></p>
-      <label class="field">Obtažení celé kresby do podkladu (vypnutá hladina PODKLAD)
-        <select id="setVector"><option value="off" selected>ne – podklad jsou čáry ze skenu (rychlé, doporučeno)</option><option value="auto">ano – obtáhnout celou kresbu (pomalé, hodně paměti)</option></select>
-      </label>
+      <label class="check"><input id="setNotify" type="checkbox"> Upozornit, až bude výkres přečtený (i když appka běží na pozadí)</label>
+      <p id="notifyInfo" class="small muted"></p>
     </div>
     <div class="card">
-      <div class="card-head" data-icon="alert"><div><b>Protokol chyb</b><small>pro hlášení problému</small></div></div>
-      <p id="errLogInfo" class="small muted"></p>
-      <div class="row">
-        <button id="btnErrShow" class="btn" data-icon="search" disabled>Zobrazit</button>
-        <button id="btnErrShare" class="btn" data-icon="share" disabled>Poslat / kopírovat</button>
-        <button id="btnErrClear" class="btn" data-icon="trash" disabled>Smazat</button>
+      <div class="card-head" data-icon="info"><div><b>Nápověda</b><small>první kroky a focení</small></div></div>
+      <button id="btnGuide" class="btn" data-icon="play">Spustit průvodce prvním použitím</button>
+      <button id="btnHowTo2" class="btn" data-icon="camera">Jak správně vyfotit A3</button>
+    </div>
+    <div class="card">
+      <div class="card-head" data-icon="archive"><div><b>Úložiště a aplikace</b></div></div>
+      <div id="storageInfo" class="small muted"></div>
+      <button id="btnUpdate" class="btn" data-icon="refresh">Aktualizovat aplikaci</button>
+    </div>
+
+    <details id="setAdvanced" class="adv">
+      <summary><span><b>Pokročilé</b><small>přesnost čtení, model, protokol chyb – výchozí volby jsou doporučené</small></span></summary>
+      <div class="card">
+        <div class="card-head" data-icon="sliders"><div><b>Čtení a výpočet</b><small>přesnost, rychlost a paměť</small></div></div>
+        <label class="field">Model
+          <select id="setModel">
+            <option value="claude-opus-5-5">Claude Opus 5.5 (doporučeno)</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (levnější)</option>
+            <option value="claude-fable-5-2">Claude Fable 5.2 (nejschopnější, dražší)</option>
+          </select>
+        </label>
+        <label class="field">Pečlivost čtení
+          <select id="setEffort"><option value="medium">střední</option><option value="high" selected>vysoká (doporučeno)</option><option value="xhigh">velmi vysoká (dražší)</option></select>
+        </label>
+        <label class="field">Dělení listu na výřezy
+          <select id="setTiles"><option value="auto" selected>automaticky (A3 = 12 výřezů, A4 = 6)</option><option value="1">jen celý list</option><option value="4">4</option><option value="6">6</option><option value="9">9</option><option value="12">12</option><option value="16">16</option></select>
+        </label>
+        <label class="field">Způsob čtení
+          <select id="setDepth"><option value="check" selected>důkladné – 1 průchod + kontrola úplnosti (doporučeno)</option><option value="max">nejdetailnější – 3 zaměřené průchody + kontrola (asi o třetinu déle)</option><option value="fast">rychlé – 1 průchod</option></select>
+        </label>
+        <label class="field">Úspora
+          <select id="setSaving"><option value="safe" selected>bezpečná – prázdná místa listu se neposílají (doporučeno)</option><option value="eco">největší – kratší odpovědi, jen střed výřezu (riziko drobných vynechávek)</option><option value="off">vypnutá – posílat i prázdná místa</option></select>
+        </label>
+        <label class="field">Obtažení celé kresby do podkladu (vypnutá hladina PODKLAD)
+          <select id="setVector"><option value="off" selected>ne – podklad jsou čáry ze skenu (rychlé, doporučeno)</option><option value="auto">ano – obtáhnout celou kresbu (pomalé, hodně paměti)</option></select>
+        </label>
       </div>
-      <pre id="errLogText" class="proto" hidden></pre>
-    </div>
-    <div class="card">
-      <div class="card-head" data-icon="play"><div><b>Testování</b><small>bez placení a bez kamery</small></div></div>
+      <div class="card">
+        <div class="card-head" data-icon="alert"><div><b>Protokol chyb</b><small>pro hlášení problému</small></div></div>
+        <p id="errLogInfo" class="small muted"></p>
+        <div class="row">
+          <button id="btnErrShow" class="btn" data-icon="search" disabled>Zobrazit</button>
+          <button id="btnErrShare" class="btn" data-icon="share" disabled>Poslat / kopírovat</button>
+          <button id="btnErrClear" class="btn" data-icon="trash" disabled>Smazat</button>
+        </div>
+        <pre id="errLogText" class="proto" hidden></pre>
+      </div>
+    </details>
+
+    <!-- jen pro vývoj (?dev=1) nebo když je testovací režim / diagnostika zapnutá -->
+    <div id="devTest" class="card dev-only">
+      <div class="card-head" data-icon="play"><div><b>Testování</b><small>bez placení a bez kamery (jen pro vývoj)</small></div></div>
       <label class="check"><input id="setTest" type="checkbox"> Testovací režim – místo Claude použít uložený vzorový výstup (tests/fake_ai.py)</label>
       <button id="btnSimSweep" class="btn" data-icon="play">Simulace průjezdu (virtuální kamera)</button>
       <button id="btnSimMulti" class="btn" data-icon="play">Simulace detailního skenu z více fotek</button>
       <button id="btnSimPhoto" class="btn" data-icon="play">Testovací fotka (tests/data/foto.jpg)</button>
     </div>
-    <div class="card">
-      <div class="card-head" data-icon="sweep"><div><b>Diagnostika skenování</b><small>záznam pro ladění na telefonu</small></div></div>
+    <div id="devDiag" class="card dev-only">
+      <div class="card-head" data-icon="sweep"><div><b>Diagnostika skenování</b><small>záznam pro ladění na telefonu (jen pro vývoj)</small></div></div>
       <label class="check"><input id="setDiag" type="checkbox"> Diagnostika skenování – zaznamenat rychlost, lícování a kameru (pro ladění na vašem telefonu)</label>
       <p id="diagInfo" class="small muted"></p>
       <div class="row">
@@ -356,11 +384,6 @@
         <button id="btnDiagDl" class="btn" data-icon="download" disabled>Stáhnout</button>
         <button id="btnDiagClear" class="btn" data-icon="trash" disabled>Smazat</button>
       </div>
-    </div>
-    <div class="card">
-      <div class="card-head" data-icon="archive"><div><b>Úložiště a aplikace</b></div></div>
-      <div id="storageInfo" class="small muted"></div>
-      <button id="btnUpdate" class="btn" data-icon="refresh">Aktualizovat aplikaci</button>
     </div>
   </section>
 </main>
@@ -377,11 +400,22 @@
     <div class="spinner"></div>
     <div id="busyText">Pracuji…</div>
     <progress id="busyProg" max="1" hidden></progress>
+    <div id="readProg" class="readprog" hidden>
+      <p id="rpStep" class="rp-step" aria-live="polite"></p>
+      <dl class="rp-grid">
+        <div><dt>Hotovo</dt><dd id="rpDone">0</dd></div>
+        <div><dt>Zbývá</dt><dd id="rpLeft">–</dd></div>
+        <div><dt>Ještě asi</dt><dd id="rpTime">–</dd></div>
+        <div><dt>Zatím stojí</dt><dd id="rpCost">0 Kč</dd></div>
+      </dl>
+      <p id="rpWait" class="rp-wait small" hidden></p>
+    </div>
     <p id="busyNote" class="small muted" hidden>Nechte appku otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – po přerušení jde čtení dokončit bez placení znovu.</p>
     <button id="busyCancel" class="btn" data-icon="x" hidden>Zrušit</button>
   </div>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="pruvodce" class="wiz" role="dialog" aria-modal="true" aria-labelledby="wizTitle" hidden></div>
 <div id="errDlg" class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="errTitle" hidden>
   <div class="dlgbox">
     <h3 id="errTitle">Chyba</h3>
@@ -412,6 +446,7 @@
 <script src="js/sweep.js?v=6"></script>
 <script src="js/multishot.js?v=6"></script>
 <script src="js/review.js"></script>
+<script src="js/pruvodce.js?v=1"></script>
 <script src="js/app.js?v=16"></script>
 </body>
 </html>

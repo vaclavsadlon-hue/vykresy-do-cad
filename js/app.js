@@ -5,7 +5,7 @@ const App = (() => {
   const $ = (id) => document.getElementById(id);
   // výchozí čtení: 1 průchod + kontrola úplnosti (A3 = 25 částí); nejdetailnější (49 částí) trvá na telefonu desítky minut
   // saving: safe = prázdné výřezy se neposílají (výchozí) | off = posílat vše | eco = + úsporný výstup; batch: dávkové čtení (−50 %, do 24 h)
-  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', saving: 'safe', batch: '0', paper: 'A3', testMode: false, vector: 'off', settingsVer: 3 };
+  const DEF = { apiKey: '', model: 'claude-opus-5-5', effort: 'high', tiles: 'auto', depth: 'check', saving: 'safe', batch: '0', paper: 'A3', testMode: false, vector: 'off', notify: true, settingsVer: 3 };
   /** nastavení čtení → cfg pro AI (úsporný výstup, dávka) */
   const readCfg = (s) => ({ ...s, maxImage: 2400, output: s.saving === 'eco' ? 'compact' : 'full', batch: s.batch === '1' });
   let settings = { ...DEF };
@@ -47,6 +47,47 @@ const App = (() => {
   let settingsMigrated = false;
   function saveSettings() { try { localStorage.setItem('vykresy.settings', JSON.stringify(settings)); } catch (e) { /* nic */ } }
 
+  /* [první použití] vývojářský režim: Testování a Diagnostika skenování jsou v produkci schované.
+     Zapne je ?dev=1 (pamatuje se v zařízení), vypne ?dev=0; testy v nastroje/ mohou volat App.setDev(true).
+     Zapnutý testovací režim nebo diagnostika se ukážou vždy – aby nezůstaly zapnuté potají. */
+  const DEV_KEY = 'vykresy.dev';
+  let dev = false;
+  function loadDev() {
+    const m = /[?&]dev=([01])\b/.exec(location.search);
+    try {
+      if (m) { if (m[1] === '1') localStorage.setItem(DEV_KEY, '1'); else localStorage.removeItem(DEV_KEY); }
+      dev = localStorage.getItem(DEV_KEY) === '1';
+    } catch (e) { dev = !!(m && m[1] === '1'); }
+  }
+  function renderDev() {
+    document.body.classList.toggle('dev', dev);
+    $('devTest').hidden = !(dev || settings.testMode);
+    $('devDiag').hidden = !(dev || $('setDiag').checked);
+  }
+  function setDev(on) {
+    dev = !!on;
+    try { if (dev) localStorage.setItem(DEV_KEY, '1'); else localStorage.removeItem(DEV_KEY); } catch (e) { /* nic */ }
+    renderDev();
+    return dev;
+  }
+
+  /* [první použití] cena v Kč místo tokenů. Ceny musí sedět s PRICES v js/ai.js ($ za 1 M tokenů: vstup, výstup, čtení z cache). */
+  const CENY = { 'claude-opus-5-5': [4, 20, 0.2], 'claude-sonnet-5-5': [2, 10, 0.1], 'claude-fable-5-2': [8, 40, 0.2] };
+  const KC_ZA_USD = 23;                    // orientační kurz – stejný jako v odhadu (js/ai.js)
+  /** $ za jednu odpověď (usage z ai.js: input_tokens, output_tokens, cache_read, cache_write, batch) */
+  function usdOf(u, model) {
+    if (!u) return 0;
+    const p = CENY[model] || CENY['claude-opus-5-5'];
+    return ((u.input_tokens || 0) * p[0] + (u.cache_write || 0) * p[0] * 1.25 + (u.output_tokens || 0) * p[1] + (u.cache_read || 0) * p[2]) / 1e6 * (u.batch ? 0.5 : 1);
+  }
+  const kc = (usd) => { const v = (usd || 0) * KC_ZA_USD; return (v < 10 ? v.toLocaleString('cs-CZ', { minimumFractionDigits: v ? 1 : 0, maximumFractionDigits: 1 }) : Math.round(v).toLocaleString('cs-CZ')) + ' Kč'; };
+  const minut = (m) => (m < 1 ? 'méně než minuta' : m < 1.5 ? 'asi minuta' : m < 4.5 ? `asi ${Math.round(m)} minuty` : m < 90 ? `asi ${Math.round(m)} minut` : `asi ${(m / 60).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} h`);
+  /** odhad čtení srozumitelně (bez tokenů): počet částí, čas a cena */
+  function popisOdhadu(e) {
+    const t = e.batch ? 'výsledek obvykle do hodiny (nejvýš 24 h)' : e.minutes < 1.5 ? 'potrvá 1–2 minuty' : `potrvá ${Math.max(1, Math.round(e.minutes * 0.7))}–${Math.round(e.minutes * 1.3)} minut`;
+    return `${e.requests} ${e.requests === 1 ? 'část' : e.requests < 5 ? 'části' : 'částí'}, ${t}, cena asi ${kc(e.usd)}${e.batch ? ' (poloviční cena)' : ''}`;
+  }
+
   /* ---------------- UI pomocné ---------------- */
   function show(name) {
     for (const s of document.querySelectorAll('.screen')) s.classList.toggle('active', s.id === 'scr-' + name);
@@ -57,12 +98,12 @@ const App = (() => {
     if (name === 'home') renderProjects();
     if (name === 'account') renderAccount();
     if (name === 'export') { renderExport(); prepareExport(); }
-    if (name === 'settings') { renderStorage(); if (estimateFn) estimateFn(); if (typeof Diag !== 'undefined') Diag.updateInfo(); }
+    if (name === 'settings') { renderStorage(); renderDev(); renderNotify(); if (estimateFn) estimateFn(); if (typeof Diag !== 'undefined') Diag.updateInfo(); }
     window.scrollTo(0, 0);
   }
   let busyOff = null;
   function busy(text, cancelable) {
-    $('busy').hidden = false; $('busyText').textContent = text; $('busyProg').hidden = true;
+    $('busy').hidden = false; $('busyText').textContent = text; $('busyProg').hidden = true; $('readProg').hidden = true;
     $('busyCancel').hidden = !cancelable; $('busyText').style.whiteSpace = '';
     if (!busyOff) busyOff = PY.onProgress((p) => {
       if (['init', 'composite'].includes(p.stage)) return;
@@ -73,7 +114,102 @@ const App = (() => {
     const pr = $('busyProg'); pr.hidden = false; pr.value = total ? done / total : 0;
     if (text) { $('busyText').textContent = text; $('busyText').style.whiteSpace = 'pre-line'; }
   }
-  function idle() { $('busy').hidden = true; if (busyOff) { busyOff(); busyOff = null; } }
+  function idle() { $('busy').hidden = true; $('readProg').hidden = true; if (busyOff) { busyOff(); busyOff = null; } }
+
+  /* [první použití] stav čtení: aktuální krok, hotové a zbývající části, odhad zbývajícího času, dosavadní cena v Kč.
+     ai.js hlásí (hotovo, celkem, text) – první řádek textu je krok, cena se počítá z uložených odpovědí čtení. */
+  const readUi = {
+    st: null, model: null, t0: 0, d0: -1, estMin: 0, batch: false,
+    start(st, cfg, est) {
+      Object.assign(this, { st, model: (cfg && cfg.model) || settings.model, t0: Date.now(), d0: -1, estMin: est ? est.minutes : 0, batch: !!(cfg && cfg.batch) });
+      $('readProg').hidden = false; $('busyProg').hidden = false; $('busyProg').value = 0;
+      $('busyText').textContent = 'Claude čte výkres'; $('busyText').style.whiteSpace = '';
+      $('rpStep').textContent = 'Připravuji…'; $('rpDone').textContent = '0'; $('rpLeft').textContent = '–'; $('rpTime').textContent = '–';
+      $('rpCost').textContent = kc(this.cost()); $('rpWait').hidden = true;
+    },
+    /** zaplaceno do teď: hotové části + zaplacené odpovědi, které se ještě zpracovávají */
+    cost() {
+      const st = this.st; if (!st) return 0;
+      let usd = 0;
+      for (const r of Object.values(st.parts || {})) usd += usdOf(r && r.usage, (r && r.model) || this.model);
+      for (const [k, r] of Object.entries(st.raw || {})) if (!(st.parts && st.parts[k])) usd += usdOf(r && r.usage, (r && r.model) || this.model);
+      return usd;
+    },
+    update(done, total, txt) {
+      if ($('readProg').hidden) return;
+      const lines = String(txt || '').split('\n');
+      const step = lines[0].replace(/…$/, '').replace(/ – zatím se nic neplatí$/, ' (zatím se nic neplatí)');
+      $('rpStep').textContent = step || 'Čtu…';
+      const pr = $('busyProg'); pr.hidden = false; pr.value = total ? done / total : 0;
+      $('rpDone').textContent = total ? `${done} z ${total}` : String(done);
+      $('rpLeft').textContent = total ? `${total - done} ${total - done === 1 ? 'část' : total - done > 1 && total - done < 5 ? 'části' : 'částí'}` : '–';
+      // zbývající čas: z tempa hotových částí (po 2 nových), jinak z odhadu
+      if (this.d0 < 0 && total) { this.d0 = done; this.t0 = Date.now(); }
+      const fresh = done - Math.max(0, this.d0), left = total - done;
+      let t;
+      if (this.batch) t = left ? 'do hodiny' : '–';
+      else if (!left) t = 'skládám';
+      else if (fresh >= 2) t = minut((Date.now() - this.t0) / 60000 / fresh * left).replace(/^asi /, '');
+      else { const m = /zbývá asi ([^·\n]+)/.exec(txt || ''); t = m ? m[1].trim().replace(/^méně než minuta$/, 'pod minutu') : this.estMin ? minut(this.estMin / Math.max(1, total) * left).replace(/^asi /, '') : '–'; }
+      $('rpTime').textContent = t;
+      $('rpCost').textContent = kc(this.cost());
+      const wait = lines.slice(1).find(l => !/^Hotovo \d+ z \d+/.test(l)) || '';
+      $('rpWait').hidden = !wait; $('rpWait').textContent = wait.replace(/^📵\s*/, '');
+    },
+    stop() { this.st = null; $('readProg').hidden = true; },
+  };
+
+  /* [první použití] po dokončení čtení: upozornění (Notification API, jen se svolením), jinak zvuk a vibrace */
+  const signal = {
+    ac: null,
+    /** zvuk smí hrát jen po klepnutí → AudioContext odemknout při spuštění čtení */
+    unlock() { try { const A = window.AudioContext || window.webkitAudioContext; if (A && !this.ac) this.ac = new A(); if (this.ac && this.ac.state === 'suspended') this.ac.resume(); } catch (e) { /* bez zvuku */ } },
+    beep(ok) {
+      try {
+        const ac = this.ac; if (!ac) return;
+        const notes = ok ? [660, 880] : [440, 330];
+        notes.forEach((f, i) => {
+          const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * 0.22;
+          o.frequency.value = f; o.type = 'sine'; o.connect(g); g.connect(ac.destination);
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+          o.start(t); o.stop(t + 0.22);
+        });
+      } catch (e) { /* bez zvuku */ }
+    },
+    can() { return typeof Notification !== 'undefined' && Notification.permission === 'granted'; },
+    async notify(title, body) {
+      if (!this.can()) return false;
+      const opts = { body, icon: 'ikony/ikona-192.png', badge: 'ikony/ikona-192.png', tag: 'vykresy-cteni', lang: 'cs' };
+      try { const n = new Notification(title, opts); n.onclick = () => { window.focus(); n.close(); }; return true; }
+      catch (e) {             // Android Chrome: jen přes service worker
+        try { const r = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (r) { await r.showNotification(title, opts); return true; } } catch (x) { /* nic */ }
+      }
+      return false;
+    },
+    /** čtení skončilo: na pozadí upozornění (se svolením), jinak / navíc zvuk a vibrace */
+    async done(ok, title, body, longRun) {
+      if (!settings.notify) return;
+      const hidden = document.visibilityState === 'hidden';
+      if (!hidden && !longRun) return;               // krátké čtení s appkou před očima – nerušit
+      const shown = hidden ? await this.notify(title, body) : false;
+      if (!shown) { this.beep(ok); try { if (navigator.vibrate) navigator.vibrate(ok ? [180, 90, 180] : [400]); } catch (e) { /* nic */ } }
+    },
+  };
+  function renderNotify() {
+    const el = $('notifyInfo'); if (!el) return;
+    $('setNotify').checked = !!settings.notify;
+    const N = typeof Notification !== 'undefined' ? Notification.permission : 'none';
+    el.textContent = !settings.notify ? 'Vypnuto – appka po dočtení nic neohlásí.'
+      : N === 'granted' ? 'Na pozadí přijde upozornění, s appkou na obrazovce zazní zvuk a telefon zavibruje.'
+      : N === 'denied' ? 'Upozornění jsou v prohlížeči zakázaná – po dočtení zazní jen zvuk a telefon zavibruje (když je appka na obrazovce).'
+      : N === 'none' ? 'Tento prohlížeč upozornění neumí – po dočtení zazní zvuk a telefon zavibruje.'
+      : 'Po zaškrtnutí se prohlížeč zeptá na svolení k upozorněním. Bez něj zazní jen zvuk a vibrace.';
+  }
+  async function askNotify() {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'default') return renderNotify();
+    try { await Notification.requestPermission(); } catch (e) { /* starší Safari: callback */ }
+    renderNotify();
+  }
   let toastT = null;
   function toast(text, ms = 3500) {
     const t = $('toast'); t.textContent = text; t.hidden = false;
@@ -304,6 +440,7 @@ const App = (() => {
     try {
       const p = await Store.get(id);
       if (!p) throw new Error('Projekt nenalezen.');
+      const storedSig = p.resultSig || null;
       if (applyRescue(p)) { try { await Store.put(p); clearRescue(p); } catch (e) { ErrLog.add('záchrana čtení', e, { project: p.id }); } }
       await ensureCore();
       busy('Otevírám projekt…');
@@ -316,9 +453,17 @@ const App = (() => {
       lastExport = null;
       await loadPreview();
       show('review');
-      if (project.ai) {
+      // [první použití] výsledek uložený k přesně těmto datům čtení → bez přepočtu (model se spočítá až pro export)
+      if (project.ai && project.result && project.resultSig && project.resultSig === resultSig(project)) {
+        dirty = false; modelFor = null;
+        Review.setData({ ai: project.ai, segs: null, warnings: project.result.warnings });
+        const c = document.querySelector('#revLayers input[data-layer="cary"]');
+        if (c && c.checked) setTimeout(() => c.dispatchEvent(new Event('change')), 0);
+      } else if (project.ai) {
         try { await reconstruct(false); }
         catch (e) { renderReview(); error(e, 'rekonstrukce', 'Výpočet modelu selhal – přečtená data zůstala, zkuste „Přepočítat“'); return; }
+        // otisk výsledku uložit jen do zařízení (bez změny času úprav a bez cloudu) – příští otevření už bez přepočtu
+        if (storedSig !== project.resultSig) { const cur = project; saveChain = saveChain.then(() => Store.put(cur)).catch(e => ErrLog.add('ukládání projektu', e, { project: cur.id })); }
       }
       idle();
       renderReview();
@@ -401,6 +546,7 @@ const App = (() => {
   /** opts (historie): {cfg: přepíše nastavení čtení (skip, depth, overview, focus), label: text do potvrzení} */
   async function readDrawing(mode, opts = {}) {
     if (abortCtl) return toast('Čtení už běží.');
+    signal.unlock();                      // zvuk po dočtení smí hrát jen, když se odemkne v klepnutí
     if (!project || settings.testMode || !navigator.locks) return readDrawingLocked(mode, opts);
     const pid = project.id;
     const r = await navigator.locks.request('vykresy-cteni-' + pid, { ifAvailable: true }, async (lock) => (lock ? readDrawingLocked(mode, opts) : 'locked'));
@@ -414,7 +560,10 @@ const App = (() => {
 
   async function readDrawingLocked(mode, opts = {}) {
     if (!project) return toast('Nejdřív naskenujte výkres.');
-    if (!settings.testMode && !settings.apiKey) { show('settings'); return toast('Zadejte API klíč Anthropic (nebo zapněte testovací režim).', 6000); }
+    if (!settings.testMode && !settings.apiKey) {
+      if (typeof Pruvodce !== 'undefined') { Pruvodce.open('klic'); return toast('Ke čtení výkresu chybí klíč Anthropic – průvodce ukáže, jak ho získat.', 6000); }
+      show('settings'); return toast('Zadejte API klíč Anthropic v Nastavení.', 6000);
+    }
     if (!settings.testMode) {           // jiná karta mohla mezitím uložit části (nebo výsledek) → načíst aktuální stav
       try { const cur = await Store.get(project.id); if (cur && cur.read && (!project.read || cur.read.id === project.read.id)) { if (!project.read) project.read = cur.read; else await mergeStored(project); } } catch (e) { /* nic */ }
       applyRescue(project);
@@ -447,7 +596,7 @@ const App = (() => {
       const how = cfg.batch
         ? 'Dávkové čtení: části se pošlou najednou a Anthropic je zpracuje obvykle do hodiny (nejvýš 24 h) za poloviční cenu. Appku můžete mezitím zavřít – po návratu dejte „Dokončit čtení“ (nic se neplatí znovu).'
         : 'Během čtení nechte aplikaci otevřenou se zapnutou obrazovkou. Každá hotová část se hned ukládá – když se čtení přeruší, dá se dokončit bez placení znovu.';
-      if (!confirm(`${opts.label ? opts.label + '\n\n' : ''}Čtení výkresu Claudem – odhad:\n${AI.describeEstimate(est)}.\n\n${how} Spustit?`)) return;
+      if (!confirm(`${opts.label ? opts.label + '\n\n' : ''}Čtení výkresu Claudem – odhad:\n${popisOdhadu(est)}.\n\n${how} Spustit?`)) return;
     }
     if (!settings.testMode && !resume) {
       const c = {}; for (const k of READ_KEYS) c[k] = cfg[k]; c.maxImage = cfg.maxImage;
@@ -464,6 +613,8 @@ const App = (() => {
     abortCtl = new AbortController(); const myCtl = abortCtl;
     busy(settings.testMode ? 'Testovací režim – načítám vzorový výstup…' : resume ? (rs.assemble ? 'Skládám uložené části…' : 'Navazuji na rozpracované čtení…') : 'Claude čte výkres…', !settings.testMode);
     $('busyNote').hidden = settings.testMode;
+    const tRead = Date.now();
+    if (!settings.testMode && st) { let est = null; try { est = AI.estimate(project.sheet, cfg); } catch (e) { /* jen odhad času */ } readUi.start(st, cfg, est); }
     let wake = null, wentHidden = false;
     const lock = async () => { try { if (!settings.testMode && navigator.wakeLock && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* jen pomoc */ } };
     const onVis = () => {
@@ -486,7 +637,7 @@ const App = (() => {
     try {
       r = settings.testMode
         ? await AI.fake(project.sheet)
-        : await AI.analyze(project.sheet, cfg, (d, t, txt) => progress(d, t, txt), abortCtl.signal, {
+        : await AI.analyze(project.sheet, cfg, (d, t, txt) => readUi.update(d, t, txt), abortCtl.signal, {
           saved: st.parts,
           savedRaw: st.raw,
           batch: st.batch,
@@ -513,6 +664,7 @@ const App = (() => {
       const kept = rs2 && rs2.done ? `Hotové části (${rs2.done} z ${rs2.total}) jsou uložené v telefonu. ` : '';
       cloud(C => C.saveReadState(project, abortCtl && abortCtl.signal.aborted ? 'zruseno' : 'chyba'));
       const resumeAct = rs2 && rs2.resumable && (rs2.done || rs2.assemble) ? [{ label: rs2.assemble ? 'Složit výsledek (zdarma)' : 'Dokončit čtení', icon: 'resume', primary: true, run: () => readDrawing('resume') }] : [];
+      if (!(abortCtl && abortCtl.signal.aborted) && !settings.testMode) signal.done(false, 'Čtení výkresu se nedokončilo', `${project.name}: ${kept || 'nic se nepřečetlo. '}Otevřete appku.`, Date.now() - tRead > 20000);
       if (abortCtl && abortCtl.signal.aborted) {
         ErrLog.note('čtení', 'čtení zrušeno uživatelem');
         toast(`Čtení přerušeno. ${kept}${kept ? 'Dokončíte ho tlačítkem „Dokončit čtení“.' : ''}`, 7000);
@@ -540,7 +692,7 @@ const App = (() => {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('online', onNet); window.removeEventListener('offline', onNet);
       window.removeEventListener('beforeunload', onUnload);
-      $('busyNote').hidden = true;
+      $('busyNote').hidden = true; readUi.stop();
       abortCtl = null; if (wake) wake.release().catch(() => {});
     }
     // 1) výsledek čtení uložit hned – rekonstrukce může spadnout, zaplacené čtení zůstane
@@ -577,6 +729,8 @@ const App = (() => {
     renderReview();
     const w = project.result.warnings.filter(x => x.level !== 'info').length;
     const miss = r.failedKeys && r.failedKeys.length;
+    if (!settings.testMode) signal.done(!miss, miss ? 'Výkres je přečtený – některé části chybí' : 'Výkres je přečtený',
+      `${project.name}: ${miss ? `${miss} částí chybí, ` : ''}${w ? `${w} míst ke kontrole` : 'bez závažných upozornění'}${r.usage && r.usage.usd ? `, cena ${kc(r.usage.usd)}` : ''}.`, Date.now() - tRead > 20000);
     if (miss) ErrLog.dialog({ title: 'Čtení doběhlo, ale některé části chybí', message: `${miss} z ${r.usage.requests} částí se nepodařilo přečíst (${Object.values(st.failed)[0] || ''}).`,
       hint: 'Chybějící oblasti jsou v upozorněních. Tlačítkem „Dočíst“ se pošlou jen ony.', actions: [{ label: 'Dočíst chybějící části', icon: 'resume', primary: true, run: () => readDrawing('resume') }] });
     else if (r.truncatedKeys && r.truncatedKeys.length) ErrLog.dialog({ title: 'Čtení doběhlo – některé části byly useknuté', message: `${r.truncatedKeys.length} ${r.truncatedKeys.length === 1 ? 'část měla' : 'části měly'} příliš dlouhou odpověď nebo se přerušilo spojení. Použilo se vše, co Claude stihl napsat (nic zaplaceného se nezahodilo).`,
@@ -595,6 +749,21 @@ const App = (() => {
     await PY.call('set_sheet', { encoded: true, dpi: project.sheet.dpi, paper_mm: project.sheet.paper_mm, source: project.sheet.source }, buf);
     sheetGen = PY.generation;
   }
+
+  /* [první použití] otisk dat, ze kterých vznikl uložený výsledek (project.result). Shoduje-li se při otevření,
+     přepočet se přeskočí. Potvrzení nejistých míst (ai.confirmed) se do otisku nepočítá – mění výsledek na místě. */
+  const RESULT_VER = 1;                     // zvýšit, když se změní výpočet modelu tak, že staré výsledky neplatí
+  let modelFor = null;                      // {gen, pid}: pro který projekt a běh jádra je model v jádře spočítaný
+  let segsFor = null;                       // 'pid:gen' – pro který projekt jsou v náhledu čáry ze skenu
+  function resultSig(p) {
+    if (!p || !p.ai || !p.sheet) return '';
+    const s = JSON.stringify(p.ai, (k, v) => (k === 'confirmed' ? undefined : v)) +
+      `|${settings.vector}|${p.lowMem ? 1 : 0}|${p.sheet.w}x${p.sheet.h}@${Math.round(p.sheet.dpi * 100)}|${RESULT_VER}`;
+    let h1 = 0x811c9dc5, h2 = 0x01000193;     // dva 32bitové FNV-1a s jiným startem → 64 bitů
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822519); }
+    return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + ':' + s.length;
+  }
+  const modelReady = () => !!(modelFor && project && modelFor.pid === project.id && modelFor.gen === PY.generation && PY.isReady && sheetGen === PY.generation);
 
   const LOWMEM_WARN = 'Úsporný režim: obtažení celé kresby do podkladu se kvůli paměti telefonu vynechalo. Čistý výkres (zdi, otvory, kóty, osy, texty, šrafy) je úplný, v hladině PODKLAD jsou jen čáry ze skenu.';
   async function reconstruct(save = true) {
@@ -617,6 +786,8 @@ const App = (() => {
     } finally { ErrLog.end(); }
     if (project.lowMem && settings.vector !== 'off') res.warnings.unshift({ level: 'info', text: LOWMEM_WARN });
     project.result = res;
+    project.resultSig = resultSig(project);
+    modelFor = { gen: PY.generation, pid: project.id };
     if (save) {
       cloud(C => C.saveResult(project, res));
       if (hist) hist.afterReconstruct(project);
@@ -624,7 +795,7 @@ const App = (() => {
     }
     lastExport = null; dirty = false;
     let segs = null;
-    try { segs = (await PY.call('linework')).segments; } catch (e) { /* jen vrstva náhledu */ }
+    try { segs = (await PY.call('linework')).segments; segsFor = project.id + ':' + PY.generation; } catch (e) { /* jen vrstva náhledu */ }
     Review.setData({ ai: project.ai, segs, warnings: res.warnings });
     if (save) await saveProject();
   }
@@ -660,8 +831,8 @@ const App = (() => {
     if (res) info.push(`měřítko 1:${Math.round(res.scale_den)}, zdí ${res.stats.walls}, otvorů ${res.stats.openings}, kót ${res.stats.dims}`);
     if (project && project.usage && project.usage.requests) {
       const u = project.usage;
-      info.push(`Claude: ${u.requests} částí${u.failed ? ` (${u.failed} selhalo)` : ''}, ${Math.round((u.input + u.output) / 1000)} tis. tokenů` +
-        `${u.usd ? `, ≈ $${u.usd.toFixed(2)}` : ''}${u.seconds ? `, ${Math.round(u.seconds / 60)} min` : ''}`);
+      info.push(`Claude: ${u.requests} částí${u.failed ? ` (${u.failed} selhalo)` : ''}` +
+        `${u.usd ? `, cena ≈ ${kc(u.usd)}` : ''}${u.seconds ? `, ${Math.round(u.seconds / 60)} min` : ''}`);
     }
     $('readInfo').textContent = info.join(' · ');
     if (hist) hist.render(project);
@@ -792,6 +963,7 @@ const App = (() => {
   async function buildExport() {
     if (!project || !project.result) throw new Error('Nejdřív přečtěte výkres (Kontrola → Přečíst výkres).');
     if (dirty || !PY.isReady || sheetGen !== PY.generation) await reconstruct(true);   // po restartu jádra je model pryč
+    else if (!modelReady()) await reconstruct(false);   // projekt otevřený bez přepočtu → model v jádře spočítat až teď
     const name = safeName(project.name), sig = optsSig(), opts = { ...expOpts };
     if (lastExport && lastExport.name === name && lastExport.sig === sig) return lastExport;
     const onlyOpts = !!(lastExport && lastExport.name === name);       // stejný model, jen jiné volby → do cloudu znovu neukládat
@@ -1360,9 +1532,29 @@ const App = (() => {
     if ($('setBatch')) bindSet('setBatch', 'batch');
     estimateFn = () => {
       const sh = project ? project.sheet : { w: 4961, h: 3508, dpi: 300 };       // bez projektu: A3 při 300 DPI
-      $('estInfo').textContent = `Odhad pro ${project ? 'aktuální list' : 'list A3 (300 DPI)'}: ${AI.describeEstimate(AI.estimate(sh, readCfg(settings)))}.` +
-        `${settings.saving !== 'off' ? ' Prázdné výřezy (bez kresby) se při čtení vynechají – skutečná cena bývá nižší.' : ''}`;
+      $('estInfo').textContent = `Odhad pro ${project ? 'otevřený výkres' : 'list A3'}: ${popisOdhadu(AI.estimate(sh, readCfg(settings)))}.` +
+        `${settings.saving !== 'off' ? ' Prázdná místa listu se neposílají, takže skutečná cena bývá nižší.' : ''}`;
     };
+    // [první použití] upozornění po dočtení, průvodce, vývojářský režim
+    $('setNotify').addEventListener('change', (e) => { settings.notify = e.target.checked; saveSettings(); if (settings.notify) askNotify(); else renderNotify(); });
+    renderNotify();
+    $('setTest').addEventListener('change', renderDev);
+    $('setDiag').addEventListener('change', renderDev);
+    const howTo = () => { if (typeof Pruvodce !== 'undefined') Pruvodce.open('foto'); };
+    $('btnHowTo').addEventListener('click', howTo);
+    $('btnHowTo2').addEventListener('click', howTo);
+    $('btnGuide').addEventListener('click', () => { if (typeof Pruvodce !== 'undefined') Pruvodce.open(); });
+    // vrstva „Čáry ze skenu“: po otevření bez přepočtu se čáry hledají až na vyžádání
+    const cary = document.querySelector('#revLayers input[data-layer="cary"]');
+    if (cary) cary.addEventListener('change', async () => {
+      if (!cary.checked || !project || segsFor === project.id + ':' + PY.generation) return;
+      try {
+        await ensureSheet(); busy('Hledám čáry ve skenu…');
+        const segs = (await PY.call('linework')).segments;
+        segsFor = project.id + ':' + PY.generation; Review.setData({ segs });
+      } catch (e) { ErrLog.add('vrstva čar', e); toast('Čáry ze skenu se nepodařilo načíst.'); }
+      finally { idle(); }
+    });
     for (const id of ['setModel', 'setEffort', 'setTiles', 'setDepth', 'setSaving', 'setBatch']) if ($(id)) $(id).addEventListener('change', estimateFn);
     estimateFn();
     $('btnTestKey').addEventListener('click', async () => {
@@ -1397,10 +1589,13 @@ const App = (() => {
 
   function init() {
     loadSettings();
+    loadDev();
     Corners.bind(); Sweep.bind(); Multi.bind(); Review.init();
     bind();
     bindAccount();
+    renderDev();
     show('home');
+    if (typeof Pruvodce !== 'undefined') Pruvodce.init();
     startCore();
     if (typeof Cloud !== 'undefined') {
       renderAccount();                    // do ověření přihlášení zamčeno („Ověřuji přihlášení…“)
@@ -1408,7 +1603,7 @@ const App = (() => {
     }
     Store.persist();
     afterCrash();
-    if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení.', 8000);
+    if (settingsMigrated) toast('Výchozí způsob čtení je nově „důkladné“ (asi o třetinu rychlejší). Nejdetailnější jde zapnout v Nastavení → Pokročilé.', 8000);
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
     }
@@ -1416,8 +1611,10 @@ const App = (() => {
 
   return {
     init, show, busy, idle, progress, toast, error, saveSettings, addOriginal, applyAi, readDrawing, readCfg: () => readCfg(settings),
+    setDev, popisOdhadu, kc, askNotify, renderNotify,
+    get dev() { return dev; },
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, get pendingOrig() { return pendingOrig; } },
+    _debug: { buildExport, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, resultSig, modelReady, readUi, signal, get pendingOrig() { return pendingOrig; } },
   };
 })();
 
