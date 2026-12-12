@@ -57,7 +57,7 @@ const App = (() => {
     if (name === 'home') renderProjects();
     if (name === 'account') renderAccount();
     if (name === 'export') { renderExport(); prepareExport(); }
-    if (name === 'settings') { renderStorage(); if (estimateFn) estimateFn(); }
+    if (name === 'settings') { renderStorage(); if (estimateFn) estimateFn(); if (typeof Diag !== 'undefined') Diag.updateInfo(); }
     window.scrollTo(0, 0);
   }
   let busyOff = null;
@@ -155,10 +155,13 @@ const App = (() => {
   async function fromPdf(file) {
     resetOriginals(); addOriginal(file, 'pdf');
     try {
+      if (!PY.isReady) startCore();                       // jádro se načítá souběžně s výběrem strany
+      busy('Otevírám PDF…');
+      const page = await Img.pdfChoosePage(file, { beforeShow: idle });
+      if (!page) { idle(); return; }
       await ensureCore();
       busy('Vykresluji PDF…');
-      const p = await Img.pdfToGray(file);
-      if (p.pages > 1) toast(`PDF má ${p.pages} stran – zpracovává se první.`);
+      const p = await Img.pdfToGray(file, 300, { page });
       const info = await PY.call('set_sheet', { w: p.w, h: p.h, dpi: p.dpi, paper_mm: p.paper_mm, source: 'pdf' }, p.gray);
       await onSheet(info, file.name);
     } catch (e) { error(e); }

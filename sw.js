@@ -1,8 +1,26 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v22-2026-12-12-presnost-kot';
+const VERSION = 'v22-2026-12-10-vykon';
 const APP_CACHE = 'vykresy-app-' + VERSION;
-const CDN_CACHE = 'vykresy-cdn-v1';        // Pyodide, balíčky, SDK – neměnné verze, drží se přes aktualizace
+// CDN cache: Pyodide, balíčky, SDK, pdf.js a přibalené wheely – neměnné verze, drží se přes aktualizace appky.
+// Jméno podle verze Pyodide. Při aktivaci se ze staré CDN cache převezme vše kromě zastaralých verzí známých
+// knihoven (CDN_VERZE: [rodina, aktuální verze]) – ty se smažou, aktuální soubory se znovu nestahují.
+// Při změně verze knihovny v index.html / js/ai.js / js/img.js / js/worker.js upravit i CDN_VERZE
+// (nastroje/zvys_verze.py hlídá, že sedí).
+const PYODIDE_VERSION = '0.28.3';
+const CDN_CACHE = 'vykresy-cdn-pyodide-' + PYODIDE_VERSION;
+const WHEELS = new URL('py/wheels/', self.registration.scope).href;    // přibalené wheely (jméno obsahuje verzi → neměnné)
+const CDN_VERZE = [
+  ['https://cdn.jsdelivr.net/pyodide/', 'https://cdn.jsdelivr.net/pyodide/v' + PYODIDE_VERSION + '/full/'],
+  ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@', 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/'],
+  ['https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@', 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.12.0/'],
+  ['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/', 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/'],
+  [WHEELS + 'ezdxf-', WHEELS + 'ezdxf-1.4.5-'],
+  // záloha, když přibalený wheel chybí (micropip z PyPI)
+  ['https://pypi.org/', 'https://pypi.org/simple/ezdxf/'],
+  ['https://files.pythonhosted.org/', 'https://files.pythonhosted.org/packages/fb/d7/9f420747a1edf562cabff228f8d1f7a16530ad021ea6f84c775ca15dec9b/ezdxf-1.4.5-'],
+];
+const staleCdn = (url) => CDN_VERZE.some(([rodina, aktualni]) => url.startsWith(rodina) && !url.startsWith(aktualni));
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css', 'css/ikony.css',
   'js/config.js', 'js/errlog.js', 'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/cloud.js', 'js/ai.js', 'js/shoda.js', 'js/historie.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/app.js',
@@ -15,8 +33,25 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(APP_FILES.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
+/** staré CDN cache: platné soubory převzít (bez nového stahování), zastaralé verze smazat; totéž v aktuální cache */
+async function cleanCdn() {
+  const keys = await caches.keys();
+  const cur = await caches.open(CDN_CACHE);
+  for (const k of keys.filter(k => k.startsWith('vykresy-cdn-') && k !== CDN_CACHE)) {
+    const old = await caches.open(k);
+    for (const req of await old.keys()) {
+      if (staleCdn(req.url) || await cur.match(req)) continue;
+      const res = await old.match(req);
+      if (res) await cur.put(req, res);
+    }
+    await caches.delete(k);
+  }
+  for (const req of await cur.keys()) if (staleCdn(req.url)) await cur.delete(req);
+}
+
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('vykresy-app-') && k !== APP_CACHE).map(k => caches.delete(k))))
+    .then(() => cleanCdn().catch(err => console.warn('SW: čištění CDN cache', err)))
     .then(() => self.clients.claim()));
 });
 
@@ -26,7 +61,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.hostname === 'api.anthropic.com') return;                    // volání Claude nikdy necachovat
   if (url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.in')) return;   // cloud (účty, data, soubory) nikdy necachovat
-  if (CDN_HOSTS.includes(url.hostname)) {                               // neměnné verze → cache-first
+  if (CDN_HOSTS.includes(url.hostname) || req.url.startsWith(WHEELS)) { // neměnné verze → cache-first
     e.respondWith(caches.open(CDN_CACHE).then(async (c) => {
       const hit = await c.match(req);
       if (hit) return hit;

@@ -4,40 +4,77 @@ const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.28.3/full/';
 const PY_FILES = ['__init__.py', 'scan.py', 'linework.py', 'reconstruct.py', 'dxfout.py', 'vectorize.py', 'classify.py', 'kontrola.py', 'zdi.py', 'balik.py', 'model.py', 'popisky.py', 'api.py'];
 const PY_VERSION = '2026-12-12-presnost-kot';   // zvýšit při změně .py (obchází cache)
 
+// ezdxf (export DXF): přibalený wheel z vlastního webu, závislosti z Pyodide CDN (žádné PyPI za běhu).
+// Když wheel chybí, záloha: micropip z PyPI (původní cesta).
+const EZDXF_WHEEL = 'py/wheels/ezdxf-1.4.5-py3-none-any.whl';
+const EZDXF_DEPS = ['pyparsing', 'typing-extensions', 'fonttools'];
+
 let pyodide = null, api = null, ezdxfReady = null;
 
 function progress(stage, text, done = 0, total = 0) {
   self.postMessage({ type: 'progress', stage, text, done, total });
 }
 
+const T = {};                                  // časy startu (ms od vytvoření workeru)
+const now = () => Math.round(performance.now());
+const quiet = { messageCallback: () => {} };
+
+async function hasModule(name) {
+  return pyodide.runPython(`import importlib.util\nimportlib.util.find_spec(${JSON.stringify(name)}) is not None`);
+}
+
+async function loadEzdxf(base) {
+  try {
+    await pyodide.loadPackage([...EZDXF_DEPS, base + EZDXF_WHEEL], quiet);
+    if (await hasModule('ezdxf')) { T.mode = 'wheel'; return true; }
+  } catch (e) { /* níže záloha */ }
+  const r = await fetch(base + EZDXF_WHEEL, { method: 'HEAD' }).catch(() => null);
+  T.wheel_status = r ? r.status : 'síť';
+  await pyodide.loadPackage(['micropip'], quiet);                    // záloha: PyPI
+  const micropip = pyodide.pyimport('micropip');
+  try { await micropip.install('ezdxf==1.4.5'); } finally { micropip.destroy(); }
+  T.mode = 'pypi';
+  return true;
+}
+
 async function init(base) {
+  T.init = now();
+  const warm = (self.caches ? caches.match(PYODIDE_URL + 'pyodide.asm.wasm').then(Boolean) : Promise.resolve(null)).catch(() => null);
+  // soubory jádra se stahují souběžně se startem Pyodide (dřív až po balíčcích)
+  const files = Promise.all(PY_FILES.map(async (f) => {
+    const r = await fetch(`${base}py/vykresy/${f}?v=${PY_VERSION}`);
+    if (!r.ok) throw new Error(`Soubor ${f} nejde načíst (${r.status})`);
+    return [f, await r.text()];
+  }));
+  files.catch(() => {});
   progress('init', 'Stahuji Python (Pyodide)…');
   importScripts(PYODIDE_URL + 'pyodide.js');
   pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
+  T.pyodide = now();
+  T.warm = await warm;
   progress('init', 'Načítám numpy a OpenCV…');
-  await pyodide.loadPackage(['numpy', 'opencv-python', 'micropip']);
+  await pyodide.loadPackage(['numpy', 'opencv-python'], quiet);
+  T.packages = now();
   progress('init', 'Nahrávám jádro appky…');
   pyodide.FS.mkdirTree('/app/vykresy');
-  await Promise.all(PY_FILES.map(async (f) => {
-    const r = await fetch(`${base}py/vykresy/${f}?v=${PY_VERSION}`);
-    if (!r.ok) throw new Error(`Soubor ${f} nejde načíst (${r.status})`);
-    pyodide.FS.writeFile('/app/vykresy/' + f, await r.text());
-  }));
+  for (const [f, text] of await files) pyodide.FS.writeFile('/app/vykresy/' + f, text);
+  T.files = now();
   pyodide.runPython("import sys\nsys.path.insert(0, '/app')");
   api = pyodide.pyimport('vykresy.api');
+  T.ready = now();
   api.set_progress((s) => { const p = JSON.parse(s); self.postMessage({ type: 'progress', ...p }); });
   const ping = api.dispatch('ping', '{}');
   const info = JSON.parse(ping.get(0));
   ping.destroy();
-  // ezdxf (export DXF) se doinstaluje na pozadí
-  ezdxfReady = (async () => {
-    const micropip = pyodide.pyimport('micropip');
-    await micropip.install('ezdxf==1.4.5');
-    micropip.destroy();
+  T.info = now();
+  // ezdxf (export DXF) se doinstaluje na pozadí – jádro je použitelné hned
+  ezdxfReady = loadEzdxf(base).then(() => {
+    T.ezdxf = now();
+    self.postMessage({ type: 'timing', timing: { ...T } });
     return true;
-  })();
-  ezdxfReady.catch(() => {});
-  return info;
+  });
+  ezdxfReady.catch((e) => { T.ezdxf_error = String(e && e.message || e).slice(0, 300); self.postMessage({ type: 'timing', timing: { ...T } }); });
+  return { ...info, timing: { ...T } };
 }
 
 function wasmMb() {
