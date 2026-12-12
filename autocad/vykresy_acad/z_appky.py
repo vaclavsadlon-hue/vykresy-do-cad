@@ -72,8 +72,11 @@ def _dim_text(d):
     meas = d.get("measured")
     if not t:
         return None
+    if d.get("conflict") or d.get("used") is False:
+        return t                                           # rozpor kót: text z papíru, kóta je v KONTROLA (zápis 28)
     num = re.match(r"^\s*(\d+(?:[.,]\d+)?)", t)
-    if num and meas is not None and abs(float(num.group(1).replace(",", ".")) - meas) <= max(10.0, 0.005 * meas):
+    # geometrie sedí na kóty přesně (reconstruct.py, zápis 28) → „<>“ ukáže skutečný rozměr = zapsaná hodnota
+    if num and meas is not None and abs(float(num.group(1).replace(",", ".")) - meas) < 0.5:
         rest = t[num.end():]
         return ("<>" + rest) if rest.strip() else None      # „<>“ = změřená hodnota, zůstane asociativní
     return t                                               # na papíře je jiné číslo než v geometrii – ponechat text z papíru
@@ -124,12 +127,19 @@ def convert(m: dict) -> dict:
     walls = m.get("wall_items", [])
     zdi = []
     for w in walls:
-        t = float(w.get("thickness_given") or round(w["thickness"] / 5) * 5)
+        # tloušťka podle skutečných líců (vyrovnaných přesně na kóty), ne zaokrouhlená – jinak se líce posunou
+        # o půl rozdílu a kóty k lícům měří 1–3 mm vedle (zápis 28)
+        t = round(float(w["thickness"]), 3) if w.get("thickness") else float(w.get("thickness_given") or 300)
         mat = w.get("material", "unknown")
         zdi.append({"id": f"Z{w['id']}", "osa": [w["p1"], w["p2"]], "tloustka": t, "presah": [0, 0],
                     "material": mat, "nosna": mat != "partition" and t >= 250,
                     **({"nejiste": True, "poznamka": w.get("evidence", "")} if w.get("evidence") == "ai" else {})})
     otvory = []
+    dim_ends = ([], [])          # souřadnice konců kót podél x (vodorovné) a y (svislé)
+    for d in m.get("dims", []):
+        if d.get("type") == "linear" and d.get("angle") in (0, 90):
+            ax_ = 0 if d["angle"] == 0 else 1
+            dim_ends[ax_].extend([d["p1"][ax_], d["p2"][ax_]])
     for i, o in enumerate(m.get("openings", [])):
         w = _wall_of(o, walls)
         if not w:
@@ -140,7 +150,8 @@ def convert(m: dict) -> dict:
         sgn = 1 if (w["p2"][ax] - w["p1"][ax]) >= 0 else -1
         lo, hi = (x0, x1) if ax == 0 else (y0, y1)
         nom = o.get("width_mm")
-        if nom and abs((hi - lo) - nom) <= 10:      # jmenovitá šířka z popisu, otvor vystředit v obdélníku
+        kotovane = any(abs(v - lo) < 0.5 or abs(v - hi) < 0.5 for v in dim_ends[ax])
+        if nom and abs((hi - lo) - nom) <= 10 and not kotovane:      # jmenovitá šířka z popisu, otvor vystředit v obdélníku
             c = (lo + hi) / 2
             lo, hi = c - nom / 2, c + nom / 2
         od = (lo - p1[ax]) if sgn > 0 else (p1[ax] - hi)
@@ -163,10 +174,10 @@ def convert(m: dict) -> dict:
     for t in m.get("texts", []):
         texty.append({"text": t["text"], "p": t["p"], "vyska": t.get("h", 2.5 * S) / S, "rot": t.get("rot", 0)})
     for k in m.get("marks", []):
+        fr = {"circle": "kruh", "rectangle": "obdelnik", "hexagon": "obdelnik", "triangle": "obdelnik", "other": "obdelnik"}.get(k.get("frame"))
         texty.append({"text": k["text"], "p": k["p"], "vyska": k.get("h", 2.5 * S) / S, "vrstva": "OZNACENI",
-                      **({"ramecek": "kruh"} if k.get("frame") == "circle" else {})})
-    for lv in m.get("levels", []):
-        texty.append({"text": lv["text"], "p": lv["p"], "vyska": 2.5, "vrstva": "KOTY_VYSKOVE"})
+                      **({"ramecek": fr} if fr else {}), **({"odkaz": list(k["leader"])} if k.get("leader") else {})})
+    vyskove = [{"text": lv["text"], "p": lv["p"]} for lv in m.get("levels", [])]
     cary = [{"druh": LINE_KIND.get(l.get("kind"), "ostatni"), "body": [l["p1"], l["p2"]]} for l in m.get("lines", [])]
     for s in m.get("symbols", []):
         x0, y0, x1, y1 = s["box"]
@@ -187,7 +198,7 @@ def convert(m: dict) -> dict:
             nejista.append({"p": list(p), "co": "", "poznamka": u.get("text", "")})
     model = {"format": "vykresy-acad", "verze": 1, "nazev": (m.get("drawing") or {}).get("title", ""),
              "druh": (m.get("drawing") or {}).get("type", ""), "meritko": S,
-             "zdi": zdi, "otvory": otvory, "koty": _chains(m, verts), "osy": osy, "texty": texty, "cary": cary,
+             "zdi": zdi, "otvory": otvory, "koty": _chains(m, verts), "osy": osy, "texty": texty, "vyskove": vyskove, "cary": cary,
              "srafy": srafy, "nejista": nejista,
              "razitko": {"vykres": (m.get("drawing") or {}).get("title", ""), "zdroj": "překresleno z ručního výkresu (appka)"}}
     # nejmenší formát listu, do kterého se výkres v měřítku vejde

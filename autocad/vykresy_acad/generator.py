@@ -12,9 +12,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lisp", "vk_knihovna.lsp")
+_PY = os.path.join(os.path.dirname(os.path.dirname(HERE)), "py")
+if _PY not in sys.path:
+    sys.path.insert(0, _PY)
+from vykresy import popisky  # noqa: E402  (rozmístění popisků bez kolizí – čistý Python, sdílené s dxfout.py)
 
 # ------------------------------------------------------------------ standardy výkresu (docs/pravidla-vykresu.md)
 # hladina: (barva ACI, typ čáry, tloušťka 1/100 mm, tisknout, popis)
@@ -190,7 +195,7 @@ def bbox(model):
     for o in model.get("osy", []):
         add(o["p1"])
         add(o["p2"])
-    for t in model.get("texty", []) + model.get("mistnosti", []):
+    for t in model.get("texty", []) + model.get("mistnosti", []) + model.get("vyskove", []):
         add(t["p"])
     for c in model.get("cary", []):
         for p in c["body"]:
@@ -242,6 +247,8 @@ class Generator:
         for t in self.m.get("texty", []):
             if t.get("vrstva") in LAYERS:
                 need.add(t["vrstva"])
+        if self.m.get("vyskove"):
+            need.add("KOTY_VYSKOVE")
         for sr in self.m.get("srafy", []):
             need |= {"HRANY_POHLED", "SRAFA_OSTATNI" if sr.get("vzor") and not sr.get("material") else MATERIALS[material(sr.get("material"))][0]}
         for name in LAYERS:
@@ -344,6 +351,153 @@ class Generator:
             p = _add(mid, _mul(n, side * off))
             self.emit(f"(vk:text {lstr(label)} {qpt(p)} {num(2.5 * S)} {num(_readable(d))} {lstr(lay)} 1)")
 
+    def opening_label_box(self, o):
+        """obdélník popisu otvoru (stejná poloha jako v opening) – překážka pro rozmístění popisků"""
+        S = self.S
+        w = self.walls.get(o.get("zed"))
+        label = o.get("popis") or ""
+        if not w or not label:
+            return None
+        p1, p2 = tuple(w["osa"][0]), tuple(w["osa"][1])
+        t = float(w["tloustka"])
+        d = _unit(_sub(p2, p1))
+        n = _left(d)
+        s = _add(p1, _mul(d, float(o["od"])))
+        e = _add(s, _mul(d, float(o["sirka"])))
+        mid = _mul(_add(s, e), 0.5)
+        ctr = _centroid(self.m)
+        out_side = 1.0 if (mid[0] - ctr[0]) * n[0] + (mid[1] - ctr[1]) * n[1] > 0 else -1.0
+        kind = o.get("druh", "okno")
+        if kind == "okno":
+            side = out_side if o.get("popis_strana") is None else (1.0 if o["popis_strana"] == "vlevo" else -1.0)
+        elif kind == "otvor":
+            side = -out_side
+        else:
+            side = -(1.0 if o.get("strana", "vlevo") == "vlevo" else -1.0)
+        p = _add(mid, _mul(n, side * (t / 2.0 + 2.2 * S)))
+        return popisky.text_box(p, label, 2.5 * S, _readable(d))
+
+    # -------------------------------------------------- rozmístění popisků bez kolizí (zápis 28)
+    def _dim_segments(self):
+        """(řetězec, úsek, text, střed úseku, délka, směr, kótovací čára, předchozí/další úsek existuje)"""
+        out = []
+        for ki, k in enumerate(self.m.get("koty", [])):
+            smer = k.get("smer", "h")
+            if smer not in ("h", "v") or len(k["body"]) < 2:
+                continue
+            ax = 0 if smer == "h" else 1
+            texty = k.get("texty") or []
+            body = k["body"]
+            for i in range(len(body) - 1):
+                a, b = float(body[i][ax]), float(body[i + 1][ax])
+                L = abs(b - a)
+                txt = texty[i] if i < len(texty) and texty[i] else "<>"
+                txt = txt.replace("<>", str(int(round(L))))
+                out.append((ki, i, txt, (a + b) / 2.0, L, smer, float(k["cara"]), i > 0, i < len(body) - 2, min(a, b), max(a, b)))
+        return out
+
+    def plan_labels(self):
+        S = self.S
+        R = popisky.Rozmisteni(S)
+        h = 2.5 * S
+        up = (1.0 + 1.25) * S                  # střed textu kóty nad kótovací čarou (DIMGAP + polovina výšky)
+        self.dim_text_pos = {}
+        self.text_pos = {}
+        self.level_pos = {}
+        # pevné překážky: texty dlouhých kót, bubliny os, místnosti, popisy otvorů, obyčejné texty
+        short = []
+        for ki, i, txt, mid, L, smer, cara, has_prev, has_next, lo, hi in self._dim_segments():
+            need = len(txt) * h * popisky.CHAR_W + 2.0 * S
+            if L >= need:
+                p = (mid, cara + up) if smer == "h" else (cara - up, mid)
+                R.prekazka(popisky.text_box(p, txt, h, 0 if smer == "h" else 90))
+            else:
+                short.append((ki, i, txt, mid, L, smer, cara, has_prev, has_next, lo, hi, need))
+        for o in self.m.get("osy", []):
+            p1, p2 = tuple(o["p1"]), tuple(o["p2"])
+            d = _unit(_sub(p2, p1))
+            for p, out in {"p1": [(p1, _mul(d, -1))], "p2": [(p2, d)], "obe": [(p1, _mul(d, -1)), (p2, d)], "zadna": []}[o.get("znacka", "p1")]:
+                c = _add(p, _mul(out, 4.0 * S))
+                R.prekazka((c[0] - 4 * S, c[1] - 4 * S, c[0] + 4 * S, c[1] + 4 * S))
+        for r in self.m.get("mistnosti", []):
+            x, y = r["p"]
+            w = max(len(str(r.get(k_, "") or "")) for k_ in ("cislo", "nazev", "podlaha")) * 3.5 * S * popisky.CHAR_W / 2 + S
+            R.prekazka((x - w, y - 8 * S, x + w, y + 8 * S))
+        for o in self.m.get("otvory", []):
+            R.prekazka(self.opening_label_box(o))
+        for t in self.m.get("texty", []):
+            if t.get("vrstva") not in ("OZNACENI", "KONTROLA", "KOTY_VYSKOVE"):
+                R.prekazka(popisky.text_box(t["p"], t["text"], float(t.get("vyska", 2.5)) * S, t.get("rot", 0)))
+        # pohyblivé: texty krátkých kót (u své kóty), značky prvků, výškové kóty (s odkazovou čarou)
+        for ki, i, txt, mid, L, smer, cara, has_prev, has_next, lo, hi, need in short:
+            off = need / 2.0 + 1.0 * S
+            rot = 0 if smer == "h" else 90
+            cands = []
+            for c, u in ((hi + off, up), (lo - off, up), (mid, -(1.0 + 2.5 + 0.5) * S), (mid, up)):
+                cands.append((c, u))
+            if has_next and not has_prev:
+                cands.insert(0, cands.pop(1))          # začátek řetězce: text před kótu
+            elif has_prev and has_next:
+                cands.insert(0, cands.pop(2))          # uprostřed řetězce: pod kótovací čáru
+            pos = [((c, cara + u) if smer == "h" else (cara - u, c)) for c, u in cands]
+            base = popisky.text_box(pos[0], txt, h, rot)
+            k_ = []
+            for p in pos:
+                k_.append((p[0] - pos[0][0], p[1] - pos[0][1]))
+            more = R.kandidati(max_paper=6.0, step_paper=0.75)[1:]
+            for p in pos:
+                k_ += [(p[0] - pos[0][0] + dx, p[1] - pos[0][1] + dy) for dx, dy in more if abs(dx) + abs(dy) <= 3.0 * S]
+            dx, dy = R.umisti(base, k_, name=f"kóta {txt}")
+            self.dim_text_pos[(ki, i)] = (pos[0][0] + dx, pos[0][1] + dy)
+        for ti, t in enumerate(self.m.get("texty", [])):
+            if t.get("vrstva") != "OZNACENI":
+                continue
+            hh = float(t.get("vyska", 2.5)) * S
+            box = self.mark_box(t["p"], t["text"], hh, t.get("ramecek"))
+            dx, dy = R.umisti(box, name=t["text"])
+            p = (t["p"][0] + dx, t["p"][1] + dy)
+            nb = popisky.shift(box, dx, dy)
+            leaders = []
+            if t.get("odkaz"):
+                q = popisky.nearest_on_box(nb, tuple(t["odkaz"]))
+                leaders.append((q, tuple(t["odkaz"])))
+            elif (dx, dy) != (0.0, 0.0):
+                ld = R.odkaz(tuple(t["p"]), nb)
+                if ld:
+                    leaders.append(ld)
+            self.text_pos[ti] = (p, leaders)
+        for li, lv in enumerate(self.m.get("vyskove", [])):
+            x, y = lv["p"]
+            box = (x - 1.4 * S, y, x + 11 * S, y + 5.7 * S)
+            dx, dy = R.umisti(box, name=lv["text"])
+            p = (x + dx, y + dy)
+            self.level_pos[li] = (p, ((x, y), p) if (dx, dy) != (0.0, 0.0) else None)
+        self.rozmisteni = R
+        return R
+
+    def mark_box(self, p, text, h, frame):
+        S = self.S
+        x, y = p
+        if frame == "kruh":
+            r = h * (0.55 + 0.32 * len(str(text)))
+            return (x - r, y - r, x + r, y + r)
+        tw = max(1, len(str(text))) * h * popisky.CHAR_W
+        hw, hh = tw / 2 + 1.0 * S, h / 2 + 1.0 * S
+        return (x - hw, y - hh, x + hw, y + hh)
+
+    def levels(self):
+        """výškové kóty: trojúhelník s hrotem v bodě, vodorovná čárka a text nad ní (jako blok VYSKOVA_KOTA v DXF)"""
+        S = self.S
+        for li, lv in enumerate(self.m.get("vyskove", [])):
+            p, ld = self.level_pos.get(li, (tuple(lv["p"]), None))
+            x, y = p
+            hw, hh = 1.4 * S, 2.4 * S
+            self.emit(f"(vk:cara \"KOTY_VYSKOVE\" {pts([(x - hw, y + hh), (x, y), (x + hw, y + hh)])} T)")
+            self.emit(f"(vk:cara \"KOTY_VYSKOVE\" {pts([(x + hw, y + hh), (x + 11 * S, y + hh)])} nil)")
+            self.emit(f"(vk:text {lstr(lv['text'])} {qpt((x + 5.5 * S, y + hh + 0.8 * S + 1.25 * S))} {num(2.5 * S)} 0 \"KOTY_VYSKOVE\" 1)")
+            if ld:
+                self.emit(f"(vk:cara \"KOTY_VYSKOVE\" {pts(list(ld))} nil)")
+
     def dims(self):
         n = 0
         # uchopení (osnap) hledá v aktuálním pohledu: nejdřív zobrazit celou kresbu
@@ -354,8 +508,14 @@ class Generator:
             if len(body) < 2:
                 continue
             texty = k.get("texty") or []
+            ki = self.m["koty"].index(k)
+            polohy = [getattr(self, "dim_text_pos", {}).get((ki, i)) for i in range(len(body) - 1)]
+            if any(polohy):
+                self.emit("(setq vk:*poloha-textu* (list " + " ".join(qpt(p) if p else "nil" for p in polohy) + "))")
             self.emit(f"(vk:kota-retez {pts(body)} {lstr(smer)} {num(k['cara'])} (list {' '.join(lstr(x or '') for x in texty)})"
                       f" {'T' if k.get('hledat') else 'nil'})")
+            if any(polohy):
+                self.emit("(setq vk:*poloha-textu* nil)")
             n += len(body) - 1
             if k.get("nejiste"):
                 self.unsure(tuple(body[0]), "kóta", k.get("poznamka", ""))
@@ -382,13 +542,19 @@ class Generator:
 
     def texts_lines(self):
         S = self.S
-        for t in self.m.get("texty", []):
+        for ti, t in enumerate(self.m.get("texty", [])):
             lay = t.get("vrstva") if t.get("vrstva") in LAYERS else "TEXT"
             h = float(t.get('vyska', 2.5)) * S
-            self.emit(f"(vk:text {lstr(t['text'])} {qpt(t['p'])} {num(h)} {num(t.get('rot', 0))} {lstr(lay)} 1)")
+            p, leaders = getattr(self, "text_pos", {}).get(ti, (tuple(t["p"]), []))
+            self.emit(f"(vk:text {lstr(t['text'])} {qpt(p)} {num(h)} {num(t.get('rot', 0))} {lstr(lay)} 1)")
             if t.get("ramecek") == "kruh":
                 r = h * (0.55 + 0.32 * len(str(t["text"])))
-                self.emit(f"(entmakex (list '(0 . \"CIRCLE\") (cons 8 {lstr(lay)}) (cons 10 '({num(t['p'][0])} {num(t['p'][1])} 0.0)) (cons 40 {num(r)})))")
+                self.emit(f"(entmakex (list '(0 . \"CIRCLE\") (cons 8 {lstr(lay)}) (cons 10 '({num(p[0])} {num(p[1])} 0.0)) (cons 40 {num(r)})))")
+            elif t.get("ramecek") == "obdelnik":
+                x0, y0, x1, y1 = self.mark_box(p, t["text"], h, "obdelnik")
+                self.emit(f"(vk:cara {lstr(lay)} {pts([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])} T)")
+            for a, b in leaders:
+                self.emit(f"(vk:cara {lstr(lay)} {pts([a, b])} nil)")
         for c in self.m.get("cary", []):
             lay = LINE_LAYER.get(c.get("druh", "ostatni"), "HRANY_POHLED")
             self.emit(f"(vk:cara {lstr(lay)} {pts(c['body'])} {'T' if c.get('uzavrena') else 'nil'})")
@@ -442,10 +608,12 @@ class Generator:
         self.emit(f"(vk:razitko {lstr(name)} {sw} {sh} (list {' '.join('(list %s %s)' % (lstr(a), lstr(b)) for a, b in pole)}))")
 
     def build(self, out_dwg: str | None) -> str:
+        self.plan_labels()
         self.setup()
         self.walls_and_openings()
         self.axes()
         self.texts_lines()
+        self.levels()
         self.dims()            # až po kresbě: kóty se navazují na její vrcholy
         self.rooms()
         self.layout()
