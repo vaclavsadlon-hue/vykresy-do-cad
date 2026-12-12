@@ -1,0 +1,109 @@
+name: Testy
+
+# Bez tajemství, bez skutečných výkresů a bez placených API – všechna data se generují (tests/make_*.py).
+# tests/test_real.py (skutečná fotka z testovaci-vykresy/, mimo git) se tu schválně nespouští.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  jadro:
+    name: Python jádro
+    # Windows: generátor výkresu používá písma z Windows (Segoe Print) a na nich jsou naladěné limity testů.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Testovací data
+        run: |
+          python tests/make_synthetic.py
+          python tests/make_scan_data.py
+      # další kroky běží i po selhání předchozího testu, ať je vidět všechno najednou
+      - name: run_all (sken, rekonstrukce, DXF)
+        run: python tests/run_all.py
+      - name: Export velkých výkresů
+        if: ${{ !cancelled() }}
+        run: python tests/test_export_velke.py
+      - name: Prázdné výřezy
+        if: ${{ !cancelled() }}
+        run: python tests/test_tile_content.py
+      - name: Kontroly věrohodnosti
+        if: ${{ !cancelled() }}
+        run: python tests/test_vecnost.py
+      - name: Kvalita skenu
+        if: ${{ !cancelled() }}
+        run: python tests/test_sken_kvalita.py
+      - name: Rozpoznání čar (jen obrázek ke kontrole)
+        if: ${{ !cancelled() }}
+        run: python tests/test_linework.py
+      - name: PNG a DXF
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jadro-png-dxf
+          # velké skeny (400/600 DPI) se neukládají
+          path: |
+            tests/data/vykres_300dpi.png
+            tests/data/foto.jpg
+            tests/data/out/*.png
+            tests/data/out/*.jpg
+            tests/data/out/*.dxf
+            tests/data/out/*.json
+            !tests/data/out/real_vice_fotek_400.png
+            !tests/data/out/real_vice_fotek_600.png
+          if-no-files-found: warn
+          retention-days: 7
+
+  appka:
+    name: Appka v headless prohlížeči
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt playwright==1.55.0
+      - name: Cache Pyodide a knihoven z CDN
+        uses: actions/cache@v4
+        with:
+          path: tests/data/cdn-cache
+          key: cdn-${{ hashFiles('js/worker.js', 'js/img.js', 'index.html') }}
+          restore-keys: cdn-
+      - name: Cache prohlížeče
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\ms-playwright
+          key: playwright-1.55.0-${{ runner.os }}
+      - run: python -m playwright install chromium
+      - name: Testovací fotka
+        run: python tests/make_synthetic.py
+      - name: Testy appky
+        run: python nastroje/ci_appka.py
+      - name: Výsledky, konzole a snímky
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: appka-vysledky
+          path: tests/data/out/appka/
+          if-no-files-found: warn
+          retention-days: 7

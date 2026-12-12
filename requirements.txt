@@ -1,0 +1,13 @@
+# Testy jádra na PC a v CI (Python 3.12). V telefonu knihovny dodává Pyodide, tento soubor se tam nepoužívá.
+# Verze držet shodné s Pyodide 0.28.3 (viz CLAUDE.md):
+opencv-python-headless==4.11.0.86
+numpy==2.2.5
+ezdxf==1.4.5
+
+# Jen pro testy: generátor syntetického výkresu a vykreslení DXF do PNG
+pillow==13.0.0
+matplotlib==3.11.2
+
+# Testy appky v prohlížeči (nastroje/ci_appka.py) potřebují navíc Playwright:
+#   pip install playwright==1.55.0
+#   python -m playwright install chromium
