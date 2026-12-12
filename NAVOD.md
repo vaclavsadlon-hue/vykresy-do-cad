@@ -1,132 +1,299 @@
 # Výkresy do CAD – návod
 
-Aplikace v telefonu (iPhone i Android) a na počítači, která ze starého ručně kresleného stavebního výkresu
-udělá výkres pro AutoCAD (DXF) – se zdmi a šrafami, okny, dveřmi, kótami, texty, místnostmi a razítkem.
-Skener není potřeba, stačí fotoaparát telefonu.
+Appka v telefonu udělá ze starého ručně kresleného stavebního výkresu **čistý výkres pro AutoCAD**: zdi se šrafami,
+okna, dveře, kóty, osy a texty. Skener nepotřebujete, stačí fotoaparát.
 
-## Jak to funguje
+Adresa appky: **https://vaclavsadlon-hue.github.io/vykresy-do-cad/**
 
-| Krok | Co se děje | Kdo |
+## Postup v kostce
+
+| Krok | Co uděláte | Kde v appce |
 |---|---|---|
-| 1. Sken | fotka listu nebo „průjezd“ telefonem nad výkresem → srovnaný sken v přesném měřítku papíru | telefon (počítačové vidění) |
-| 2. Čtení | Claude přečte zdi a materiál podle šrafy, okna a dveře (pant, směr otevírání), kóty (cm, horní index), texty, místnosti, razítko, měřítko a nahlásí nečitelná místa | **Claude AI** |
-| 3. Rekonstrukce | zdi a otvory se přichytí na čáry ve skenu, rozměry se dopočítají z kót, ověří se plochy místností | telefon |
-| 4. Kontrola | seznam upozornění (klepnutí = přiblížení na místo), oprava textů a kót, přepočítání | **člověk** |
-| 5. Export | DXF (AutoCAD 2013+), vyčištěný sken (PNG/JPEG), protokol, volitelně ZIP – sdílení e-mailem, na Disk, WhatsApp…, u velkých odkaz ke stažení | telefon |
+| 1 | Přihlásíte se | úvodní obrazovka |
+| 2 | Vyfotíte výkres | **Projekty** |
+| 3 | Necháte ho přečíst (to dělá Claude, umělá inteligence) | **Kontrola → Přečíst výkres** |
+| 4 | Projdete místa, která nejdou určit jistě | **Kontrola → K potvrzení** |
+| 5 | Pošlete si výkres do počítače | **Export → Sdílet / odeslat** |
+| 6 | Otevřete ho v AutoCADu | počítač |
 
-Výpočty běží přímo v telefonu (Python v prohlížeči – Pyodide). Na internet jde jen obrázek výkresu
-do Anthropic (Claude). Projekty se ukládají v telefonu.
+Dole v appce jsou čtyři záložky: **Projekty**, **Kontrola**, **Export**, **Nastavení**.
 
-## Instalace do telefonu
+---
 
-Aplikace je webová (PWA) – **neinstaluje se z App Store / Google Play**, ale musí běžet na adrese **https://**
-(kvůli kameře). Jednorázově ji nahrajte na bezplatný hosting, např.:
+## 1. Než začnete (jednou)
 
-- **GitHub Pages** – nahrát celou složku do repozitáře → Settings → Pages, nebo
-- **Netlify Drop** (app.netlify.com/drop) – přetáhnout složku myší.
+### Appka na ploše telefonu
+Z obchodu se neinstaluje. Otevřete adresu výše a:
+- **iPhone (Safari):** Sdílet → **Přidat na plochu**.
+- **Android (Chrome):** menu ⋮ → **Přidat na plochu** nebo **Nainstalovat aplikaci**.
 
-Nahrávat stačí: `index.html`, `manifest.webmanifest`, `sw.js`, složky `css/`, `js/`, `py/`, `ikony/`
-(a `nastroje/test_ai_300dpi.json` pro testovací režim). Složka `tests/` není potřeba.
+Při prvním spuštění se asi minutu stahuje výpočetní část appky (zhruba 30 MB). Nahoře je „jádro: načítám…“, potom
+„jádro připraveno“. K prvnímu spuštění je potřeba internet.
 
-Pak v telefonu otevřete adresu a:
-- **iPhone (Safari):** tlačítko Sdílet → **Přidat na plochu**.
-- **Android (Chrome):** menu ⋮ → **Přidat na plochu / Nainstalovat aplikaci**.
+### Přihlášení
+Appka je jen pro přihlášené a používá **jeden společný účet**. Jméno a heslo vám dá majitel appky.
+Zadejte je do polí **Jméno** a **Heslo** a klepněte na **Přihlásit**.
 
-**První spuštění** stáhne výpočetní jádro (~30 MB, chvíli trvá – nahoře „jádro: načítám“).
-Potom aplikace startuje rychle a skenovat a exportovat jde i bez internetu (čtení Claudem internet potřebuje).
+Co je dobré vědět:
+- Všechny skeny, čtení, opravy i exporty se ukládají do účtu. Projekt tak otevřete i v jiném telefonu.
+- Protože je účet společný, **každý přihlášený vidí všechny projekty**.
+- Bez internetu appka funguje dál (kromě čtení výkresu) a změny pošle do účtu, až se připojíte.
+- Když přihlášení vyprší, appka se zamkne. Přihlaste se znovu, rozpracovaná práce zůstane.
+- Klepnutím na obláček nahoře nebo tlačítkem **Účet** otevřete účet: **Synchronizovat teď**, **Historie operací**, **Odhlásit**.
 
-### API klíč (jednorázově)
+### Nemáte jméno a heslo? Požádejte o přístup
+1. Na přihlašovací obrazovce klepněte na **Požádat o přístup**.
+2. Vyplňte **jméno a příjmení** a **kontakt** (e-mail nebo telefon). Přihlašovací jméno a důvod jsou nepovinné.
+3. Klepněte na **Odeslat žádost**.
 
-1. Na <https://console.anthropic.com> → *API Keys* → *Create Key*. Účet musí mít kredit.
-2. V aplikaci **Nastavení → API klíč** vložte klíč (`sk-ant-…`) a dejte **Ověřit klíč**.
-   Klíč zůstává jen v tom telefonu.
+Žádost se uloží. E-mailové upozornění majiteli ale zatím nemusí fungovat, proto mu o žádosti **dejte vědět i sami**.
+Majitel vám přihlašovací údaje předá. Z jednoho kontaktu jde poslat jen jedna žádost za den.
 
-Cena: jeden list A3 = přehled + ~6 výřezů = 7 požadavků; s Claude Opus 5.5 odhadem desítky Kč za list
-(levnější je Sonnet 5.5 v Nastavení). Skutečnou spotřebu tokenů ukáže Kontrola po přečtení.
+### Klíč pro čtení výkresů
+Čtení výkresu se platí. Aby fungovalo, je potřeba jednou v každém telefonu zadat klíč:
+1. Na <https://console.anthropic.com> → *API Keys* → *Create Key*. Účet musí mít předplacený kredit.
+2. V appce **Nastavení → API klíč Anthropic** klíč vložte a klepněte na **Ověřit klíč**.
 
-## Skenování
+Klíč je jako heslo k placené službě: nikomu ho neposílejte. Zůstává jen v tom telefonu.
 
-**Vyfotit list** (rychlé, A4/A3): otevře nativní fotoaparát → vyfoťte celý list shora, ať jsou vidět všechny
-4 rohy, papír co nejvíc přes celý záběr, bez stínu telefonu. Aplikace najde rohy, vy je případně dotáhnete prstem
-(pod prstem je lupa), zvolíte velikost papíru a **Srovnat**.
+---
 
-**Průjezd zblízka** (nejostřejší, pro A3 a větší, drobné kóty):
-1. Vyfoťte **celý list** (tlačítko spouště) a potvrďte rohy.
-2. Přibližte telefon na zhruba čtvrtinu listu a **pomalu** přejíždějte po kresbě řádek po řádku.
-   Velký nápis radí: **Dobře** (zeleně) / **Trochu pomaleji, Přibližte, Oddalte** (žlutě) / **Zpomalte!, Rozmazané** (červeně).
-   Telefon držte rovnoběžně s výkresem (při náklonu se ukáže varování). Ostré snímky se ukládají samy (bliknutí).
-3. Minimapa vpravo dole ukazuje list: oranžová = kresba ještě nenasnímaná zblízka, zelená = hotovo.
-4. **Hotovo – složit** → snímky se složí do jednoho skenu 300 DPI.
+## 2. Jak získat co nejlepší sken
 
-Tipy: rovnoměrné denní světlo, list vyrovnat (zatížit rohy), u tmavé místnosti 🔦 Světlo (Android).
+Na kvalitě skenu záleží nejvíc. Co appka nevidí, to nepřečte.
 
-**Z galerie / PDF / zálohy:** fotka nebo hotový sken (u skenu tlačítko *Už je srovnaný*), PDF (první strana),
-nebo záloha projektu z jiného zařízení.
+**Nejlepší vůbec:** velký skener (A3 skener nebo copycentrum), 300 DPI, uložit jako PDF nebo obrázek a nahrát přes
+**Z galerie / PDF / zálohy**.
 
-## Čtení výkresu a když se něco pokazí
+**Když fotíte telefonem:**
+- hlavní foťák, **ne širokoúhlý (0,5×)**,
+- **celý list v záběru** se všemi čtyřmi rohy a kouskem stolu kolem,
+- telefon rovně nad středem listu (pomůže stoh knih nebo stativ),
+- rovnoměrné denní světlo, **bez blesku a bez svítilny** (tužka se v odlesku ztrácí) a bez stínu telefonu,
+- list vyrovnat a zatížit v rozích.
 
-- **🔍 Přečíst výkres** pošle list Claudovi po částech (A3 výchozí „důkladné“ = 25 částí). Nechte appku otevřenou
-  se zapnutou obrazovkou. **Každá hotová část se hned uloží do telefonu.**
-- Když se čtení přeruší (chyba, zhasnutí obrazovky, zavření appky), tlačítko ukáže **⏯ Dokončit čtení (zbývá N)** –
-  pošlou se jen chybějící části, hotové se znovu neplatí. Při limitu API (429) appka sama počká a zpomalí.
-- Když spadne až výpočet modelu, přečtená data zůstanou – stačí **↻ Přepočítat**. Po pádu kvůli paměti
-  (starší iPhone) se příště počítá v úsporném režimu bez vektorizace celé kresby (vypnout jde i v Nastavení).
-- Chybové hlášky nezmizí samy. **Nastavení → Protokol chyb → 📤 Poslat / kopírovat** pošle záznam chyb
-  (čas, krok, zpráva, HTTP status, request id) e-mailem nebo zprávou – API klíč v něm není.
+### Čtyři způsoby (obrazovka Projekty)
 
-## Kontrola a oprava
-
-V záložce **Kontrola** je sken s vrstvami (zdi červeně, okna modře, dveře oranžově s pantem, kóty zeleně,
-nejisté věci růžově, nečitelná místa vyšrafovaná). Prsty posun a zoom, *Vrstvy* zapínají/vypínají.
-
-- **Upozornění** – co je potřeba zkontrolovat: rozpory v kótách, nečitelná místa, nezařazené čáry, nesedící plochy.
-  Klepnutí přiblíží místo na výkrese.
-- **Kóty** – nejisté nahoře. Opravte text (např. `31⁵` nebo `315`), hodnota v mm se dopočítá sama, nebo ji zadejte.
-- **Texty**, **Místnosti** – oprava přepisu, čísel, ploch.
-- Po opravách **↻ Přepočítat**.
-
-## Export do AutoCADu
-
-**Export → Sdílet** pošle 3 soubory: `název.dxf`, `název_sken.png` (nebo `.jpg`), `název_protokol.txt` – nebo jeden `název.zip`.
-(Na Androidu Chrome neumí sdílet .dxf ani .zip – ty se uloží do *Stažených souborů*, zbytek se sdílí.)
-
-**Velké výkresy a e-mail.** Nad tlačítkem Sdílet je vidět, jak velká bude příloha a jestli ji schránka přijme
-(zelená = projde všude, i do firemní pošty; oranžová = Gmail, Seznam, Outlook, iCloud ano, firemní pošta možná ne;
-červená = na jeden e-mail moc). Volby:
-- **Obrázek skenu:** *Automaticky* (doporučeno) vybere nejlepší kvalitu, která se vejde do 7 MB. *PNG* = nejlepší kvalita,
-  *JPEG* = asi 4× menší, *JPEG 200 DPI* = nejmenší, *Bez obrázku* = jen DXF a protokol.
-- **Balení:** *ZIP* zmenší DXF asi 5× a drží DXF a sken pohromadě (rozbalte vše do jedné složky).
-- Když je export pořád moc velký, odešle se **po částech** (každé klepnutí na Sdílet = další e-mail),
-  nebo s účtem **Poslat odkazem ke stažení** – ZIP se nahraje do vašeho soukromého úložiště a do e-mailu
-  se vloží odkaz, který platí 7 dní.
-
-V AutoCADu: obrázek skenu dejte **do stejné složky** jako DXF. Výkres je v mm v měřítku 1:1, kóty a texty jsou nastavené
-pro tisk v měřítku výkresu. Hladiny:
-
-| Hladina | Obsah |
+| Tlačítko | Kdy ho použít |
 |---|---|
-| ZDIVO, ZDIVO_SRAFA | obrysy zdí a šrafy podle materiálu |
-| OKNA, DVERE | okna, dveře s obloukem otevírání |
-| KOTY | skutečné kóty (DIMENSION) |
-| TEXT, MISTNOSTI, RAZITKO | texty, popisy místností s plochou, razítko |
-| SCHODY, SYMBOLY, OSY, SKRYTE, CARY_OSTATNI | ostatní kresba |
-| **KONTROLA** | značky míst ke kontrole (vypněte po kontrole) |
-| PODKLAD_NEZARAZENO, PODKLAD_CARY | čáry ze skenu, které nic nevysvětlilo / všechny (vypnuté) |
-| SKEN | sken jako podklad |
+| **Vyfotit list** | rychlé, jedna fotka; malé a čitelné výkresy (A4, A3) |
+| **Detailní sken z více fotek** | **nejpřesnější**; A3 a větší, drobné kóty |
+| **Průjezd zblízka** | přehled a pak pomalé přejetí telefonem nad listem |
+| **Z galerie / PDF / zálohy** | hotová fotka nebo sken, PDF (jen **první strana**), záloha projektu |
 
-## Na počítači
+**Po vyfocení** appka ukáže **Rohy listu**:
+- Nahoře vidíte hodnocení fotky (zelené, oranžové nebo červené). Když je rozmazaná nebo málo ostrá, klepněte na
+  **Vyfotit znovu**. Vyplatí se to.
+- Zkontrolujte kolečka v rozích a případně je prstem posuňte (pod prstem je lupa).
+- Vyberte **Papír** (A4, A3, A2, A1) a klepněte na **Srovnat**.
+- U hotového skenu z počítačového skeneru klepněte místo toho na **Už je srovnaný**.
 
-Dvakrát klikněte na **`Spustit aplikaci.bat`** (běží na http://localhost:8765, okno nechte otevřené).
-Kamera na počítači není potřeba – použijte *Z galerie / PDF*.
+**Detailní sken z více fotek:** **Vyfotit celý list**, potom podle schématu vyfoťte zblízka jednotlivé části
+(část vyberete klepnutím na schéma, jde ji i **Přeskočit** a vyfotit znovu). U rozlišení nechte 400 DPI a klepněte na
+**Složit sken**.
 
-## Pro vývoj / testy
+**Průjezd zblízka:** vyfoťte celý list (lépe tlačítkem **Fotoaparát**) a potvrďte rohy. Pak telefon přibližte
+zhruba na čtvrtinu listu a **pomalu** přejíždějte po kresbě řádek po řádku. Velký nápis radí, co dělat
+(zrychlit, zpomalit, přiblížit). Malá mapka ukazuje, co ještě chybí. Nakonec **Hotovo – složit**.
 
-- `Nastavení → Testovací režim` použije místo Claude uložený vzorový výstup (`nastroje/test_ai_300dpi.json`,
-  vyrobí `python nastroje/vyrob_test_ai.py` z `tests/fake_ai.py`).
-- `Nastavení → Simulace průjezdu` přehraje snímky z `tests/data/sweep/`, `Testovací fotka` načte `tests/data/foto.jpg`.
-- Jádro: `py/vykresy/` (scan, linework, reconstruct, dxfout); rozhraní pro appku `py/vykresy/api.py`.
-  Při změně `.py` zvyšte `PY_VERSION` v `js/worker.js` a `VERSION` v `sw.js`.
-- Ikony: `python nastroje/vyrob_ikony.py`.
-- Testy čtení bez API v prohlížeči: `nastroje/test_cteni.html` (slučování výřezů), `nastroje/test_odolnost.html`
-  (429/529, výpadky, neplatný JSON, přerušení a navázání), `nastroje/test_tok.js` (celý tok se skutečným Pyodide –
-  spustit v otevřené appce, viz hlavička souboru).
+---
+
+## 3. Čtení výkresu
+
+Otevře se záložka **Kontrola**. Zkontrolujte název projektu a klepněte na **Přečíst výkres**.
+
+Appka nejdřív ukáže **odhad ceny a času** a zeptá se, jestli spustit. List A3 vychází podle odhadu zhruba na 5 dolarů
+(asi 120 Kč) a 15–30 minut. Skutečnou spotřebu uvidíte po přečtení. (Na skutečných výkresech tyto hodnoty ještě
+nikdo neověřil.)
+
+- Nechte appku otevřenou a nezhasínejte obrazovku.
+- Každá přečtená část se **hned ukládá**. Když se čtení přeruší, klepněte na **Dokončit čtení** a zaplatí se jen to,
+  co chybí. Znovu se neplatí nic, co už je přečtené.
+- Pokud nespěcháte, v **Nastavení → Odeslání** zvolte **dávka**: je o polovinu levnější, výsledek bývá do hodiny,
+  nejpozději do 24 hodin. Appku mezitím můžete zavřít a později dát **Dokončit čtení**.
+- Když čtení doběhlo, ale výpočet výkresu spadl, klepněte na **Přepočítat** (zdarma).
+
+### Dvojité čtení (u důležitých výkresů)
+Claude se může splést a nemusí to na sobě poznat. V záložce **Verze** proto najdete:
+- **Dočíst nejistá místa** – přečte znovu jen nejasná místa. Levné (zhruba desetina až pětina ceny čtení).
+- **Přečíst podruhé a sloučit** – druhé nezávislé čtení celého listu (stojí přibližně tolik co první) a obě se
+  spojí. Kde se liší, appka to označí k ověření.
+
+Doporučení: běžný výkres jedno čtení a **Dočíst nejistá místa**. Důležitý výkres **Přečíst podruhé a sloučit**
+a potom ještě **Dočíst nejistá místa**. Ani dvě čtení nenahradí vlastní kontrolu, hlavně u skvrn a špatně
+čitelných čísel.
+
+---
+
+## 4. Kontrola
+
+Nahoře je sken s barevnými značkami. Prsty ho posunujete a zvětšujete, **Celý list** ho vrátí.
+**Vrstvy** zapínají a vypínají, co je vidět (sken, čáry ze skenu, zdi, okna a dveře, kóty, texty, místnosti,
+nečitelná místa, upozornění).
+
+Pod obrázkem jsou záložky. Když se nevejdou, **posuňte řádek se záložkami prstem doleva** (vpravo je schovaná
+**Verze**).
+
+### K potvrzení – začněte tady
+Appka **nehádá**. Co nejde určit jistě, dá sem: nejasné měřítko, nečitelná nebo nejistá kóta, kóty, které spolu
+nesouhlasí (ukáže o kolik), zeď bez opory ve skenu, nezadaná tloušťka, nečitelná oblast, nejistý text, plocha
+místnosti, která nesedí.
+
+U každé položky:
+- klepnutím na text se obrázek přiblíží na to místo,
+- když je to v pořádku, klepněte na **Potvrdit**,
+- když je chyba, opravte ji v záložce **Kóty**, **Texty** nebo **Místnosti** a klepněte na **Přepočítat**.
+
+### Ostatní záložky
+- **Upozornění** – další věci ke zkontrolování. Klepnutí přiblíží místo.
+- **Kóty** – opravte číslo (například `315` nebo `31⁵`), hodnota v mm se dopočítá sama. Špatnou kótu jde smazat.
+- **Texty**, **Místnosti** – opravte přepis, čísla, názvy a plochy.
+
+Po opravách vždy klepněte na **Přepočítat**.
+
+Zdi, okna ani dveře zatím **nejde v telefonu posouvat ani přidávat**. To doděláte v AutoCADu.
+
+### Verze (historie)
+Každé čtení se uloží jako verze: kdy vzniklo, kolik stálo, co jste v ní opravili a co jste z ní vyexportovali.
+- **Použít** – vrátí starší verzi i s opravami. **Bez oprav** vrátí to, co přečetl Claude, bez vašich změn.
+- **Porovnat vybrané** (zaškrtněte dvě) – ukáže, co se změnilo.
+- **Sloučit vybrané** – spojí dvě a více verzí. Neplatí se.
+
+O nic nepřijdete: opravy zůstávají ve své verzi a vždy se k nim můžete vrátit. Do sloučené verze se ale ruční
+opravy nepřenášejí.
+
+---
+
+## 5. Co dostanete v AutoCADu
+
+**Čistý výkres.** Appka čáry ze skenu neobtahuje, ale kreslí výkres znovu podle toho, co přečetla:
+- zdi jako uzavřené obrysy se šrafou podle materiálu (nepřečtený materiál zůstane bez šrafy),
+- okna a dveře jako bloky (vyberou se celé),
+- skutečné kóty,
+- osy s bublinami, výškové kóty, texty,
+- připravené rozvržení pro tisk na list (například „A3 1-100“).
+
+Výkres je v milimetrech v měřítku 1:1.
+
+**Hladiny** (to, co chcete vidět, nechte zapnuté):
+
+| Hladina | Obsah | Tiskne se |
+|---|---|---|
+| ZDIVO_NOSNE, ZDIVO_PRICKY, SRAFA_… | zdi a jejich šrafy | ano |
+| OKNA, DVERE | okna a dveře | ano |
+| KOTY, KOTY_VYSKOVE | kóty | ano |
+| OSY, OSY_ZNACKY | osy a bubliny | ano |
+| TEXT a další | texty, popisy | ano |
+| KONTROLA | značky míst ke kontrole | **ne** (po kontrole vypněte) |
+| PODKLAD | čáry ze skenu, jen pro porovnání | **ne** (vypnutá) |
+| SKEN | obrázek původního výkresu | **ne** |
+
+---
+
+## 6. Export a odeslání do počítače
+
+Záložka **Export** (nadpis „Výstup pro AutoCAD“).
+
+Když ještě zůstávají nepotvrzená místa, export je zamčený. Vyberte **Projít na Kontrole**, nebo **Exportovat i tak**
+(výkres pak může mít chybu; zapíše se to do historie).
+
+Soubory se připraví samy. Potom klepněte na **Sdílet / odeslat** a vyberte e-mail, Disk, WhatsApp…
+
+**Co v balíčku je:**
+- `název.dxf` – výkres,
+- `název_sken.png` (nebo `.jpg`) – obrázek původního výkresu,
+- `název_sken_pripojit.scr` – krátký pomocník, který obrázek v AutoCADu položí přesně pod výkres,
+- `název_protokol.txt` – shrnutí a seznam míst ke kontrole.
+
+**Android:** telefon neumí sdílet soubory `.dxf`, `.zip` ani pomocníka. Uloží je do **Stažených souborů** a do e-mailu
+je přiložte odtud. Zbytek se sdílí rovnou.
+
+### Velké výkresy a e-mail
+Nad tlačítkem vidíte, jak velká příloha bude:
+- **zelená** – projde do každé schránky,
+- **oranžová** – Gmail, Seznam, Outlook a iCloud ano, firemní pošta možná ne,
+- **červená** – na jeden e-mail je to moc.
+
+Co s tím:
+- **Obrázek skenu:** nechte **Automaticky**. Menší je **JPEG**, nejmenší **JPEG 200 DPI**, případně **Bez obrázku**.
+- **Balení:** **Vše v jednom ZIP** výkres zmenší a drží soubory pohromadě.
+- Moc velký export se pošle **po částech** (každé klepnutí na Sdílet = další e-mail).
+- **Poslat odkazem ke stažení (platí 7 dní):** soubory se nahrají do účtu a místo přílohy pošlete odkaz
+  (**Sdílet odkaz** nebo **Kopírovat**). Hodí se hlavně na Androidu.
+
+Další tlačítka: **Stáhnout vše jako ZIP**, **Stáhnout DXF**, **Stáhnout vyčištěný sken**, **Stáhnout protokol (TXT)**.
+
+### Záloha projektu
+**Export → Záloha projektu (pro jiné zařízení)** stáhne jeden soubor `název_zaloha.json` se skenem i vším přečteným.
+Na jiném telefonu ho otevřete přes **Z galerie / PDF / zálohy**. Běžně ji nepotřebujete, protože projekty jsou
+v účtu. Hodí se jako pojistka. Do e-mailu bývá moc velká.
+
+### Výkres ještě není přečtený?
+V Exportu se nabízí **Jen podklad k překreslení**. Dostanete jen obrázek a čáry ze skenu s velkým nápisem
+„PODKLAD K PŘEKRESLENÍ“. **Není to hotový výkres** a rozměry v něm neplatí.
+
+---
+
+## 7. Otevření v AutoCADu
+
+1. Všechny soubory uložte **do jedné složky** (ZIP nejdřív rozbalte).
+2. Otevřete `název.dxf`.
+3. Přetáhněte `název_sken_pripojit.scr` myší do okna AutoCADu. Obrázek se připojí do hladiny SKEN přesně pod
+   výkres. (Tento krok zatím nebyl v AutoCADu vyzkoušený.)
+4. Když to nevyjde, připojte obrázek ručně příkazem **IMAGEATTACH** (připojit obrázek). Bod vložení a měřítko
+   jsou napsané v protokolu.
+5. Uložte jako DWG a pracujte dál.
+
+### Nativní DWG, které AutoCAD nakreslí sám
+Na počítači s AutoCADem jde výkres nechat nakreslit přímo AutoCADem, s kótami, které se při úpravě zdí samy
+přepočítají. Postup je v **[autocad/NAVOD_AUTOCAD.md](autocad/NAVOD_AUTOCAD.md)**.
+
+---
+
+## 8. Když něco nejde
+
+| Co se děje | Co udělat |
+|---|---|
+| „jádro: chyba“ nahoře | připojte se k internetu a appku znovu otevřete |
+| Čtení se přerušilo | **Dokončit čtení** (nezaplatíte nic dvakrát) |
+| Appka na starším telefonu spadla | zavřete ostatní aplikace a zkuste znovu |
+| Nová verze appky se neukazuje | **Nastavení → Aktualizovat aplikaci** |
+| Chcete nahlásit chybu | **Nastavení → Protokol chyb → Poslat / kopírovat** (klíč v něm není) |
+
+---
+
+## Slovníček
+
+| Slovo v appce | Co to znamená |
+|---|---|
+| projekt | jeden výkres se vším, co k němu patří |
+| sken, list | obrázek výkresu srovnaný do skutečné velikosti papíru |
+| přečíst výkres | Claude projde sken a zapíše, co na něm je |
+| přepočítat | appka znovu sestaví výkres po vašich opravách |
+| K potvrzení | místa, kde appka nechce hádat a potřebuje váš pohled |
+| verze | uložený stav jednoho čtení; jde se k němu vrátit |
+| sloučit | spojit více čtení do jednoho |
+| výřez | kousek listu, který se čte zvlášť zblízka |
+| tokeny | jednotky, podle kterých se čtení platí; čím víc, tím dražší |
+| API klíč | heslo, kterým se platí čtení |
+| dávka | levnější čtení, na které se chvíli čeká |
+| DPI | jemnost skenu; víc = ostřejší a větší soubor |
+| DXF, DWG | výkresové soubory pro AutoCAD (DWG je jeho vlastní) |
+| ZIP | více souborů zabalených do jednoho |
+| hladina | vrstva výkresu, kterou jde v AutoCADu vypnout |
+| šrafa | čárkování plochy podle materiálu |
+| kóta | zapsaný rozměr |
+| protokol | textový soupis, co appka udělala a co zkontrolovat |
+| podklad | obrázek nebo čáry pro obkreslení, ne hotový výkres |
+
+---
+
+## Pro správce a vývoj
+
+- Appka je webová a běží na adrese výše (GitHub Pages, nahraní změn ji aktualizuje).
+- Na počítači: dvakrát klikněte na **`Spustit aplikaci.bat`** (běží na http://localhost:8765, okno nechte otevřené).
+  Kameru nepotřebujete, použijte **Z galerie / PDF / zálohy**.
+- Účty a žádosti o přístup: viz `docs/vyvoj/2026-12-09_18_jeden-ucet.md`.
+- **Nastavení → Testování** (bez placení a bez kamery) slouží k vývoji; běžný uživatel ho nepotřebuje.
+- Jádro je v `py/vykresy/`. Při změně `.py` zvyšte `PY_VERSION` v `js/worker.js` a `VERSION` v `sw.js`.
+- Testy: `tests/run_all.py`; testy appky bez placeného čtení jsou v `nastroje/`.
