@@ -54,6 +54,9 @@ jobs:
       - name: MCP server pro AutoCAD (protokol, bezpečnost, úpravy modelu – bez AutoCADu)
         if: ${{ !cancelled() }}
         run: python tests/test_autocad_mcp.py
+      - name: Výstup podle přečtených faktů (kóta okna, zárubně, styl příček, popis + README)
+        if: ${{ !cancelled() }}
+        run: python tests/test_vystup_fakta.py
       - name: Rozpoznání čar (jen obrázek ke kontrole)
         if: ${{ !cancelled() }}
         run: python tests/test_linework.py

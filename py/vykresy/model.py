@@ -15,7 +15,7 @@ FORMAT = "vykresy-model"
 VERSION = 1
 
 # klíče modelu v pořadí, v jakém se zapisují (ostatní se zahodí)
-KEYS = ("drawing", "title_block", "scale_den", "scale_real", "scale_given", "sheet",
+KEYS = ("popis", "drawing", "title_block", "scale_den", "scale_real", "scale_given", "sheet",
         "axes", "walls", "wall_items", "diag_walls", "outlines", "openings", "dims", "levels",
         "texts", "marks", "notes", "rooms", "hatches", "insulation", "lines", "symbols", "stairs",
         "unreadable", "uncertain", "warnings",
@@ -80,3 +80,65 @@ def from_dict(d: dict) -> dict:
 
 def loads(text: str) -> dict:
     return from_dict(json.loads(text))
+
+
+# ------------------------------------------------------------------ informace o výkresu (blok „popis“, zápis 39)
+# co čtení v appce zatím nezachytí – agent na PC to nemá dokreslovat podle zvyklostí, jen podle podkladu (sken)
+NECTENO = ["rám okna v půdorysu", "zárubně (jen odvozené z popisu dveří a otvoru)", "práh a symbol N",
+           "dělená značka dveří (D1/P)", "překlady (čáry, uložení)", "tvar výškové kóty (šipka, rámeček)",
+           "obklad", "druh šrafy zdi na papíře"]
+
+
+def popis(model: dict, zdroj: dict | None = None, styl: dict | None = None) -> dict:
+    """Blok `popis`: odkud výkres je, styl výstupu, co se nečetlo, nejistá místa a výsledky kontrol.
+    Nese ho model (strojově čitelné, jde s DWG); `<nazev>_README.md` je jen výpis z něj (readme())."""
+    st = model.get("stats") or {}
+    a = model.get("px_affine")
+    nejista = []
+    for u in model.get("uncertain") or []:
+        p = None
+        if a and u.get("x") is not None and u.get("y") is not None:
+            p = [round(a["x0"] + a["kx"] * u["x"], 1), round(a["y0"] + a["ky"] * u["y"], 1)]
+        nejista.append({"co": u.get("kind", ""), "duvod": u.get("text", ""), "p": p, "potvrzeno": bool(u.get("confirmed"))})
+    st_out = {k: st.get(k) for k in ("walls", "walls_with_evidence", "openings", "dims", "dims_used", "dims_conflict",
+                                     "rooms_checked", "rooms_ok", "uncertain") if k in st}
+    return {"zdroj": dict(zdroj or {}, format=FORMAT, verze_formatu=VERSION),
+            "styl": dict({"nazev": "predloha"}, **(styl or {})),
+            "necteno": list(NECTENO), "nejista": nejista, "kontroly": st_out,
+            "znalosti": ["postup"]}
+
+
+def readme(model: dict, name: str) -> str:
+    """čitelný výpis bloku `popis` pro člověka a pro agenta bez MCP serveru (ruční úpravy dělat v modelu)"""
+    p = model.get("popis") or {}
+    z, st, k = p.get("zdroj") or {}, p.get("styl") or {}, p.get("kontroly") or {}
+    dr = model.get("drawing") or {}
+    L = [f"# {name} – model výkresu z appky", "",
+         "Tento soubor je jen výpis z bloku `popis` v souboru "
+         f"`{name}_model.json`. Upravuje se model, ne tento text.", "",
+         "## Odkud výkres je",
+         f"- zdroj: {z.get('druh', '?')}, list {z.get('list_mm', '?')} mm, {z.get('dpi', '?')} DPI, zpracováno {z.get('datum', '?')}",
+         f"- výkres: {dr.get('title', '')} – měřítko 1:{model.get('scale_den', '?')}",
+         f"- formát modelu: {z.get('format')} verze {z.get('verze_formatu')}", "",
+         "## Jak ho nakreslit v AutoCADu",
+         f"- MCP server `vykresy-autocad`: `nakresli_dwg` s `model_cesta` = `{name}_model.json` (nejdřív nástroj `znalosti`, téma `postup`)",
+         f"- bez MCP: `python autocad/nakresli.py {name}_model.json {name}.dwg --kontrola`", "",
+         "## Styl výstupu",
+         f"- {st.get('nazev', 'predloha')}: " + ("kreslí se jen to, co je přečtené z papíru"
+                                                  if st.get("nazev", "predloha") == "predloha" else "styl kanceláře"),
+         *(f"- {kk}: {vv}" for kk, vv in st.items() if kk != "nazev"), "",
+         "## Co appka nečte (nedokreslovat podle zvyklostí, jen podle skenu)",
+         *(f"- {x}" for x in p.get("necteno") or []), "",
+         "## Kontroly při čtení",
+         f"- zdi {k.get('walls', '?')} (potvrzeno ve skenu {k.get('walls_with_evidence', '?')}), otvory {k.get('openings', '?')}",
+         f"- kóty {k.get('dims', '?')} (pro geometrii {k.get('dims_used', '?')}, v rozporu {k.get('dims_conflict', '?')})",
+         f"- místnosti s kontrolou plochy {k.get('rooms_checked', '?')}, sedí {k.get('rooms_ok', '?')}", ""]
+    nej = [u for u in p.get("nejista") or [] if not u.get("potvrzeno")]
+    L.append(f"## Nejistá místa ({len(nej)} nepotvrzených)")
+    for u in nej:
+        pos = f" [{u['p'][0]:.0f}, {u['p'][1]:.0f}] mm" if u.get("p") else ""
+        L.append(f"- {u.get('co', '')}{pos}: {u.get('duvod', '')}")
+    if not nej:
+        L.append("- žádná")
+    return "\n".join(L) + "\n"
+

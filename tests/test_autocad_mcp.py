@@ -73,7 +73,13 @@ def model_domu():
 def test_bez_autocadu():
     print("== protokol a bezpečnost (bez AutoCADu)")
     tmp = tempfile.mkdtemp(prefix="vk_mcp_test_")
-    env = dict(os.environ, PYTHONUTF8="1", VYKRESY_MCP_SLOZKY=tmp)
+    mistni = os.path.join(tmp, "znalosti")
+    os.makedirs(mistni)
+    with open(os.path.join(mistni, "postup.md"), "w", encoding="utf-8") as f:
+        f.write("---\nverze: 1\ngenerator: \">=9.0\"\noblast: styl\npro: kresleni\n---\nKANCELÁŘ: okna vždy s rámem.\n")
+    with open(os.path.join(mistni, "kancelar.md"), "w", encoding="utf-8") as f:
+        f.write("Vlastní téma kanceláře.\n")
+    env = dict(os.environ, PYTHONUTF8="1", VYKRESY_MCP_SLOZKY=tmp, VYKRESY_MCP_ZNALOSTI=mistni)
     k = Klient(env)
     r = k.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
     check(r["result"]["serverInfo"]["name"] == "vykresy-autocad", "initialize")
@@ -90,6 +96,24 @@ def test_bez_autocadu():
     check(err, "jiná přípona než .dwg odmítnuta")
     err, d = k.tool("nakresli_dwg", dwg=os.path.join(tmp, "a.dwg"), model_cesta=os.path.join(ROOT, "tests", "data", "ground_truth.json"))
     check(err and "PermissionError" in d.get("text", ""), "čtení modelu mimo povolené složky odmítnuto")
+    err, d = k.tool("znalosti")
+    check(not err and "postup" in d.get("temata", []) and "konvence-pudorysu" in d.get("temata", []), "znalosti: seznam témat")
+    err, d = k.tool("znalosti", tema="konvence-pudorysu")
+    check(not err and "Překlady" in d.get("text", ""), "znalosti: text tématu")
+    check(not err and d.get("hlavicky", [{}])[0].get("oblast") == "styl", "znalosti: hlavička tématu (oblast styl)")
+    err, d = k.tool("znalosti", tema="../../CLAUDE")
+    check(err, "znalosti: téma mimo složku odmítnuto")
+    err, d = k.tool("znalosti", tema="postup")
+    check(not err and d["text"].index("Postup kreslení") < d["text"].index("KANCELÁŘ") and len(d.get("varovani", [])) == 1,
+          "znalosti: místní doplněk za základem + varování na novější generátor")
+    err, d = k.tool("znalosti")
+    check("kancelar" in d.get("temata", []), "znalosti: místní téma v seznamu")
+    res = k.rpc("resources/list")["result"]["resources"]
+    check(any(x["uri"] == "znalosti://postup" for x in res), "resources/list: znalosti://postup")
+    rr = k.rpc("resources/read", {"uri": "znalosti://chyby"})
+    check("Chyby" in rr["result"]["contents"][0]["text"] and not rr["result"]["contents"][0]["text"].startswith("---"),
+          "resources/read: text bez hlavičky")
+    check("error" in k.rpc("resources/read", {"uri": "file:///C:/Windows/win.ini"}), "resources/read: cizí URI odmítnuto")
     check(k.rpc("bogus/method").get("error", {}).get("code") == -32601, "neznámá metoda → -32601")
     k.close()
 

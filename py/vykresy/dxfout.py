@@ -806,6 +806,12 @@ def _mark_box(mk, S):
     return popisky.text_box((x, y), mk["text"], h)
 
 
+def _hatch_material(model, mat) -> bool:
+    """styl výkresu (popis.styl): příčky bez šrafy, když je tak výkres nakreslený nebo to chce styl kanceláře (zápis 39)"""
+    styl = (model.get("popis") or {}).get("styl") or {}
+    return not (mat == "partition" and styl.get("pricky_srafa") is False)
+
+
 def _wall_polylines(msp, model, S):
     """obrysy zdí jako uzavřené LWPOLYLINE + asociativní HATCH podle materiálu (neurčený materiál bez šrafy)"""
     n = 0
@@ -815,7 +821,7 @@ def _wall_polylines(msp, model, S):
         layer = "ZDIVO_PRICKY" if mat == "partition" else "ZDIVO_NOSNE"
         plines = [msp.add_lwpolyline(lp, close=True, dxfattribs={"layer": layer}) for lp in loops]
         n += len(plines)
-        if mat == "unknown":
+        if mat == "unknown" or not _hatch_material(model, mat):
             continue
         for pat, sc, ang in HATCH.get(mat, []):
             h = msp.add_hatch(color=256, dxfattribs={"layer": WALL_HATCH_LAYER.get(mat, "SRAFA_OSTATNI")})
@@ -828,7 +834,7 @@ def _wall_polylines(msp, model, S):
                     pass
     for dw in model.get("diag_walls", []):
         pl = msp.add_lwpolyline(dw["pts"], close=True, dxfattribs={"layer": "ZDIVO_PRICKY" if dw["material"] == "partition" else "ZDIVO_NOSNE"})
-        if dw["material"] == "unknown":
+        if dw["material"] == "unknown" or not _hatch_material(model, dw["material"]):
             continue
         for pat, sc, ang in HATCH.get(dw["material"], []):
             h = msp.add_hatch(color=256, dxfattribs={"layer": WALL_HATCH_LAYER.get(dw["material"], "SRAFA_OSTATNI")})
@@ -872,6 +878,10 @@ def _openings(msp, model, S, plan=None):
                 hx = x1 if side > 0 else x0
                 oy = y1 if hy == y0 else y0
                 a_leaf, a_jamb = (0 if side > 0 else 180), (90 if oy > hy else 270)
+            z = float(op.get("frame_mm") or 0)
+            if kind == "door" and 0 < z < width / 4:    # zárubeň: křídlo užší o 2 × z, pant posunutý o z
+                hx, hy = (hx + (z if a_jamb == 0 else -z), hy) if horiz else (hx, hy + (z if a_jamb == 90 else -z))
+                width -= 2 * z
             _door(msp, (hx, hy), a_leaf, a_jamb, width, op.get("label"))
             if op.get("label"):
                 off = 2.0 * S
@@ -895,6 +905,8 @@ def _dims(msp, model, S, plan=None):
                 kw["text"] = str(d["override"])
             elif d.get("text"):
                 kw["text"] = str(d["text"])
+            if d.get("below"):                     # údaj pod čarou u otvoru (výška(parapet)), jak je na papíře
+                kw["text"] = kw.get("text", "<>") + "\\X" + str(d["below"])
             if d["type"] == "linear":
                 horiz = d["angle"] == 0
                 lo = min(d["p1"][0], d["p2"][0]) if horiz else min(d["p1"][1], d["p2"][1])
@@ -914,6 +926,12 @@ def _dims(msp, model, S, plan=None):
             else:
                 dim = msp.add_aligned_dim(p1=d["p1"], p2=d["p2"], distance=3 * S * 0.1, **kw)
             dim.render()
+            if d.get("below"):
+                # ezdxf nechá „\X“ v MTEXT bloku kóty doslova; v bloku zalomit řádek (\P), kóta sama si \X drží
+                # a AutoCAD při přegenerování dá druhý řádek pod čáru
+                blk = msp.doc.blocks.get(dim.dimension.dxf.geometry)
+                for t in (blk.query("MTEXT") if blk else []):
+                    t.text = t.text.replace("\\X", "\\P")
         except Exception as e:  # noqa: BLE001 – vadná kóta nesmí shodit celý export
             model.setdefault("warnings", []).append({"level": "warn", "text": f"Kótu „{d.get('text')}“ nešlo vytvořit: {e}", "x": None, "y": None, "kind": "dim"})
 
@@ -1306,7 +1324,7 @@ def export(model: dict, image_name: str | None = None, image_px=None, embed_imag
             y = ly - (k + 1) * 9 * S
             box = [(lx, y - 3 * S), (lx + 12 * S, y - 3 * S), (lx + 12 * S, y + 3 * S), (lx, y + 3 * S)]
             msp.add_lwpolyline(box, close=True, dxfattribs={"layer": "LEGENDA"})
-            for pat, sc, ang in HATCH.get(mat, []):
+            for pat, sc, ang in (HATCH.get(mat, []) if _hatch_material(model, mat) else []):   # příčky bez šrafy → prázdný vzorek
                 h = msp.add_hatch(color=256, dxfattribs={"layer": "LEGENDA"})
                 h.set_pattern_fill(pat, scale=sc * S, angle=ang)
                 h.paths.add_polyline_path(box, is_closed=True)

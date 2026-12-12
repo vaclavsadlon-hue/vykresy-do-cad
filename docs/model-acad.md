@@ -18,7 +18,7 @@ Návrh vznikl v session `autocad-mcp`. S výstupem `reconstruct.py` z `ciste-pre
 {
   "format": "vykresy-acad", "verze": 1,
   "nazev": "Půdorys 1.NP", "druh": "pudorys", "meritko": 100,
-  "list": {"format": "A3"},
+  "list": {"format": "A3"},   // volitelně "okno": [x0,y0,x1,y1] mm papíru a "stred": [x,y] modelu ve středu výřezu
   "razitko": {"akce": "...", "vykres": "...", "datum": "...", "cislo": "...", "zdroj": "..."},
   "osy": [], "zdi": [], "otvory": [], "koty": [], "mistnosti": [],
   "texty": [], "cary": [], "schodiste": [], "srafy": [], "nejista": []
@@ -34,6 +34,7 @@ Návrh vznikl v session `autocad-mcp`. S výstupem `reconstruct.py` z `ciste-pre
 | `material` | text | `cihla`, `tvarnice`, `kamen`, `beton`, `zelezobeton`, `drevo`, `izolace`, `nezname` |
 | `nosna` | bool | nosná zeď (`ZDIVO_NOSNE` 0,70) / příčka (`ZDIVO_PRICKY` 0,35). Výchozí: tloušťka ≥ 250 |
 | `presah` | `[a,b]` | volitelně: o kolik zeď přesahuje konce osy (výchozí tloušťka/2 na obou koncích; volný konec zdi = `0`) |
+| `vzor` | `[[vzor, měřítko, úhel], ...]` | volitelně: vlastní šrafa zdi (měřítko na 1 mm papíru), `[]` = bez šrafy (příčky v půdorysu); zdi se stejným vzorem tvoří jednu skupinu (zápis 37) |
 | `nejiste`, `poznamka` | | nejistá zeď → značka v hladině `KONTROLA` |
 
 AutoCAD zdi sjednotí: nejdřív nosné, příčky se k nim napojí (odečtou se). Pak vyřízne otvory. Každá skupina (nosné/příčky × materiál) dá uzavřené polylinie obrysu a asociativní šrafu.
@@ -51,6 +52,8 @@ AutoCAD zdi sjednotí: nejdřív nosné, příčky se k nim napojí (odečtou se
 | `pant` | `od`/`do` | dveře: pant u ostění blíž začátku (`od`) nebo konci (`do`) osy |
 | `strana` | `vlevo`/`vpravo` | dveře: na kterou stranu od osy (ve směru `osa[0]→osa[1]`) se křídlo otevírá |
 | `popis_strana` | `vlevo`/`vpravo` | volitelně: kam dát popis (výchozí: okno ven z domu, dveře na stranu proti otevírání) |
+| `ram` | `{"sirka": 50, "posun": -50, "pricka": 100}` | okno: rám v půdorysu (šířka, posun středu od osy zdi, + ven, příčky od ostění); blok `OKNO_…_R…` (zápis 37) |
+| `zarubne` | mm | dveře: zárubeň u obou ostění, křídlo = šířka − 2 × zárubeň (otvor 800, křídlo 700) |
 
 ### `koty[]`: řetězce kót
 | klíč | typ | význam |
@@ -70,14 +73,17 @@ Počátek pomocné čáry se hledá mezi nakreslenými vrcholy se **stejnou** so
 `{"oznaceni": "A", "p1": [x,y], "p2": [x,y], "znacka": "p1|p2|obe"}`: čára `OSY` (čerchovaná) a blok `OSA` (kroužek s písmenem) na zvoleném konci.
 
 ### `texty[]`, `cary[]`, `schodiste[]`, `srafy[]`, `nejista[]`
-- `texty`: `{"text", "p": [x,y], "vyska": 2.5 (mm na papíře), "rot": 0, "vrstva": "TEXT"}`. Značky prvků mají `"vrstva": "OZNACENI"`, volitelně `"ramecek": "kruh|obdelnik"` a `"odkaz": [x,y]` (konec odkazové čáry).
+- `texty`: `{"text", "p": [x,y], "vyska": 2.5 (mm na papíře), "rot": 0, "vrstva": "TEXT"}`. Značky prvků mají `"vrstva": "OZNACENI"`, volitelně `"ramecek": "kruh|obdelnik"` a `"odkaz": [x,y]` (konec odkazové čáry). `"pevne": true` = popisek se při rozmisťování nepřesouvá, `"zarovnani": "vlevo"` = `p` je levý konec účaří (tabulky, legenda).
 - `vyskove`: `{"text": "+5,600", "p": [x,y]}` – výšková kóta: trojúhelník s hrotem v `p`, čárka a text (hladina `KOTY_VYSKOVE`).
 
 **Rozmístění popisků (zápis 28):** generátor před kreslením rozmístí značky, výškové kóty a texty krátkých kót tak, aby se nepřekrývaly (`py/vykresy/popisky.py`, stejný algoritmus jako v `dxfout.py`). Posunutý popisek dostane odkazovou čáru ke svému místu, text kóty se posune příkazem `DIMTEDIT`. Pevné jsou texty dlouhých kót, bubliny os, místnosti, popisy otvorů a obyčejné texty.
-- `cary`: `{"druh": "hrana_skryta|hrana_nad|pohled|izolace_tepelna|izolace_hydro|schody|ostatni", "body": [[x,y],...], "uzavrena": false}`
+- `cary`: `{"druh": "hrana_skryta|hrana_nad|pohled|izolace_tepelna|izolace_hydro|schody|ostatni", "body": [[x,y],...], "uzavrena": false}`; druhy `preklad`, `zarizeni`, `obklad` jdou do hladin `PREKLADY`, `ZARIZENI`, `OBKLAD`; volitelně `"vrstva"` (jen standardní hladiny) přebije druh
 - `schodiste`: `{"cary": [[[x,y],[x,y]], ...], "sipka": [[x,y],...], "popis": "17×170/280", "p": [x,y]}`
 - `srafy`: `{"material": "beton", "obrys": [[x,y],...]}`: plochy mimo zdi (podlahy v řezu, základy)
 - `nejista`: `{"p": [x,y]}` nebo `{"box": [x0,y0,x1,y1]}`, `"co"`, `"poznamka"`: rámeček a text v netisknuté hladině `KONTROLA`
+
+## `popis` – informace o výkresu (zápis 39)
+Volitelný blok převzatý z modelu appky (`docs/model-vykresu.md`): zdroj, styl (`pricky_srafa: false` → příčky `vzor: []`), co se nečetlo (`necteno`), nejistá místa, kontroly a seznam témat `znalosti`. Generátor ho jen nese ve `x.vk.json`; agent ho čte **před kreslením** a nedokresluje nic z `necteno`.
 
 ## id prvků a model vedle výkresu (MCP server, zápis 35)
 Každý prvek (`zdi`, `otvory`, `koty`, `osy`, `mistnosti`, `texty`, `cary`, `srafy`, `schodiste`, `vyskove`, `nejista`) má `id`. Chybějící id doplní generátor (`K1`, `M2`, `OS1` …). MCP server ukládá model vedle výkresu jako `x.vk.json`. Entity v DWG nesou v XDATA aplikace `VYKRESY` skupinu a id:

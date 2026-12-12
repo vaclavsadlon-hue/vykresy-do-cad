@@ -49,6 +49,9 @@ LAYERS = {
     "IZOLACE_HYDRO": (150, "Continuous", 35, True, "hydroizolace"),
     "OZNACENI": (6, "Continuous", 25, True, "označení prvků (F1, P2 …)"),
     "KOTY_VYSKOVE": (7, "Continuous", 18, True, "výškové kóty"),
+    "PREKLADY": (4, "Continuous", 18, True, "překlady nad otvory (vložky, uložení, symbol)"),
+    "ZARIZENI": (3, "Continuous", 18, True, "zařizovací předměty a nábytek (vana, WC, umyvadla, skříně)"),
+    "OBKLAD": (8, "Continuous", 18, True, "obklady stěn"),
     "OTVORY_PROSTUPY": (4, "Continuous", 18, True, "prostupy a otvory ve stropech"),
     "RAZITKO": (7, "Continuous", 25, True, "rámeček a razítko v rozvržení"),
     "VYREZY": (8, "Continuous", 13, False, "výřezy rozvržení – netiskne se"),
@@ -76,7 +79,7 @@ MAT_ALIAS = {"brick": "cihla", "block": "tvarnice", "stone": "kamen", "concrete"
              "wood": "drevo", "insulation": "izolace", "unknown": "nezname", "partition": "cihla", "pricka": "cihla"}
 LINE_LAYER = {"hrana_skryta": "HRANY_SKRYTE", "hrana_nad": "HRANY_NAD", "pohled": "HRANY_POHLED", "ostatni": "HRANY_POHLED",
               "izolace_tepelna": "IZOLACE_TEPELNA", "izolace_hydro": "IZOLACE_HYDRO", "schody": "SCHODY", "osa": "OSY",
-              "prostup": "OTVORY_PROSTUPY"}
+              "prostup": "OTVORY_PROSTUPY", "preklad": "PREKLADY", "zarizeni": "ZARIZENI", "obklad": "OBKLAD"}
 SHEETS = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594), "A0": (1189, 841)}
 
 
@@ -265,6 +268,13 @@ class Generator:
             self.emit(f"(vk:oznac-od vk:zn {lstr(skup)} {lstr(ident)})")
 
     @staticmethod
+    def _line_layer(c) -> str:
+        """hladina čáry: výslovná `vrstva` (jen ze standardních hladin), jinak podle druhu"""
+        if c.get("vrstva") in LAYERS:
+            return c["vrstva"]
+        return LINE_LAYER.get(c.get("druh", "ostatni"), "HRANY_POHLED")
+
+    @staticmethod
     def _ok(el, only):
         return only is None or el.get("id") in only
 
@@ -291,7 +301,7 @@ class Generator:
         if self.m.get("schodiste"):
             need.add("SCHODY")
         for c in self.m.get("cary", []):
-            need.add(LINE_LAYER.get(c.get("druh", "ostatni"), "HRANY_POHLED"))
+            need.add(self._line_layer(c))
         for t in self.m.get("texty", []):
             if t.get("vrstva") in LAYERS:
                 need.add(t["vrstva"])
@@ -316,10 +326,16 @@ class Generator:
             mat = material(w.get("material"))
             nosna = bool(w.get("nosna", float(w["tloustka"]) >= 250))
             key = ("N" if nosna else "P") + "_" + mat.upper()
+            vzor = w.get("vzor")          # vlastní šrafa zdi: [[vzor, měřítko na 1 mm papíru, úhel], ...]; [] = bez šrafy
+            if vzor is not None:
+                key += "_" + ("_".join("%s%s%s" % (str(v[0]).upper().replace("-", ""), num(v[1]).replace(".", "D"),
+                                                   num(v[2]).replace(".", "D").replace("-", "M")) for v in vzor) or "BEZ")
             if key not in groups:
                 lay, pats = MATERIALS[mat]
                 if not nosna and mat == "cihla":
                     pats = [("ANSI31", 0.30, 0)]
+                if vzor is not None:
+                    pats = [(str(v[0]), float(v[1]), float(v[2])) for v in vzor]
                 groups[key] = (key, "ZDIVO_NOSNE" if nosna else "ZDIVO_PRICKY", lay, pats)
                 order.append(key)
             self.emit(f"(vk:zed {lstr(key)} {pts(wall_rect(w))})")
@@ -364,7 +380,18 @@ class Generator:
         out_side = 1.0 if (mid[0] - ctr[0]) * n[0] + (mid[1] - ctr[1]) * n[1] > 0 else -1.0
         if kind == "okno":
             name = f"OKNO_{int(round(wd))}x{int(round(t))}"
-            self.emit(f"(vk:blok-okno {lstr(name)} {num(wd)} {num(t)})")
+            ram = o.get("ram")     # rám okna: {"sirka": 50, "posun": -50 (od osy zdi ven +), "pricka": 100}
+            if ram:
+                rs, rp, rk = float(ram.get("sirka", 50)), float(ram.get("posun", 0)), float(ram.get("pricka", 0))
+                if out_side < 0:   # posun kladný = k vnějšímu líci; v bloku je +y vlevo od osy
+                    rp = -rp
+                if abs(_readable(d) - _deg(d)) > 1:   # blok se vloží od druhého konce (otočený o 180°)
+                    rp = -rp
+                name += "_R%s_%s%s_%s" % (num(rs), "M" if rp < 0 else "P", num(abs(rp)), num(rk))
+                name = name.replace(".", "D")
+                self.emit(f"(vk:blok-okno-ram {lstr(name)} {num(wd)} {num(t)} {num(rs)} {num(rp)} {num(rk)})")
+            else:
+                self.emit(f"(vk:blok-okno {lstr(name)} {num(wd)} {num(t)})")
             rot = _deg(d)
             p = s
             if abs(_readable(d) - rot) > 1:      # čitelný směr: vložit od druhého konce
@@ -380,9 +407,13 @@ class Generator:
                 leaves = [(s, e, o.get("pant", "od"))] if kind == "dvere" else [(s, mid, "od"), (e, mid, "od")]
                 swing = 1.0 if o.get("strana", "vlevo") == "vlevo" else -1.0
                 uy = _mul(n, swing)
+                z = float(o.get("zarubne") or 0)     # zárubeň: křídlo je o 2× zárubeň užší než stavební otvor
                 for a, b, pant in leaves:
                     hinge, other = (a, b) if pant == "od" else (b, a)
                     ux = _unit(_sub(other, hinge))
+                    if z:
+                        hinge = _add(hinge, _mul(ux, z))
+                        other = _add(other, _mul(ux, -z if kind == "dvere" else 0.0))
                     lw = math.hypot(*_sub(other, hinge))
                     name = f"DVERE_{int(round(lw))}"
                     self.emit(f"(vk:blok-dvere {lstr(name)} {num(lw)})")
@@ -478,7 +509,7 @@ class Generator:
         for o in self.m.get("otvory", []):
             R.prekazka(self.opening_label_box(o))
         for t in self.m.get("texty", []):
-            if t.get("vrstva") not in ("OZNACENI", "KONTROLA", "KOTY_VYSKOVE"):
+            if t.get("vrstva") not in ("OZNACENI", "KONTROLA", "KOTY_VYSKOVE") or t.get("pevne"):
                 R.prekazka(popisky.text_box(t["p"], t["text"], float(t.get("vyska", 2.5)) * S, t.get("rot", 0)))
         # pohyblivé: texty krátkých kót (u své kóty), značky prvků, výškové kóty (s odkazovou čarou)
         for ki, i, txt, mid, L, smer, cara, has_prev, has_next, lo, hi, need in short:
@@ -502,7 +533,7 @@ class Generator:
             dx, dy = R.umisti(base, k_, name=f"kóta {txt}")
             self.dim_text_pos[(ki, i)] = (pos[0][0] + dx, pos[0][1] + dy)
         for ti, t in enumerate(self.m.get("texty", [])):
-            if t.get("vrstva") != "OZNACENI":
+            if t.get("vrstva") != "OZNACENI" or t.get("pevne"):     # pevné popisky se nepřesouvají
                 continue
             hh = float(t.get("vyska", 2.5)) * S
             box = self.mark_box(t["p"], t["text"], hh, t.get("ramecek"))
@@ -615,7 +646,8 @@ class Generator:
             lay = t.get("vrstva") if t.get("vrstva") in LAYERS else "TEXT"
             h = float(t.get('vyska', 2.5)) * S
             p, leaders = getattr(self, "text_pos", {}).get(ti, (tuple(t["p"]), []))
-            self.emit(f"(vk:text {lstr(t['text'])} {qpt(p)} {num(h)} {num(t.get('rot', 0))} {lstr(lay)} 1)")
+            just = 0 if t.get("zarovnani") == "vlevo" else 1     # vlevo: p je levý konec účaří
+            self.emit(f"(vk:text {lstr(t['text'])} {qpt(p)} {num(h)} {num(t.get('rot', 0))} {lstr(lay)} {just})")
             if t.get("ramecek") == "kruh":
                 r = h * (0.55 + 0.32 * len(str(t["text"])))
                 self.emit(f"(entmakex (list '(0 . \"CIRCLE\") (cons 8 {lstr(lay)}) (cons 10 '({num(p[0])} {num(p[1])} 0.0)) (cons 40 {num(r)})))")
@@ -629,7 +661,7 @@ class Generator:
             if not self._ok(c, only):
                 continue
             self._mark()
-            lay = LINE_LAYER.get(c.get("druh", "ostatni"), "HRANY_POHLED")
+            lay = self._line_layer(c)
             self.emit(f"(vk:cara {lstr(lay)} {pts(c['body'])} {'T' if c.get('uzavrena') else 'nil'})")
             self._tag("PRVEK", c["id"])
         for st in self.m.get("schodiste", []):
@@ -679,9 +711,17 @@ class Generator:
         fmt = (self.m.get("list") or {}).get("format", "A3").upper()
         sw, sh = SHEETS.get(fmt, SHEETS["A3"])
         media = f"ISO_full_bleed_{fmt}_({sw:.2f}_x_{sh:.2f}_MM)"
+        lst = self.m.get("list") or {}
         x0, y0, x1, y1 = bbox(self.m)
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         okno = (25.0, 10.0, sw - 10.0, sh - 10.0)
+        # volitelně: okno výřezu na papíře [x0 y0 x1 y1] mm a bod modelu ve středu výřezu (jako na předloze)
+        if lst.get("okno"):
+            okno = tuple(float(v) for v in lst["okno"])
+        if lst.get("stred"):
+            cx, cy = (float(v) for v in lst["stred"])
+            x0, y0 = cx - (okno[2] - okno[0]) * S / 2.0, cy - (okno[3] - okno[1]) * S / 2.0
+            x1, y1 = 2 * cx - x0, 2 * cy - y0
         need_w, need_h = (x1 - x0) / S, (y1 - y0) / S
         if need_w > okno[2] - okno[0] or need_h > okno[3] - okno[1]:
             self.warn.append(f"výkres {need_w:.0f}×{need_h:.0f} mm se v 1:{S:.0f} nevejde do výřezu na {fmt}")

@@ -64,6 +64,7 @@ V kořeni projektu je [`.mcp.json`](../.mcp.json). Claude Code ho po otevření 
 ### Nástroje
 | skupina | nástroj | co dělá |
 |---|---|---|
+| znalosti | `znalosti` | zkušenosti z hotových výkresů (složka `autocad/znalosti/`: postup, konvence půdorysu, PDF → model, chyby, příklady) |
 | celý výkres | `popis_modelu` | formát modelu výkresu |
 | | `novy_vykres` | prázdný výkres ze šablony acadiso (hladiny, styly, bloky) a model |
 | | `nakresli_dwg` | celý model najednou (bez okna, nebo `zive` do běžícího AutoCADu) |

@@ -80,12 +80,14 @@ Model výkresu je **čistý popis výkresu podle porozumění**: osy, zdi, otvor
 Seznam úseček `[p1, p2]` (jen pro kontrolu; `walls` je obsahuje).
 
 ### `openings[]` – otvory ve zdech
-`{j, kind, wall_o, rect, label, width_mm, height_mm, hinge?, swing?}`
+`{j, kind, wall_o, rect, label, width_mm, height_mm, note, hinge?, swing?, below?, frame_mm?}`
 - `kind`: `window`, `door` nebo `opening`.
 - `rect` je výřez ve zdi (přes celou tloušťku).
 - `wall_o` je orientace zdi.
 - `hinge`/`swing` jsou body pantu a konce křídla dveří (jen když jsou přečtené).
 - Kreslí se jako bloky OKNO/DVERE s atributy `label`, `width_mm`, `height_mm`.
+- `note` je poznámka ze čtení (např. „pod čarou 1750(850)“).
+- Fakta odvozená jen z přečteného (zápis 39, `reconstruct.opening_output_facts`): `below` = údaj pod kótovací čarou u okna doslova; `frame_mm` = zárubeň dveří (stavební otvor − šířka z popisu)/2, jen když vyjde 25–60 mm. Bez přečteného údaje se nic nedoplňuje.
 
 ### `dims[]` – kóty
 `{type, angle, p1, p2, base, text, value, measured, used, conflict?, override?}`
@@ -96,6 +98,7 @@ Seznam úseček `[p1, p2]` (jen pro kontrolu; `walls` je obsahuje).
 - `conflict: true` znamená, že kóta odporuje ostatním kótám (smyčka kót s jiným součtem). Ve výkrese má délku podle ostatních kót, je v `uncertain` (druh `dim_conflict`) a ve `warnings` se značkou pro hladinu KONTROLA. Kreslit ji s textem z papíru (`text`).
 - `used: false` znamená, že kóta byla v rozporu a nebyla použita k vyrovnání.
 - `override` je případný text ručně zadaný uživatelem.
+- `below` (zápis 39) = druhý řádek textu kóty pod čarou (výška(parapet) otvoru, jak je na papíře); kreslí se jako `<>\X` + `below`.
 - Kreslit jako asociativní kótu (DIMENSION) ve stylu KOTY s textem `text`. Pozor na `drawing.dimension_unit`: když jsou kóty v cm, faktor délek je 0,1.
 
 ### `levels[]` – výškové kóty
@@ -123,6 +126,15 @@ Seznam úseček `[p1, p2]` (jen pro kontrolu; `walls` je obsahuje).
   - `above`: hrana nad řezem
 - **`symbols[]`:** symboly `{kind, label, box}` (`penetration`, `column` …).
 - **`stairs[]`:** schodiště.
+
+## `popis` – informace o výkresu (zápis 39)
+Doplní se při exportu modelu (`api._popis`, `model.popis`). Je to jediný zdroj informací o konkrétním výkresu pro kreslení jinde (AutoCAD přes MCP). Export k němu přidá čitelný `<nazev>_README.md` (`model.readme`), který je jen výpisem – upravuje se model.
+- `zdroj`: `druh` (zdroj skenu), `datum`, `list_mm`, `dpi`, `format`, `verze_formatu`.
+- `styl`: `nazev` (`predloha` = kreslit jen přečtené; jinak styl kanceláře) a volby výstupu, např. `pricky_srafa: false` (příčky bez šrafy v DXF i v AutoCADu).
+- `necteno`: co čtení zatím nezachytí (rám okna, práh, dělená značka dveří, překlady, tvar výškové kóty, obklad …) – kreslič to **nesmí dokreslit podle zvyklostí**.
+- `nejista`: `{co, duvod, p (mm), potvrzeno}`.
+- `kontroly`: souhrn `stats` (zdi, otvory, kóty použité a v rozporu, plochy).
+- `znalosti`: témata znalostí MCP serveru, která má agent přečíst (`autocad/znalosti/`), např. `["postup"]`. Obecné znalosti se do modelu nekopírují.
 
 ## Nejistota a kontrola
 

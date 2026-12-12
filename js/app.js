@@ -974,7 +974,7 @@ const App = (() => {
     const all = [files.dxf, files.img, files.scr, files.pdf, files.txt, files.model, files.zip].filter(Boolean);
     lastExport = {
       name, sig, report: ex.report, protocol: ex.protocol, meta: ex,
-      dxf: files.dxf, model: files.model, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
+      dxf: files.dxf, model: files.model, readme: files.readme || null, png: files.img || null, scr: files.scr || null, txt: files.txt, zip: files.zip || null,
       share: ex.share.map(n => all.find(f => f.name === n)), parts: ex.parts, part: 0, link: null, zipExtra: null,
     };
     if (!onlyOpts) {
@@ -1138,6 +1138,7 @@ const App = (() => {
       if (!f) { toast('Export je bez obrázku skenu (Obrázek skenu → jiná volba).'); return; }
       Img.download(f, f.name);
       if (kind === 'png' && ex.scr) Img.download(ex.scr, ex.scr.name);   // skript, který sken v AutoCADu připojí přesně pod výkres
+      if (kind === 'model' && ex.readme) Img.download(ex.readme, ex.readme.name);   // čitelný výpis bloku popis pro AutoCAD/MCP (zápis 39)
       op('stazeni', 'staženo ' + f.name, { druh: kind, velikost: f.size });
     } catch (e) { error(e, 'export'); }
   }

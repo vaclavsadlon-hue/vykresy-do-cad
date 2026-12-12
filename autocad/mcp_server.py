@@ -4,6 +4,7 @@ Jen standardní knihovna Pythonu (MCP přes stdio, JSON-RPC 2.0, protokol 2025-0
 Registrace: soubor .mcp.json v kořeni projektu (Claude Code), návod pro Claude Desktop v autocad/README.md.
 
 Skupiny nástrojů:
+  znalosti     znalosti (zkušenosti z hotových výkresů, složka autocad/znalosti)
   celý výkres  popis_modelu, novy_vykres, nakresli_dwg, model_vykresu
   po krocích   nakresli_osu, nakresli_zed, vloz_otvor, kotuj_retez, napis_text, popis_mistnosti,
                srafuj_plochu, nakresli_caru, nastav_hladinu
@@ -31,8 +32,9 @@ from vykresy_acad import beh, bezpecnost, generator, kontrola, kresli, kroky, zi
 from vykresy_acad.bezpecnost import PRIPONY_DWG, PRIPONY_MODEL, PRIPONY_PDF  # noqa: E402
 
 PROTOCOL = "2025-06-18"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 DOC = os.path.join(os.path.dirname(HERE), "docs", "model-acad.md")
+ZNALOSTI = os.path.join(HERE, "znalosti")   # zkušenosti z hotových výkresů (téma = soubor tema.md)
 
 # ------------------------------------------------------------------ schémata
 BOD = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, y] v mm, y nahoru"}
@@ -68,6 +70,9 @@ TOOLS = [
     # celý výkres
     {"name": "popis_modelu", "description": "Formát modelu výkresu (vykresy-acad): co obsahují zdi, otvory, kóty, místnosti … Přečti před kreslením.",
      "inputSchema": _schema({}, [])},
+    {"name": "znalosti", "description": "Zkušenosti z hotových výkresů: postup, konvence půdorysu (šrafy, okna, dveře, překlady, kóty), "
+     "převod vektorového PDF, známé chyby. Základ u serveru + místní složka kanceláře (VYKRESY_MCP_ZNALOSTI). Bez tématu vrátí seznam témat. Přečti před kreslením spolu s popis_modelu.",
+     "inputSchema": _schema({"tema": {"type": "string", "description": "název tématu ze seznamu, např. postup nebo konvence-pudorysu"}}, [])},
     {"name": "novy_vykres", "description": "Založí nový prázdný výkres (DWG ze šablony acadiso, hladiny, styly KOTY a CZ, bloky) a jeho model x.vk.json. "
      "S zive=true ho založí v běžícím AutoCADu.",
      "inputSchema": _krok_schema({"nazev": {"type": "string"}, "meritko": {"type": "number", "description": "1:meritko, výchozí 100"},
@@ -164,7 +169,8 @@ TOOLS = [
 TOOL_NAMES = {t["name"] for t in TOOLS}
 
 INSTRUCTIONS = (
-    "Kreslení stavebních výkresů v AutoCADu jako projektant. Postup: popis_modelu → novy_vykres (nebo nakresli_dwg s celým modelem) → "
+    "Kreslení stavebních výkresů v AutoCADu jako projektant. Model z appky má blok popis (zdroj, styl, necteno, nejista, znalosti): přečti ho první a nedokresluj nic z necteno. "
+    "Postup: znalosti (postup; konvence-pudorysu je styl, jen když ho předloha nebo popis.styl má) a popis_modelu → novy_vykres (nebo nakresli_dwg s celým modelem) → "
     "osy, zdi, otvory, kóty, místnosti → rozvrzeni → kontrola_kot / kontrola_dwg → tisk_pdf. Rozměry v mm, y nahoru, rozměry z kót. "
     "Úpravy dělej nástroji posun_zed / protahni_zed / zmen_tloustku_zdi (kóty se přepočítají) a pak ověř kontrola_kot. "
     "Prvky se odkazují id z model_vykresu nebo seznam_objektu. Soubory jen v povolených složkách.")
@@ -216,12 +222,107 @@ def _model_arg(a):
     raise ValueError("chybí model nebo model_cesta")
 
 
+def _hlavicka(text: str) -> tuple[dict, str]:
+    """YAML front matter mezi --- (jen řádky klíč: hodnota) → (hlavička, text bez ní)"""
+    if not text.startswith("---"):
+        return {}, text
+    konec = text.find("\n---", 3)
+    if konec < 0:
+        return {}, text
+    h = {}
+    for r in text[3:konec].strip().splitlines():
+        if ":" in r:
+            k, v = r.split(":", 1)
+            h[k.strip()] = v.strip().strip('"')
+    return h, text[konec + 4:].lstrip("\n")
+
+
+def _verze(v: str) -> tuple:
+    return tuple(int(x) for x in v.split(".") if x.isdigit())
+
+
+def _slozky_znalosti() -> list[tuple[str, str]]:
+    """(původ, složka): základ vedle serveru, pak místní (VYKRESY_MCP_ZNALOSTI, jinak Dokumenty\\Vykresy\\znalosti)"""
+    env = os.environ.get("VYKRESY_MCP_ZNALOSTI", "")
+    mistni = [s.strip() for s in env.split(";") if s.strip()] or \
+        [os.path.join(os.path.expanduser("~"), "Documents", "Vykresy", "znalosti")]
+    return [("zaklad", ZNALOSTI)] + [("mistni", d) for d in mistni if os.path.isdir(d)]
+
+
+def _temata() -> dict:
+    """téma → seznam (původ, cesta) v pořadí vrstev; jen soubory *.md přímo ve složce"""
+    out: dict[str, list] = {}
+    for puvod, d in _slozky_znalosti():
+        for f in sorted(os.listdir(d)):
+            if f.endswith(".md") and f != "README.md" and os.path.isfile(os.path.join(d, f)):
+                out.setdefault(f[:-3], []).append((puvod, os.path.join(d, f)))
+    return out
+
+
+def _cti_tema(tema: str, soubory: list) -> dict:
+    casti, hlavicky, varovani = [], [], []
+    for puvod, cesta in soubory:
+        with open(cesta, encoding="utf-8") as f:
+            h, text = _hlavicka(f.read())
+        h["puvod"] = puvod
+        hlavicky.append(h)
+        g = h.get("generator", "")
+        if g.startswith(">=") and _verze(g[2:]) > _verze(VERSION):
+            varovani.append(f"{tema} ({puvod}) platí pro generátor {g}, server je {VERSION}: některé klíče modelu nemusí znát")
+        casti.append(text if puvod == "zaklad" else f"\n---\n## Místní doplněk ({os.path.basename(os.path.dirname(cesta))})\n\n{text}")
+    r = {"tema": tema, "hlavicky": hlavicky, "text": "\n".join(casti)}
+    if varovani:
+        r["varovani"] = varovani
+    return r
+
+
+def _znalosti(tema):
+    temata = _temata()
+    if not tema:
+        with open(os.path.join(ZNALOSTI, "README.md"), encoding="utf-8") as f:
+            _, prehled = _hlavicka(f.read())
+        seznam = []
+        for t, soubory in temata.items():
+            with open(soubory[0][1], encoding="utf-8") as f:
+                h, _ = _hlavicka(f.read())
+            seznam.append({"tema": t, "oblast": h.get("oblast", ""), "pro": h.get("pro", ""), "verze": h.get("verze", ""),
+                           "puvod": [p for p, _ in soubory]})
+        return {"temata": sorted(temata), "seznam": seznam, "prehled": prehled,
+                "slozky": [{"puvod": p, "slozka": d} for p, d in _slozky_znalosti()]}
+    tema = str(tema).strip().removesuffix(".md")
+    if tema not in temata:               # jen soubory ze složek znalostí, žádné cesty
+        raise ValueError(f"neznámé téma {tema!r}, témata: {', '.join(sorted(temata))}")
+    return _cti_tema(tema, temata[tema])
+
+
+def _resources() -> list:
+    out = [{"uri": "znalosti://README", "name": "znalosti", "title": "Znalosti pro kreslení – přehled",
+            "mimeType": "text/markdown"}]
+    for t in sorted(_temata()):
+        out.append({"uri": f"znalosti://{t}", "name": t, "title": f"Znalosti: {t}", "mimeType": "text/markdown"})
+    return out
+
+
+def _resource_read(uri: str) -> dict:
+    if not isinstance(uri, str) or not uri.startswith("znalosti://"):
+        raise ValueError(f"neznámý zdroj {uri!r}")
+    t = uri[len("znalosti://"):]
+    if t == "README":
+        with open(os.path.join(ZNALOSTI, "README.md"), encoding="utf-8") as f:
+            text = _hlavicka(f.read())[1]
+    else:
+        text = _znalosti(t)["text"]
+    return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
+
+
 def call_tool(name: str, a: dict):
     if name not in TOOL_NAMES:
         raise KeyError(f"neznámý nástroj {name}")
     if name == "popis_modelu":
         with open(DOC, encoding="utf-8") as f:
             return {"popis": f.read()}
+    if name == "znalosti":
+        return _znalosti(a.get("tema"))
     if name == "autocad_stav":
         return zive.stav()
     if name == "otevri_v_autocadu":
@@ -348,13 +449,17 @@ def handle(msg: dict):
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
                 "serverInfo": {"name": "vykresy-autocad", "version": VERSION},
                 "instructions": INSTRUCTIONS}
     if method == "ping":
         return {}
     if method == "tools/list":
         return {"tools": TOOLS}
+    if method == "resources/list":
+        return {"resources": _resources()}
+    if method == "resources/read":
+        return _resource_read(params.get("uri"))     # neznámý zdroj → ValueError → chyba -32603
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
         try:

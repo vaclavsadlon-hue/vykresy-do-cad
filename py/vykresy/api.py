@@ -479,18 +479,20 @@ def c_export(name="vykres", image_name=None):
     return _clean({"report": rep, "protocol": proto, "chars": len(text)}), text.encode("utf-8")
 
 
-def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85, pdf=False):
+def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, quality=85, pdf=False, styl=None):
     """
     Celý export pro sdílení e-mailem: DXF (odkaz na obrázek se správným názvem a rozměrem), obrázek skenu
     ve zvolené kvalitě, protokol a případně ZIP. Binární výstup = soubory za sebou, offsety v meta["files"].
       image: auto | png | jpg | jpg_small | none   (auto = nejlepší kvalita, která se vejde do limitu e-mailu)
       pack:  auto | files | zip                     (auto = ZIP, když samostatné soubory přesáhnou bezpečný limit)
       pdf:   True = přiložit i PDF k tisku (pdfout.py, kreslí z modelu; zápis 32)
+      styl:  volitelně styl výstupu do bloku popis.styl, např. {"pricky_srafa": False} (zápis 39)
     """
     from . import balik, dxfout
 
     if S.get("model") is None:
         raise ValueError("Nejdřív spusťte rekonstrukci.")
+    _popis(styl)                                       # styl řídí i DXF (příčky bez šrafy)
     if pack not in ("auto", "files", "zip"):
         raise ValueError(f"Neznámé balení {pack}")
     budget = int(budget_b or balik.SAFE_B)
@@ -527,16 +529,18 @@ def c_export_package(name="vykres", image="auto", pack="auto", budget_b=None, qu
     files.append(("txt", f"{name}_protokol.txt", "text/plain", txt_b))
     total_files = sum(len(f[3]) for f in files)
     # model pro AutoCAD (autocad/nakresli.py → DWG): jde ke stažení a do ZIP, mezi samostatné přílohy e-mailu ne
-    model_file = ("model", f"{name}_model.json", "application/json", c_model_json()[1])
+    from . import model as mdl
+    model_file = ("model", f"{name}_model.json", "application/json", c_model_json(styl=styl)[1])
+    readme_file = ("readme", f"{name}_README.md", "text/markdown", mdl.readme(S["model"], name).encode("utf-8"))
     zip_b = None
     if pack == "zip" or (pack == "auto" and total_files > budget):
         _report("export", 2, 3, "Balím ZIP…")
-        zip_b = balik.make_zip([(n, b) for _, n, _, b in files + [model_file]])
+        zip_b = balik.make_zip([(n, b) for _, n, _, b in files + [model_file, readme_file]])
     shared = [(f"{name}.zip", "application/zip", zip_b)] if zip_b is not None else [f[1:] for f in files]
     sizes = [len(b) for _, _, b in shared]
     total = sum(sizes)
     out, meta, off = [], [], 0
-    for role, n, mime, b in files + [model_file]:
+    for role, n, mime, b in files + [model_file, readme_file]:
         meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
         out.append(b)
         off += len(b)
@@ -611,12 +615,24 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
-def c_model_json(underlay=False):
+def _popis(styl=None):
+    """blok `popis` modelu z aktuálního stavu (zdroj, styl, nejistá místa, kontroly) – zápis 39"""
+    from . import model as mdl
+
+    pm = S.get("paper_mm") or (None, None)
+    zdroj = {"druh": S.get("source", "?"), "datum": time.strftime("%Y-%m-%d"),
+             "list_mm": f"{pm[0]:.0f}×{pm[1]:.0f}" if pm[0] else "?", "dpi": round(float(S.get("dpi") or 0))}
+    S["model"]["popis"] = mdl.popis(S["model"], zdroj, styl)
+    return S["model"]["popis"]
+
+
+def c_model_json(underlay=False, styl=None):
     """model výkresu jako samostatný JSON (docs/model-vykresu.md) – pro kreslení jinde než v DXF (AutoCAD → DWG)"""
     from . import model as mdl
 
     if not S.get("model"):
         raise ValueError("Nejdřív spusťte rekonstrukci.")
+    _popis(styl)
     text = mdl.dumps(S["model"], underlay=bool(underlay))
     return {"chars": len(text), "format": mdl.FORMAT, "version": mdl.VERSION}, text.encode("utf-8")
 

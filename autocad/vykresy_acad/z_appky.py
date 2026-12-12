@@ -12,6 +12,9 @@ import re
 
 LINE_KIND = {"outline": "pohled", "hidden": "hrana_skryta", "above": "hrana_nad", "slab_diagonal": "pohled",
              "penetration_cross": "prostup", "insulation": "izolace_tepelna", "waterproofing": "izolace_hydro"}
+# druh symbolu z appky → druh čáry v modelu AutoCADu; značky (osy, výškové kóty, šipky…) kreslí vlastní prvky, obdélník ne
+SYMBOL_KIND = {"sanitary": "zarizeni", "kitchen": "zarizeni", "heating": "zarizeni", "penetration": "prostup",
+               "chimney": "ostatni", "shaft": "ostatni", "vent": "ostatni", "column": "ostatni", "other": "ostatni"}
 SHEETS = [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594), ("A0", 1189, 841)]
 
 
@@ -115,6 +118,8 @@ def _chains(m, verts):
         # body na kótovací čáře; počátky pomocných čar najde AutoCAD na skutečně nakreslené kresbě (hledat)
         body = [(v, g["line"]) if g["h"] else (g["line"], v) for v in vals]
         texty = [_dim_text(s[2]) for s in segs]
+        # údaj pod čarou u otvoru (výška(parapet)) jako druhý řádek textu kóty, jak je na papíře (zápis 39)
+        texty = [((t or "<>") + "\\X" + str(s[2]["below"])) if s[2].get("below") else t for t, s in zip(texty, segs)]
         k = {"smer": "h" if g["h"] else "v", "cara": g["line"], "body": [list(p) for p in body], "hledat": True}
         if any(texty):
             k["texty"] = texty
@@ -124,6 +129,8 @@ def _chains(m, verts):
 
 def convert(m: dict) -> dict:
     S = float(m.get("scale_den") or 100)
+    popis = m.get("popis") or {}
+    styl = popis.get("styl") or {}
     walls = m.get("wall_items", [])
     zdi = []
     for w in walls:
@@ -133,6 +140,7 @@ def convert(m: dict) -> dict:
         mat = w.get("material", "unknown")
         zdi.append({"id": f"Z{w['id']}", "osa": [w["p1"], w["p2"]], "tloustka": t, "presah": [0, 0],
                     "material": mat, "nosna": mat != "partition" and t >= 250,
+                    **({"vzor": []} if mat == "partition" and styl.get("pricky_srafa") is False else {}),
                     **({"nejiste": True, "poznamka": w.get("evidence", "")} if w.get("evidence") == "ai" else {})})
     otvory = []
     dim_ends = ([], [])          # souřadnice konců kót podél x (vodorovné) a y (svislé)
@@ -158,6 +166,8 @@ def convert(m: dict) -> dict:
         rec = {"id": f"O{i + 1}", "druh": {"window": "okno", "door": "dvere", "double_door": "dvere_dvojite"}.get(o["kind"], "otvor"),
                "zed": f"Z{w['id']}", "od": od, "sirka": hi - lo, "popis": o.get("label") or "",
                "vyska": o.get("height_mm")}
+        if o.get("frame_mm") and rec["druh"] == "dvere":
+            rec["zarubne"] = o["frame_mm"]          # zárubeň odvozená z popisu dveří a otvoru (reconstruct)
         if o.get("hinge") and o.get("swing"):
             h, s = o["hinge"], o["swing"]
             rec["pant"] = "od" if abs(h[ax] - lo) <= abs(h[ax] - hi) else "do"
@@ -180,8 +190,11 @@ def convert(m: dict) -> dict:
     vyskove = [{"text": lv["text"], "p": lv["p"]} for lv in m.get("levels", [])]
     cary = [{"druh": LINE_KIND.get(l.get("kind"), "ostatni"), "body": [l["p1"], l["p2"]]} for l in m.get("lines", [])]
     for s in m.get("symbols", []):
+        druh = SYMBOL_KIND.get(s.get("kind", "other"))
+        if not druh:
+            continue
         x0, y0, x1, y1 = s["box"]
-        cary.append({"druh": "prostup", "body": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "uzavrena": True})
+        cary.append({"druh": druh, "body": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "uzavrena": True})
     srafy = []
     for h in m.get("hatches", []):
         cross = "kří" in (h.get("note") or "") or h.get("pattern") == "cross"
@@ -201,6 +214,8 @@ def convert(m: dict) -> dict:
              "zdi": zdi, "otvory": otvory, "koty": _chains(m, verts), "osy": osy, "texty": texty, "vyskove": vyskove, "cary": cary,
              "srafy": srafy, "nejista": nejista,
              "razitko": {"vykres": (m.get("drawing") or {}).get("title", ""), "zdroj": "překresleno z ručního výkresu (appka)"}}
+    if popis:
+        model["popis"] = popis                     # informace o výkresu z appky (zdroj, styl, nejistá místa…) – zápis 39
     # nejmenší formát listu, do kterého se výkres v měřítku vejde
     from .generator import bbox
     x0, y0, x1, y1 = bbox(model)

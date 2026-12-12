@@ -116,6 +116,27 @@
       (vk:blok-konec)))
   name)
 
+;;; okno s ramem: lice zdi, ram sirky rs se stredem v y = rp, pricky ramu rk od osteni (0 = bez pricek)
+(defun vk:blok-okno-ram (name w tl rs rp rk / a b)
+  (if (not (tblsearch "BLOCK" name))
+    (progn
+      (setq a (- rp (/ rs 2.0)) b (+ rp (/ rs 2.0)))
+      (vk:blok-zacni name T)
+      (vk:bline (list 0 (/ tl 2.0)) (list w (/ tl 2.0)))
+      (vk:bline (list 0 (/ tl -2.0)) (list w (/ tl -2.0)))
+      (vk:bline (list 0 a) (list w a))
+      (vk:bline (list 0 b) (list w b))
+      (if (> rk 0)
+        (progn
+          (vk:bline (list rk a) (list rk b))
+          (vk:bline (list (- w rk) a) (list (- w rk) b))))
+      (vk:attdef "OZNACENI" "Oznaceni okna" "" (list (/ w 2.0) 0) (* 1.8 vk:*S*) 1)
+      (vk:attdef "SIRKA" "Sirka [mm]" "" (list (/ w 2.0) 0) (* 1.8 vk:*S*) 1)
+      (vk:attdef "VYSKA" "Vyska [mm]" "" (list (/ w 2.0) 0) (* 1.8 vk:*S*) 1)
+      (vk:attdef "PARAPET" "Parapet [mm]" "" (list (/ w 2.0) 0) (* 1.8 vk:*S*) 1)
+      (vk:blok-konec)))
+  name)
+
 ;;; dvere: pant v pocatku, kridlo po +y, oblouk otevirani z +x do +y
 (defun vk:blok-dvere (name w)
   (if (not (tblsearch "BLOCK" name))

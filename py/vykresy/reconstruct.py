@@ -1251,7 +1251,7 @@ class Reconstructor:
                 b = self.axis_val("y", ("o1", op["j"]), op["o1"])
                 rect = (r["x0"], min(a, b), r["x1"], max(a, b))
             g = {"j": op["j"], "kind": op["kind"], "wall_o": wl["o"], "rect": rect, "label": src.get("label") or "",
-                 "width_mm": src.get("width_mm"), "height_mm": src.get("height_mm")}
+                 "width_mm": src.get("width_mm"), "height_mm": src.get("height_mm"), "note": src.get("note") or ""}
             if src.get("hinge_x") is not None and src.get("swing_x") is not None:
                 g["hinge"] = (self.X(src["hinge_x"]), self.Y(src["hinge_y"]))
                 g["swing"] = (self.X(src["swing_x"]), self.Y(src["swing_y"]))
@@ -1612,6 +1612,7 @@ class Reconstructor:
             m["symbols"].append({"kind": sy.get("kind", "other"), "label": sy.get("label", ""),
                                  "box": (self.X(sy["x0"]), self.Y(sy["y1"]), self.X(sy["x1"]), self.Y(sy["y0"]))})
         self._extras(m)
+        opening_output_facts(m)
         for u in self.ai.get("unreadable", []):
             box = (self.X(u["x0"]), self.Y(u["y1"]), self.X(u["x1"]), self.Y(u["y0"]))
             m["unreadable"].append({"box": box, "what": u.get("what", ""), "note": u.get("note", "")})
@@ -1796,3 +1797,34 @@ def _pt_line_dist(px, py, ln):
     L2 = dx * dx + dy * dy or 1.0
     t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / L2))
     return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+# ------------------------------------------------------------------ fakta pro výstup odvozená z přečteného (zápis 39)
+_POD_CAROU = re.compile(r"pod\s+čarou\s*:?\s*([0-9][0-9 ,.]*(?:\([0-9 ,.]+\))?)", re.I)
+
+
+def opening_output_facts(m: dict) -> None:
+    """Jen to, co je na papíře (zásada „nic nepřidávat“):
+    - okno: údaj pod kótovací čarou („pod čarou 1750(850)“ v note) → ``below`` u úseku kóty, který měří otvor;
+    - dveře: zárubeň = (stavební otvor − šířka z popisu)/2, když vyjde 25–60 mm (popis 700/1970 v otvoru 800 → 50)."""
+    lin = [d for d in m.get("dims", []) if d.get("type") == "linear" and d.get("angle") in (0, 90)]
+    for op in m.get("openings", []):
+        x0, y0, x1, y1 = op["rect"]
+        horiz = op.get("wall_o") == "h"
+        lo, hi = (x0, x1) if horiz else (y0, y1)
+        if op.get("kind") == "window":
+            mt = _POD_CAROU.search(op.get("note") or "")
+            if mt:
+                below = re.sub(r"\s+", "", mt.group(1)).rstrip(",.")
+                for d in lin:
+                    if (d["angle"] == 0) != horiz:
+                        continue
+                    a, b = (d["p1"][0], d["p2"][0]) if horiz else (d["p1"][1], d["p2"][1])
+                    if abs(min(a, b) - lo) < 5 and abs(max(a, b) - hi) < 5:
+                        d["below"] = below
+                        op["below"] = below
+        elif op.get("kind") == "door" and op.get("width_mm"):
+            z = ((hi - lo) - float(op["width_mm"])) / 2
+            if 25 <= z <= 60:
+                op["frame_mm"] = round(z / 5) * 5
+
