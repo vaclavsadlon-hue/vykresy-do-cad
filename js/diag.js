@@ -71,6 +71,10 @@ const Diag = (() => {
     const s = by('session').pop();
     L.push('DIAGNOSTIKA SKENOVÁNÍ – Výkresy do CAD', '='.repeat(50), `Datum: ${new Date().toLocaleString('cs-CZ')}`);
     if (s) L.push(`Zařízení: ${s.ua}`, `Obrazovka ${s.screen}, jader ${s.cores ?? '?'}, paměť ${s.mem_gb ?? '?'} GB, ImageCapture ${s.imagecapture ? 'ano' : 'ne'}, aplikace ${s.app || '?'}`);
+    if (typeof PY !== 'undefined' && PY.startHistory) {       // start výpočetního jádra (posledních 10, i mimo záznam)
+      const st = PY.startHistory();
+      if (st.length) L.push('Start výpočetního jádra:', ...st.slice(-10).map(r => `  ${new Date(r.t).toLocaleString('cs-CZ')}: ${PY.startText(r)}${r.online === false ? ' (offline)' : ''}`));
+    }
     for (const c of by('camera')) L.push(`Kamera: ${c.label || ''} ${JSON.stringify(c.settings)} schopnosti ${JSON.stringify(c.caps)}`);
     for (const o of by('overview')) L.push(`Přehled: zdroj ${o.source}, ${o.w}×${o.h} px, list nalezen ${o.found}, jistota ${f1(o.confidence, 2)}, ${o.ms} ms`);
     for (const r of by('reference')) L.push(`Reference: ${r.w}×${r.h} px (${f1(r.dpi)} DPI, nativně ${f1(r.native_dpi)}), bodů ${r.n_kp}, příprava ${r.ms} ms`);
@@ -103,7 +107,7 @@ const Diag = (() => {
   function files() {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     const txt = summary();
-    const json = JSON.stringify({ format: 'vykresy-diag-1', created: new Date().toISOString(), device: device(), events: log }, null, 0);
+    const json = JSON.stringify({ format: 'vykresy-diag-1', created: new Date().toISOString(), device: device(), core_starts: typeof PY !== 'undefined' && PY.startHistory ? PY.startHistory() : [], events: log }, null, 0);
     return [
       new File([txt], `diagnostika_${stamp}.txt`, { type: 'text/plain' }),
       new File([json], `diagnostika_${stamp}.json`, { type: 'application/octet-stream' }),
@@ -128,8 +132,10 @@ const Diag = (() => {
   function updateInfo() {
     const el = $('diagInfo');
     if (!el) return;
-    el.textContent = on ? `Záznam běží – ${log.length} událostí.` : 'Vypnuto.';
-    for (const id of ['btnDiagShare', 'btnDiagDl', 'btnDiagClear']) if ($(id)) $(id).disabled = !log.length;
+    const last = typeof PY !== 'undefined' && PY.startHistory ? PY.startHistory().pop() : null;
+    el.textContent = (on ? `Záznam běží – ${log.length} událostí.` : 'Vypnuto.') + (last ? ` Poslední ${PY.startText(last)}.` : '');
+    for (const id of ['btnDiagShare', 'btnDiagDl']) if ($(id)) $(id).disabled = !log.length && !last;
+    if ($('btnDiagClear')) $('btnDiagClear').disabled = !log.length;
   }
 
   function bind() {
