@@ -324,6 +324,16 @@
       <button id="btnHowTo2" class="btn" data-icon="camera">Jak správně vyfotit A3</button>
     </div>
     <div class="card">
+      <div class="card-head" data-icon="folder"><div><b>Styl kanceláře</b><small>hladiny, kóty a písmo jako u vašeho projektanta</small></div></div>
+      <p id="stylInfo" class="small muted">Nenahraný – výkresy mají standardní hladiny appky.</p>
+      <div class="row">
+        <label class="btn" for="inStyl" tabindex="0" data-icon="download">Nahrát styl_kancelare.json</label>
+        <button id="btnStylDel" class="btn" data-icon="trash" hidden>Odebrat</button>
+      </div>
+      <input id="inStyl" type="file" accept=".json,application/json" hidden>
+      <p class="muted small">Soubor vytvoří na počítači <code>nastroje/uceni/uceni.py styl</code> z hotových výkresů kanceláře. Zůstává jen v tomto zařízení; použije se v DXF i v modelu pro AutoCAD.</p>
+    </div>
+    <div class="card">
       <div class="card-head" data-icon="archive"><div><b>Úložiště a aplikace</b></div></div>
       <div id="storageInfo" class="small muted"></div>
       <button id="btnUpdate" class="btn" data-icon="refresh">Aktualizovat aplikaci</button>
@@ -434,7 +444,7 @@
 <script src="js/config.js?v=2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script src="js/errlog.js?v=5"></script>
-<script src="js/pyrt.js?v=16"></script>
+<script src="js/pyrt.js?v=17"></script>
 <script src="js/img.js?v=1"></script>
 <script src="js/store.js?v=4"></script>
 <script src="js/cloud.js?v=5"></script>
@@ -448,6 +458,6 @@
 <script src="js/multishot.js?v=6"></script>
 <script src="js/review.js"></script>
 <script src="js/pruvodce.js?v=1"></script>
-<script src="js/app.js?v=18"></script>
+<script src="js/app.js?v=19"></script>
 </body>
 </html>

@@ -50,6 +50,18 @@ Pro vlastní model nahraďte cestu k ukázce cestou ke svému souboru.
 Na konci výpisu je kontrola: kolik kót a šraf je „asociativních“ (to znamená, že se hýbou spolu se zdí) a zda
 AutoCAD v souboru našel chyby (správně 0).
 
+### Ve stylu kanceláře
+Přidejte `--styl` a cestu ke stylu kanceláře (vytvoří ho `python nastroje\uceni\uceni.py styl`):
+
+```powershell
+python autocad\nakresli.py model.json "$HOME\Desktop\pudorys.dwg" --kontrola --styl projekty-uceni\_knihovna\styl_kancelare.json
+```
+
+Výkres pak má hladiny kanceláře (názvy, barvy, typy a tloušťky čar), kótovací styl podle měřítka (M50 pro 1:50,
+M100 pro 1:100) a písmo ISOCPEUR. Model z telefonu, kde byl styl nahraný v Nastavení, ho nese s sebou a `--styl`
+pak není potřeba (`--styl ""` ho vypne). V MCP serveru: parametr `styl` u `novy_vykres` a `nakresli_dwg`
+(`true` = styl z `projekty-uceni\_knihovna`); další kroky do výkresu ho drží samy.
+
 ## Co po otevření zkontrolovat
 - Záložka **rozvržení** dole (například „A3 1-100“): vypadá list, jak čekáte?
 - Několik kót porovnejte s původním výkresem. Kóta ukazuje to, co je opravdu nakreslené, takže se od zapsaného

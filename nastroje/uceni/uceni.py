@@ -135,6 +135,14 @@ def cmd_regrese(lib: str):
     return tot
 
 
+def _razitko_popis(r) -> str:
+    if not r:
+        return "nenalezeno"
+    if r.get("block"):
+        return f"blok {r['block']} ({len(r.get('attribs') or [])} atributů)"
+    return f"{r.get('typ', 'rámeček')} {r.get('rozmer')} v {r.get('layout')}, {r.get('texty')} textů"
+
+
 def cmd_styl(lib: str):
     sts = []
     for p in projekt.projects(lib):
@@ -149,7 +157,7 @@ def cmd_styl(lib: str):
     write_json(path, m)
     print(f"[styl] {len(sts)} výkresů → {path}")
     print(f"    hladiny: {len(m.get('hladiny', []))}, kótovací styly: {[d['name'] for d in m.get('koty', [])][:3]}, "
-          f"razítko: {(m.get('razitko') or {}).get('block')}")
+          f"razítko: {_razitko_popis(m.get('razitko'))}")
     print("    mapování hladin appky: " + ", ".join(f"{k}→{v}" for k, v in m.get("mapovani_hladin", {}).items() if v))
     return m
 

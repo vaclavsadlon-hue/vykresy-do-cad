@@ -205,6 +205,11 @@ Soubory se připraví samy. Potom klepněte na **Sdílet / odeslat** a vyberte e
 - `název_sken_pripojit.scr` – krátký pomocník, který obrázek v AutoCADu položí přesně pod výkres,
 - `název_protokol.txt` – shrnutí a seznam míst ke kontrole.
 
+**Styl kanceláře:** v **Nastavení → Styl kanceláře** můžete nahrát soubor `styl_kancelare.json` (vytvoří ho na počítači
+`nastroje/uceni/uceni.py styl` z hotových výkresů kanceláře). DXF pak má hladiny, kóty a písmo jako u vašeho projektanta
+(například zdi v „01 velmi tlustá plná“, kóty ve stylu M50 nebo M100 podle měřítka, písmo ISOCPEUR). Styl zůstává jen
+v tomto zařízení a jde i do modelu pro AutoCAD. Tlačítkem **Odebrat** se vrátíte ke standardním hladinám appky.
+
 **Android:** telefon neumí sdílet soubory `.dxf`, `.zip` ani pomocníka. Uloží je do **Stažených souborů** a do e-mailu
 je přiložte odtud. Zbytek se sdílí rovnou.
 

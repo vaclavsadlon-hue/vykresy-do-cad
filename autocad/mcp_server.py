@@ -28,7 +28,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from vykresy_acad import beh, bezpecnost, generator, kontrola, kresli, kroky, zive  # noqa: E402
+from vykresy_acad import beh, bezpecnost, generator, kancelar_acad, kontrola, kresli, kroky, zive  # noqa: E402
 from vykresy_acad.bezpecnost import PRIPONY_DWG, PRIPONY_MODEL, PRIPONY_PDF  # noqa: E402
 
 PROTOCOL = "2025-06-18"
@@ -45,6 +45,10 @@ ZIVE = {"type": "boolean", "description": "true = kreslit v běžícím AutoCADu
 ID = {"type": "string", "description": "volitelné id prvku (jinak se přidělí samo, např. Z8, K3)"}
 NEJISTE = {"nejiste": {"type": "boolean", "description": "nejisté čtení → značka v netisknuté hladině KONTROLA"},
            "poznamka": {"type": "string"}}
+STYL = {"type": ["boolean", "string", "object"],
+        "description": "styl kanceláře (zápis 40): true = styl z knihovny učení (projekty-uceni/_knihovna/styl_kancelare.json), "
+                       "cesta k styl_kancelare.json, nebo false = standardní hladiny appky. Výkres pak má hladiny, kótovací styl "
+                       "podle měřítka (M50 …) a písmo kanceláře; styl se uloží do x.vk.json a drží ho i další kroky."}
 MATERIAL = {"type": "string", "enum": list(generator.MATERIALS), "description": "materiál (nezname = bez šrafy)"}
 
 
@@ -78,12 +82,13 @@ TOOLS = [
      "inputSchema": _krok_schema({"nazev": {"type": "string"}, "meritko": {"type": "number", "description": "1:meritko, výchozí 100"},
                                   "format": {"type": "string", "enum": list(generator.SHEETS)},
                                   "druh": {"type": "string", "description": "pudorys, rez, pohled, …"},
-                                  "razitko": {"type": "object", "description": "akce, vykres, datum, cislo, zdroj"}}, [])},
+                                  "razitko": {"type": "object", "description": "akce, vykres, datum, cislo, zdroj"}, "styl": STYL}, [])},
     {"name": "nakresli_dwg", "description": "Nakreslí celý model výkresu najednou nativními příkazy (zdi s asociativní šrafou, bloky oken a dveří, "
      "asociativní kóty, místnosti, rozvržení s výřezem) a uloží DWG a model x.vk.json. Model z appky (vykresy-model) se převede sám.",
      "inputSchema": _krok_schema({"model": {"type": "object", "description": "model výkresu (viz popis_modelu)"},
                                   "model_cesta": {"type": "string", "description": "nebo cesta k JSON s modelem"},
-                                  "kontrola": {"type": "boolean", "description": "po uložení DWG zkontrolovat (výchozí ano, jen bez okna)"}}, [])},
+                                  "kontrola": {"type": "boolean", "description": "po uložení DWG zkontrolovat (výchozí ano, jen bez okna)"},
+                                  "styl": STYL}, [])},
     {"name": "model_vykresu", "description": "Vrátí model výkresu (x.vk.json): všechny prvky s id, osami zdí, tloušťkami, kótami.",
      "inputSchema": _schema({"dwg": DWG}, ["dwg"])},
     # po krocích
@@ -197,6 +202,8 @@ def _zive(a):
 
 def _krok(dwg, m, telo, a, zmena=True, novy=False, info=None):
     S = float(m.get("meritko", 100))
+    if zmena:
+        telo = list(telo) + kancelar_acad.radky(m)      # výkres se stylem kanceláře: nové prvky taky do hladin kanceláře
     r = beh.spust(dwg, telo, S, zmena=zmena, zive_rezim=_zive(a), novy=novy)
     if zmena and r.get("ok"):
         r["model"] = kroky.uloz(dwg, m)
@@ -315,6 +322,18 @@ def _resource_read(uri: str) -> dict:
     return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
 
 
+def _styl(a, m: dict, puvodni=None) -> dict:
+    """styl kanceláře do modelu: parametr styl, jinak ten, který nesl model (i model z appky)"""
+    if "styl" in a:
+        st = kancelar_acad.z_argumentu(a["styl"], lambda p: bezpecnost.cesta(p, PRIPONY_MODEL, zapis=False))
+    else:
+        st = (puvodni or {}).get("styl_kancelare") or m.get("styl_kancelare")
+    m.pop("styl_kancelare", None)
+    if st:
+        m["styl_kancelare"] = st
+    return m
+
+
 def call_tool(name: str, a: dict):
     if name not in TOOL_NAMES:
         raise KeyError(f"neznámý nástroj {name}")
@@ -349,8 +368,9 @@ def call_tool(name: str, a: dict):
         raz = {k: kroky._text(v, k, 120) for k, v in (a.get("razitko") or {}).items() if k in ("akce", "vykres", "datum", "cislo", "zdroj")}
         m = kroky.prazdny(kroky._text(a.get("nazev"), "název", 120), kroky._cislo(a.get("meritko", 100), "měřítko", 1, 5000),
                           fmt, kroky._text(a.get("druh", "pudorys"), "druh", 40), raz)
+        _styl(a, m)
         zr = _zive(a)
-        r = beh.spust(dwg, kroky.program_novy(m), float(m["meritko"]), zmena=True, zive_rezim=bool(zr), novy=True)
+        r = beh.spust(dwg, kroky.program_novy(m) + kancelar_acad.radky(m), float(m["meritko"]), zmena=True, zive_rezim=bool(zr), novy=True)
         if r.get("ok"):
             r["model"] = kroky.uloz(dwg, m)
         r["dwg"] = dwg
@@ -358,11 +378,12 @@ def call_tool(name: str, a: dict):
 
     if name == "nakresli_dwg":
         dwg = _dwg(a)
-        m = kroky.normalizuj(_model_arg(a))
+        puvodni = _model_arg(a)
+        m = _styl(a, kroky.normalizuj(puvodni), puvodni)
         if a.get("zive"):
             if os.path.exists(dwg):
                 raise FileExistsError(f"výkres už existuje: {dwg} – v běžícím AutoCADu kreslím jen do nového výkresu")
-            r = beh.spust(dwg, kroky.program_cely(m), float(m.get("meritko", 100)), zmena=True, zive_rezim=True, novy=True)
+            r = beh.spust(dwg, kroky.program_cely(m) + kancelar_acad.radky(m), float(m.get("meritko", 100)), zmena=True, zive_rezim=True, novy=True)
             if r.get("ok"):
                 r["model"] = kroky.uloz(dwg, m)
             return _ciste(r)

@@ -1,6 +1,6 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v25-2026-12-12-znalosti';
+const VERSION = 'v26-2026-12-12-styl';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 // CDN cache: Pyodide, balíčky, SDK, pdf.js a přibalené wheely – neměnné verze, drží se přes aktualizace appky.
 // Jméno podle verze Pyodide. Při aktivaci se ze staré CDN cache převezme vše kromě zastaralých verzí známých
@@ -24,7 +24,7 @@ const staleCdn = (url) => CDN_VERZE.some(([rodina, aktualni]) => url.startsWith(
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css', 'css/ikony.css',
   'js/config.js', 'js/errlog.js', 'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/cloud.js', 'js/ai.js', 'js/shoda.js', 'js/historie.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/pruvodce.js', 'js/app.js',
-  'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py', 'py/vykresy/vectorize.py', 'py/vykresy/classify.py', 'py/vykresy/kontrola.py', 'py/vykresy/zdi.py', 'py/vykresy/balik.py', 'py/vykresy/model.py', 'py/vykresy/popisky.py', 'py/vykresy/pismo.py', 'py/vykresy/pdfout.py',
+  'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py', 'py/vykresy/kancelar.py', 'py/vykresy/vectorize.py', 'py/vykresy/classify.py', 'py/vykresy/kontrola.py', 'py/vykresy/zdi.py', 'py/vykresy/balik.py', 'py/vykresy/model.py', 'py/vykresy/popisky.py', 'py/vykresy/pismo.py', 'py/vykresy/pdfout.py',
   'ikony/ikona.svg', 'ikony/ikona-180.png', 'ikony/ikona-192.png', 'ikony/ikona-512.png',
 ];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'files.pythonhosted.org'];
