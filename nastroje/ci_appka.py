@@ -109,7 +109,8 @@ def failures(result):
 def run_test(browser, base, name, args):
     page_url, script, done, get, limit = TESTS[name]
     context = browser.new_context(viewport={"width": 390, "height": 844}, locale="cs-CZ", service_workers="block")
-    context.route(lambda url: urlsplit(url).hostname in CDN_HOSTS, cdn_route(args.cache))
+    if args.cache_cdn:   # vypnuto: v CI (run 48970013866) cache přes route rozbila importScripts pyodide.js ve workeru
+        context.route(lambda url: urlsplit(url).hostname in CDN_HOSTS, cdn_route(args.cache))
     page = context.new_page()
     log = []
     page.on("console", lambda m: log.append(f"[{m.type}] {m.text}"))
@@ -163,6 +164,7 @@ def main():
     ap.add_argument("--cache", default=os.path.join(ROOT, "tests", "data", "cdn-cache"))
     ap.add_argument("--out", default=os.path.join(ROOT, "tests", "data", "out", "appka"))
     ap.add_argument("--channel", default=None, help="např. msedge nebo chrome – nainstalovaný prohlížeč místo Chromia")
+    ap.add_argument("--cache-cdn", action="store_true", help="zkusit ukládat CDN do --cache (pokusné, ve workeru dělalo chyby)")
     ap.add_argument("--jen-server", action="store_true", help="jen spustit statický server (ruční testy v prohlížeči)")
     args = ap.parse_args()
     if args.jen_server:
