@@ -477,8 +477,10 @@ ${TEMPLATE}`;
     const { tiles, jobs, depth, skipped } = plan(sheet, cfg);
     const maxSide = cfg.maxImage || 2400, stats = loadOutStats();
     let inTok = 0, writeTok = 0, readTok = 0, outTok = 0, sec = 0;
-    const imgSeen = new Set();
+    const imgSeen = new Set(), fsSeen = new Set();
     jobs.forEach((j, i) => {
+      const fs = fewshotTok(cfg, j.pass);                          // [few-shot] ukázky: zápis do cache jednou na průchod, pak čtení
+      if (fs && fsSeen.has(j.pass)) readTok += fs; else if (fs) { fsSeen.add(j.pass); writeTok += fs; }
       const L = Math.max(j.tile.w, j.tile.h), s = Math.min(1, fitSide(j.tile.w, j.tile.h, maxSide) / L);
       const img = imgTokens(Math.round(j.tile.w * s), Math.round(j.tile.h * s));
       if (i === 0) writeTok += SYSTEM_TOK; else readTok += SYSTEM_TOK;   // system prompt: jeden zápis, pak čtení z cache
@@ -519,10 +521,57 @@ ${TEMPLATE}`;
   /** chyby, po kterých nemá smysl posílat další části */
   const isFatal = (A, e) => !!(e && (e.fatal || (A && (e instanceof A.AuthenticationError || e instanceof A.PermissionDeniedError || e instanceof A.NotFoundError))));
 
-  /** parametry požadavku (stejné pro živé čtení i dávku); cacheImage = obrázek výřezu do cache (víc průchodů téhož výřezu) */
+  /* ---------- [few-shot, VYPNUTO – čeká na ostré čtení s klíčem] ukázky správného čtení z projektů kanceláře ----------
+     Balík vzniká lokálně (nastroje/uceni/uceni.py fewshot --balik → fewshot_balik.json, mimo git) a do appky se dá
+     přes AI.setFewshot(balík). Ukázky jdou jen s cfg.fewshot === true: před skutečný výřez se vloží dvojice
+     uživatel (obrázek ukázky) → asistent (vzorový JSON, jen klíče průchodu). Poslední ukázka nese zarážku cache,
+     takže se ukázky zaplatí jednou (zápis 1,25×) a další výřezy je čtou z cache (0,05× ceny vstupu).
+     Přehled listu a kontrola úplnosti ukázky nedostávají (ukázky jsou výřezy, kontrola vrací jen chybějící prvky).
+     Bez balíku nebo s cfg.fewshot ≠ true je požadavek bajt po bajtu stejný jako dřív. */
+  const FS_MAX = 4;
+  let FEWSHOT = [];
+  function setFewshot(bundle, opts = {}) {
+    const list = bundle && bundle.format === 'vykresy-fewshot' && Array.isArray(bundle.ukazky) ? bundle.ukazky : [];
+    FEWSHOT = list.filter(u => u && u.b64 && u.answer && u.w > 0 && u.h > 0 && (u.overeno || opts.all))
+      .slice(0, FS_MAX).map(u => ({ id: String(u.id || ''), media_type: u.media_type || 'image/jpeg', b64: u.b64, w: u.w, h: u.h, answer: u.answer }));
+    return FEWSHOT.length;
+  }
+  const fewshotOn = (cfg, pass) => !!(cfg && cfg.fewshot === true && FEWSHOT.length && PASSES[pass] && pass !== 'overview' && pass !== 'check');
+  /** zprávy s ukázkami pro průchod `pass` (prázdné, když je few-shot vypnutý) */
+  function fewshotTurns(cfg, pass) {
+    if (!fewshotOn(cfg, pass)) return [];
+    const keys = PASSES[pass].keys, msgs = [];
+    FEWSHOT.forEach((u, i) => {
+      const ans = {};
+      keys.forEach(k => { if (u.answer[k] !== undefined) ans[k] = u.answer[k]; });
+      msgs.push({ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: u.media_type, data: u.b64 } },
+        { type: 'text', text: `UKÁZKA ${i + 1} z ${FEWSHOT.length}: výřez z JINÉHO výkresu téže kanceláře a jeho správné přečtení (vzor zápisu, značek, kót a jednotek). Rozměr obrázku: ${u.w} × ${u.h} px.\n${PASSES[pass].focus}\nVrať JSON jen s klíči: ${keys.join(', ')} (ostatní klíče vynech).` },
+      ] });
+      msgs.push({ role: 'assistant', content: [{ type: 'text', text: JSON.stringify(ans) }] });
+    });
+    msgs[msgs.length - 1].content[0].cache_control = { type: 'ephemeral' };
+    return msgs;
+  }
+  /** tokeny ukázek jednoho požadavku (pro odhad ceny) */
+  const fewshotTok = (cfg, pass) => fewshotOn(cfg, pass) ? FEWSHOT.reduce((a, u) => a + imgTokens(u.w, u.h) + 150 + Math.round(JSON.stringify(u.answer).length / 3), 0) : 0;
+
+  /** parametry požadavku (stejné pro živé čtení i dávku); cacheImage = obrázek výřezu do cache (víc průchodů téhož výřezu);
+      opts.pass = průchod (jen pro few-shot ukázky) */
   function buildParams(cfg, b64, userText, opts = {}) {
     const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } };
     if (opts.cacheImage) image.cache_control = { type: 'ephemeral' };
+    const shots = fewshotTurns(cfg, opts.pass);
+    if (shots.length) {
+      return {
+        model: cfg.model,
+        max_tokens: 64000,
+        thinking: { type: 'adaptive' },
+        system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+        output_config: { effort: cfg.effort },
+        messages: [...shots, { role: 'user', content: [image, { type: 'text', text: userText }] }],
+      };
+    }
     return {
       model: cfg.model,
       max_tokens: 64000,
@@ -1271,13 +1320,13 @@ ${TEMPLATE}`;
           let r;
           try {
             if (hooks.call) {
-              try { r = await hooks.call(j, t, text, signal, { cacheImage: !!j.cacheImage }); }
+              try { r = await hooks.call(j, t, text, signal, { cacheImage: !!j.cacheImage, pass: j.pass }); }
               catch (e) { if (e && e.partialText) await onRaw({ text: e.partialText, stop: 'interrupted', partial: true, usage: e.usage || null }); throw e; }
               await saveRaw(key, { text: r.text != null ? r.text : JSON.stringify(r.data), stop: r.stop || 'end_turn', usage: r.usage || null, model: r.model || null }, t);
               if (r.stop === 'refusal') throw Object.assign(new Error('Model požadavek odmítl'), { refusal: true, usage: r.usage });
               if (!r.data) { const d = textToData(r.text, r.stop === 'max_tokens' ? 'max_tokens' : ''); r = { ...r, data: d.data, truncated: d.truncated, items: d.items }; }
             } else {
-              r = await callClaude(client, A, cfg, t.b64, text, signal, { cacheImage: !!j.cacheImage, onStart: open || undefined, onRaw, idleMs: hooks.idleMs });
+              r = await callClaude(client, A, cfg, t.b64, text, signal, { cacheImage: !!j.cacheImage, pass: j.pass, onStart: open || undefined, onRaw, idleMs: hooks.idleMs });
             }
           } finally { if (open) open(); }
           const data = transform(toResult(r.data), 1 / t.scale, t.x, t.y);
@@ -1382,7 +1431,7 @@ ${TEMPLATE}`;
       if (!id) {
         const requests = todo.map(i => {
           const j = jobs[i], t = imgs.get(i);
-          return { custom_id: cid(j), params: buildParams(cfg, t.b64, jobText(j, t), { cacheImage: !!j.cacheImage }) };
+          return { custom_id: cid(j), params: buildParams(cfg, t.b64, jobText(j, t), { cacheImage: !!j.cacheImage, pass: j.pass }) };
         });
         report(`Odesílám dávku – ${requests.length} částí…`);
         if (fatal) throw stopErr || new Error(fatal);
@@ -1566,7 +1615,7 @@ ${TEMPLATE}`;
   }
 
   return {
-    analyze, fake, testKey, preflightKey, estimate, salvageJson, textToData, readMessage, callClaude, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
+    analyze, fake, testKey, setFewshot, fewshotTurns, preflightKey, estimate, salvageJson, textToData, readMessage, callClaude, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
     SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult,
     _geo: { clipPoly, clipSeg, clipPolyline, mergeDims, mergeSegs, mergeWalls },
   };
