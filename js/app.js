@@ -825,6 +825,7 @@ const App = (() => {
       : project && project.ai ? 'Přečíst znovu' : 'Přečíst výkres';
     $('btnRead').dataset.icon = rs && rs.resumable ? 'resume' : 'search';
     $('btnRecalc').disabled = !(project && project.ai); $('btnRecalc').classList.toggle('primary', dirty);
+    $('btnImportCC').disabled = !project;
     const ai = project && project.ai, res = project && project.result;
     const info = [];
     if (project) info.push(`List ${project.sheet.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(project.sheet.dpi)} DPI (${{ foto: 'fotka', pruchod: 'průjezd', pdf: 'PDF', import: 'import' }[project.sheet.source] || project.sheet.source})`);
@@ -1000,6 +1001,7 @@ const App = (() => {
     $('expUnc').hidden = !gate;
     if (gate) $('expUncText').innerHTML = `<b>${uncLeft()} ${uncLeft() === 1 ? 'místo není' : uncLeft() < 5 ? 'místa nejsou' : 'míst není'} potvrzeno.</b> Výkres se kreslí načisto podle kót – co nejde určit jistě (rozpor v kótách, nečitelné číslo, zeď bez kóty, měřítko), je potřeba potvrdit nebo opravit, jinak bude v DXF chyba.`;
     $('btnPodklad').hidden = !(project && !project.result);
+    $('btnBalikCC').hidden = !project;
     if (lastExport && !lastExport.png && exportFresh()) $('btnDlPng').disabled = true;
     $('btnBackup').disabled = !project;
     $('expOpts').hidden = !has;
@@ -1185,6 +1187,85 @@ const App = (() => {
       op('podklad', `podklad k překreslení (bez čtení): ${ex.report.podklad} čar`, { report: ex.report });
       toast('Staženo: PODKLAD k překreslení (není hotový výkres).', 6000);
     } catch (e) { error(e, 'export'); }
+  }
+
+  /* ---------------- [zápis 42] čtení ve vlastním Claude Code na PC ---------------- */
+  const KNOWHOW = ['README.md', '01_struktura-dokumentace.md', '02_slovnik-zkratek-a-znacek.md', '03_koty-a-jednotky.md', '04_srafy-a-materialy.md',
+    '05_projekcni-minimum.md', '06_kontrolni-pravidla.md', '07_typicke-chyby-cteni.md', '08_postup-cteni.md', '09_druhy-vykresu.md'];
+  async function appVersion() {
+    try { const t = await (await fetch('sw.js')).text(); const m = t.match(/const VERSION = '([^']+)'/); if (m) return m[1]; } catch (e) { /* offline bez cache */ }
+    return '?';
+  }
+  /** balík pro Claude Code: sken, výřezy jako při čtení přes API, zadání z js/ai.js, know-how, sloucit.py – bez čtení a bez klíče */
+  async function balikCC() {
+    if (!project) return toast('Nejdřív naskenujte výkres.');
+    try {
+      await ensureSheet();
+      const cfg = readCfg(settings);
+      let skip = [];
+      busy('Hledám výřezy bez kresby…');
+      try { skip = await AI.emptyTiles(project.sheet, cfg); } catch (e) { ErrLog.add('prázdné výřezy', e); skip = []; }
+      const spec = AI.ccSpec(project.sheet, cfg, skip);
+      busy('Přibaluji know-how ke čtení…');
+      const knowhow = [];
+      for (const f of KNOWHOW) {
+        try { const r = await fetch('docs/knowhow/cteni/' + f); if (r.ok) knowhow.push({ name: f, text: await r.text() }); } catch (e) { /* offline bez cache – balík bude bez know-how */ }
+      }
+      busy('Připravuji balík pro Claude Code (sken a výřezy)…');
+      let ex;
+      try {
+        ex = await PY.call('export_claude', { name: safeName(project.name), spec, projekt: project.name, app_version: await appVersion(), knowhow,
+          scale_den: (project.result && project.result.scale_den) || (project.ai && project.ai.drawing && project.ai.drawing.scale_denominator) || null });
+      } finally { idle(); }
+      const m = ex.files[0];
+      const file = new File([ex._bin.subarray(m.offset, m.offset + m.size)], m.name, { type: m.type });
+      project.ccSkenId = ex.sken_id;
+      try { await saveProject(); } catch (e) { /* otisk je jen pomůcka */ }
+      Img.download(file, m.name);
+      op('balik_cc', `balík pro Claude Code: ${ex.ulohy} úloh, ${ex.vyrezy} výřezů, ${fmtMB(m.size)}`, { ulohy: ex.ulohy, vyrezy: ex.vyrezy, prazdne: ex.prazdne, velikost: m.size, sken_id: ex.sken_id });
+      toast(`Staženo: ${m.name} (${fmtMB(m.size)}). Rozbalte ho na PC, otevřete složku v Claude Code a napište „přečti výkres“. Výsledek cteni.json pak nahrajte tlačítkem v Kontrole.`, 9000);
+      return { file, ex };
+    } catch (e) { error(e, 'export', 'Balík pro Claude Code se nepodařilo připravit'); }
+  }
+
+  /** cteni.json z Claude Code → kontrola jako u odpovědi API → nová verze čtení → rekonstrukce */
+  async function importCC(file) {
+    if (!project) return toast('Nejdřív otevřete projekt.');
+    if (abortCtl) return toast('Čtení právě běží – počkejte, až doběhne.');
+    const bad = (message, hint) => ErrLog.dialog({ title: 'Čtení z Claude Code nejde načíst', message,
+      hint: hint || 'Vyberte soubor cteni.json, který v rozbaleném balíku zapsal příkaz „python sloucit.py“ (viz CTENI.md v balíku).' });
+    let d;
+    try { d = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+    catch (e) { return bad(`${file.name} není platný JSON (${e.message}).`); }
+    let r;
+    try { r = AI.fromCteni(d, project.sheet); }
+    catch (e) { return bad(`${file.name}: ${e.message}.`); }
+    try {
+      await ensureSheet();
+      const id = await PY.call('sheet_id');
+      const notes = [];
+      if (r.listPx && (Math.round(r.listPx[0]) !== id.w || Math.round(r.listPx[1]) !== id.h)) {
+        if (!confirm(`POZOR: čtení je z listu ${r.listPx[0]}×${r.listPx[1]} px, tento sken má ${id.w}×${id.h} px – souřadnice nebudou sedět.\n\nPatří cteni.json opravdu k tomuto projektu? Načíst i tak?`)) return;
+        notes.push('jiný rozměr listu');
+      } else if (r.skenId && r.skenId !== id.sken_id) {
+        if (!confirm('Otisk skenu v cteni.json nesouhlasí s tímto projektem – čtení je nejspíš z jiného (nebo znovu naskenovaného) výkresu.\n\nNačíst i tak?')) return;
+        notes.push('jiný otisk skenu');
+      } else if (!r.skenId) notes.push('bez otisku skenu');
+      const c = r.counts;
+      const was = project.ai ? '\n\nDosavadní čtení zůstane v záložce Verze.' : '';
+      if (!confirm(`Načíst čtení z Claude Code?\n\nzdí ${c.walls || 0}, otvorů ${c.openings || 0}, kót ${c.dimensions || 0}, textů ${c.texts || 0}, místností ${c.rooms || 0}` +
+        (r.warnings.length ? '\n\nPozor: ' + r.warnings.join('; ') : '') + was)) return;
+      const usage = { model: 'Claude Code na PC', input: 0, output: 0, usd: 0, requests: 0, zdroj: 'claude_code', casti: (r.env && r.env.casti) || null };
+      project.ai = r.ai; project.usage = usage; project.result = null; project.uncAck = false; lastExport = null;
+      const hv = hist ? await hist.afterRead(project, { result: r.ai, usage }, { zdroj: 'claude_code', rezim: 'claude_code' }) : null;
+      op('cteni_cc', `čtení z Claude Code načteno (${file.name})`, { counts: c, sken_id: r.skenId, poznamka: notes.join(', ') || null, verze: hv && hv.version ? hv.version.id : null });
+      await saveProject();
+      await reconstruct(true);
+      idle(); renderReview();
+      const w = project.result.warnings.filter(x => x.level !== 'info').length;
+      toast(`Čtení z Claude Code načteno${hv && hv.version ? ` (verze #${hv.version.cislo})` : ''} – ${w ? `${w} míst ke kontrole` : 'bez závažných upozornění'}.` + (notes.length ? ` Pozor: ${notes.join(', ')}.` : ''), 7000);
+      return { counts: c, warnings: project.result.warnings, version: hv && hv.version };
+    } catch (e) { idle(); renderReview(); error(e, 'rekonstrukce', 'Čtení je načtené, ale výpočet modelu selhal – zkuste „Přepočítat“'); }
   }
 
   /** velký export: odkaz ke stažení ze soukromého úložiště (podepsaný, platí 7 dní) */
@@ -1529,6 +1610,9 @@ const App = (() => {
     $('btnDlTxt').addEventListener('click', () => dl('txt'));
     $('btnBackup').addEventListener('click', backup);
     $('btnPodklad').addEventListener('click', podklad);
+    $('btnBalikCC').addEventListener('click', balikCC);
+    $('btnImportCC').addEventListener('click', () => { if (!project) return toast('Nejdřív otevřete projekt.'); $('fileCC').value = ''; $('fileCC').click(); });
+    $('fileCC').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) importCC(f); });
     $('btnUncGo').addEventListener('click', () => { show('review'); const b = document.querySelector('#revTabs button[data-tab="unc"]'); if (b) b.click(); });
     $('btnUncAck').addEventListener('click', () => { if (!project) return; project.uncAck = true; op('potvrzeni', `export bez potvrzení ${uncLeft()} nejistých míst`, {}); saveProject(); renderExport(); prepareExport(); });
 
@@ -1649,7 +1733,7 @@ const App = (() => {
     setDev, popisOdhadu, kc, askNotify, renderNotify,
     get dev() { return dev; },
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, resultSig, modelReady, readUi, signal, get pendingOrig() { return pendingOrig; } },
+    _debug: { buildExport, balikCC, importCC, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, resultSig, modelReady, readUi, signal, get pendingOrig() { return pendingOrig; } },
   };
 })();
 

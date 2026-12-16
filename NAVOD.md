@@ -237,6 +237,22 @@ v účtu. Hodí se jako pojistka. Do e-mailu bývá moc velká.
 V Exportu se nabízí **Jen podklad k překreslení**. Dostanete jen obrázek a čáry ze skenu s velkým nápisem
 „PODKLAD K PŘEKRESLENÍ“. **Není to hotový výkres** a rozměry v něm neplatí.
 
+### Čtení na počítači ve vlastním Claude Code (bez API klíče)
+Výkres jde přečíst i na PC ve vlastním Claude Code místo čtení v telefonu. Nepotřebujete klíč v appce a nic se
+neplatí přes API.
+
+1. Hned po naskenování dejte **Export → Balík pro Claude Code (čtení na PC)**. Stáhne se `název_claude-code.zip`
+   se skenem, výřezy (stejné jako při čtení v appce) a zadáním.
+2. Na PC ZIP rozbalte, otevřete složku v Claude Code a napište **„přečti výkres“**. Claude Code postupuje podle
+   souboru `CTENI.md` v balíku: přečte přehled a výřezy a nakonec spustí `python sloucit.py`. Vznikne `cteni.json`.
+3. Dál máte dvě cesty:
+   - **Zpátky do appky:** otevřete projekt → **Kontrola → Načíst čtení z Claude Code** a vyberte `cteni.json`.
+     Čtení se uloží jako nová verze „Claude Code na PC“ a appka podle něj spočítá výkres. Pak potvrďte nejistá místa
+     a exportujte jako obvykle. Když je `cteni.json` z jiného skenu, appka vás varuje.
+   - **Rovnou na PC** (s repem appky): `python nastroje/z_balicku.py název_claude-code.zip cteni.json vystup/`.
+     Vznikne DXF, model pro AutoCAD, PDF a protokol (volitelně `--styl styl_kancelare.json`). Model pak AutoCAD
+     nakreslí přes MCP `vykresy-autocad` (viz [autocad/README.md](autocad/README.md)).
+
 ---
 
 ## 7. Otevření v AutoCADu
