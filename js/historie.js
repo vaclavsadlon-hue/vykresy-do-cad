@@ -18,8 +18,8 @@ const Historie = (() => {
   const newId = () => 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const DEPTH = { fast: 'rychlé', check: 'důkladné', max: 'nejdetailnější', test: 'test', slouceni: 'sloučení' };
-  const ZDROJ = { cteni: 'Čtení', test: 'Testovací čtení', docteni: 'Dočtení výřezů', slouceni: 'Sloučená', import: 'Původní čtení', obnova: 'Obnova' };
+  const DEPTH = { fast: 'rychlé', check: 'důkladné', max: 'nejdetailnější', test: 'test', slouceni: 'sloučení', claude_code: 'Claude Code na PC' };
+  const ZDROJ = { cteni: 'Čtení', test: 'Testovací čtení', docteni: 'Dočtení výřezů', slouceni: 'Sloučená', import: 'Původní čtení', obnova: 'Obnova', claude_code: 'Claude Code na PC' };
 
   /* ================================================================ místní úložiště */
   let dbp = null;
@@ -73,7 +73,7 @@ const Historie = (() => {
   /** verze → fronta zápisů (idempotentní upsert podle id; novější zápis téže verze nahradí neodeslaný starší) */
   async function syncVersion(p, v, opts = {}) {
     if (!mine(p)) return false;
-    const own = v.zdroj === 'slouceni' || v.zdroj === 'import' || v.zdroj === 'obnova';   // u čtení zapsal řádek `cteni` už Cloud.saveRead
+    const own = v.zdroj === 'slouceni' || v.zdroj === 'import' || v.zdroj === 'obnova' || v.zdroj === 'claude_code';   // u čtení zapsal řádek `cteni` už Cloud.saveRead (čtení z Claude Code ne)
     const ext = await checkCols();
     if (own || opts.base) {
       const row = baseRow(v);
@@ -148,6 +148,7 @@ const Historie = (() => {
       id: fields.id || newId(), projekt_id: p.id, owner: p.owner || null, cislo: await nextNo(p), kdy: nowIso(),
       zdroj: 'cteni', model: null, rezim: null, cfg: null, usage: null, vysledek: null, opravy: null, opravy_pocet: 0,
       upozorneni: null, sken: sk.ref, slouceno_z: null, pokryti: null, shoda: null, exporty: [], ...fields,
+      id: fields.id || newId(),            // `id: undefined` z fields nesmí přepsat nové id (čtení z Claude Code, zápis 42)
     };
     if (!v.upozorneni) v.upozorneni = { cteni: warnCount(v.vysledek), nejista: (v.shoda && v.shoda.uncertain ? v.shoda.uncertain.length : Shoda.uncertainOf(v.vysledek || {}).length), rekonstrukce: null };
     const old = await getLocal(v.id);
@@ -175,16 +176,17 @@ const Historie = (() => {
   async function afterRead(p, r, info = {}) {
     try {
       const cfg = info.cfg || (p.read && p.read.cfg) || {};
-      const focus = cfg.focus || null;
+      const focus = info.zdroj ? null : cfg.focus || null;
       const u = r.usage || {};
       // id verze = id řádku `cteni`, který zapsal Cloud.saveRead (u testu nové id, pokud řádek nevznikl)
-      let id = info.test ? null : (p.read && p.read.id) || null;
+      // [zápis 42] čtení z Claude Code na PC: vlastní verze (nový id), ne řádek rozpracovaného čtení přes API
+      let id = info.test || info.zdroj ? null : (p.read && p.read.id) || null;
       if (info.test && mine(p) && p.cteniId && !(await getLocal(p.cteniId))) id = p.cteniId;
       const v = await create(p, {
         id: id || undefined,
-        zdroj: info.test ? 'test' : focus ? (focus.tiles ? 'docteni' : 'cteni') : 'cteni',
-        model: info.test ? 'test' : (cfg.model || u.model || null), rezim: info.test ? 'test' : (cfg.depth || null),
-        cfg: info.test ? null : clone({ ...cfg, apiKey: undefined }), usage: clone(u), vysledek: clone(r.result),
+        zdroj: info.zdroj || (info.test ? 'test' : focus ? (focus.tiles ? 'docteni' : 'cteni') : 'cteni'),
+        model: info.test ? 'test' : info.zdroj ? (u.model || info.zdroj) : (cfg.model || u.model || null), rezim: info.test ? 'test' : info.zdroj ? (info.rezim || info.zdroj) : (cfg.depth || null),
+        cfg: info.test || info.zdroj ? null : clone({ ...cfg, apiKey: undefined }), usage: clone(u), vysledek: clone(r.result),
         pokryti: focus && focus.tiles ? focus.cover : null, stav: r.failedKeys && r.failedKeys.length ? 'neuplne' : 'hotovo',
       });
       setActive(p, v);

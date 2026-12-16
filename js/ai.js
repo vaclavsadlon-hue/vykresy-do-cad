@@ -1571,6 +1571,71 @@ ${TEMPLATE}`;
     };
   }
 
+  /* ---------- [zápis 42] čtení ve vlastním Claude Code na PC ----------
+     Balík nese PŘESNĚ to, co by dostalo API: SYSTEM (s šablonou), SCHEMA, výřezy z planTiles + fitSide a text každé úlohy
+     z jobText. Zadání má tak jediný zdroj (tento soubor). Výsledky úloh v px obrázku úlohy slučuje py/vykresy/cteni.py
+     (port normalize / transform / merge) → cteni.json, který appka přijme přes fromCteni. */
+  const CC_FILE = (j) => j.pass === 'overview' ? 'prehled.json' : `v${String(j.ti + 1).padStart(2, '0')}_${j.pass}.json`;
+  function ccSpec(sheet, cfg, skip = []) {
+    const W = sheet.w, H = sheet.h, maxSide = cfg.maxImage || 2400;
+    const c = { ...cfg, skip, output: 'full', batch: false, overview: true, focus: null };
+    const { tiles, jobs, depth } = plan(sheet, c);
+    const sk = new Set(tiles.length > 1 ? skip : []);
+    const ulohy = jobs.map((j, i) => {
+      let txt = jobText(j.pass === 'check' ? { ...j, found: '__NALEZENO__' } : j, { out_w: '{OUT_W}', out_h: '{OUT_H}', scale: 1 });
+      if (j.pass === 'check') {
+        const own = depth.passes.map(p => '`cteni/' + CC_FILE({ ...j, pass: p }) + '`').join(', ');
+        txt = txt.replace('"__NALEZENO__"', `(seznam = obsah tvých souborů ${own} pro tento výřez – souřadnice jsou v px téhož obrázku; přečti je)`);
+      }
+      return { poradi: i, faze: j.phase, pruchod: j.pass, vyrez: j.ti, soubor: CC_FILE(j), popis: `${PASSES[j.pass].label} – ${j.tile.label}`, zadani: txt };
+    });
+    const ov = jobs.find(j => j.pass === 'overview');
+    const passes = {};
+    for (const [k, p] of Object.entries(PASSES)) passes[k] = { label: p.label, keys: p.keys };
+    return {
+      system: SYSTEM, schema: SCHEMA, rezim: cfg.depth || 'max', rezim_popis: depth.label, pruchody: passes,
+      prehled: ov ? { tile: ov.tile, side: fitSide(W, H, maxSide) } : null,
+      vyrezy: tiles.map((t, ti) => ({ index: ti, tile: t, side: fitSide(t.w, t.h, maxSide), prazdny: sk.has(ti) })),
+      ulohy,
+    };
+  }
+  /** cteni.json z Claude Code (obálka „vykresy-cteni“ nebo holý objekt project.ai) → kontrola stejná jako u odpovědi API.
+   *  sheet {w,h}: souřadnice musí ležet na listu. Chyba = Error s českou zprávou. */
+  function fromCteni(d, sheet) {
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('soubor není objekt JSON');
+    let ai = d, env = null;
+    if (d.format === 'vykresy-cteni') {
+      env = d; ai = d.ai;
+      if (!ai || typeof ai !== 'object' || Array.isArray(ai)) throw new Error('v souboru chybí přečtený výkres (část „ai“)');
+    } else if (d.format === 'vykresy-balik-cc') throw new Error('to je sken_info.json z balíku, ne výsledek čtení – vyberte cteni.json');
+    else if (d.casti && !d.ai) throw new Error('soubor obsahuje jen části čtení – nejdřív v balíku spusťte „python sloucit.py“');
+    else if (d.format) throw new Error(`neznámý formát souboru „${d.format}“ – čeká se cteni.json z balíku pro Claude Code`);
+    else if (!['walls', 'dimensions', 'texts', 'drawing'].some(k => k in d)) throw new Error('soubor není čtení výkresu (chybí „format: vykresy-cteni“ i klíče walls / dimensions / texts)');
+    const src = { ...ai, lines: (Array.isArray(ai.lines) ? ai.lines : []).filter(l => !(l && l._from_axes)) };
+    const r = toResult(src);
+    // osy i jako čáry kind 'axis' (jako merge); klíč _from_axes kontrola šablony zahodí
+    r.lines = r.lines.concat(r.axes.map(a => ({ kind: 'axis', x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2, _from_axes: true })));
+    if (Array.isArray(ai.confirmed)) r.confirmed = ai.confirmed;
+    const counts = {};
+    for (const [k, v] of Object.entries(r)) if (Array.isArray(v) && k !== 'confirmed') counts[k] = v.length;
+    const main = ['walls', 'dimensions', 'texts', 'openings', 'lines', 'notes'].reduce((n, k) => n + (k === 'lines' ? counts.lines - r.axes.length : counts[k] || 0), 0);
+    if (!main) throw new Error('čtení neobsahuje žádné zdi, kóty, texty ani čáry');
+    const warns = [];
+    if (sheet && sheet.w && sheet.h) {
+      const W = sheet.w, H = sheet.h, pts = [];
+      for (const k of ['walls', 'dimensions', 'openings', 'lines', 'axes']) for (const o of r[k]) pts.push([o.x1, o.y1], [o.x2, o.y2]);
+      for (const o of r.texts) pts.push([o.x, o.y]);
+      const out = pts.filter(([x, y]) => x < -0.05 * W || y < -0.05 * H || x > 1.05 * W || y > 1.05 * H).length;
+      if (pts.length && out > 0.1 * pts.length) throw new Error(`${out} z ${pts.length} bodů leží mimo list ${W}×${H} px – souřadnice nejsou v px tohoto skenu (soubor je z jiného skenu, nebo části nesloučil sloucit.py)`);
+      if (pts.length > 20) {
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        if (Math.max(...xs) - Math.min(...xs) < 0.2 * W && Math.max(...ys) - Math.min(...ys) < 0.2 * H) warns.push('všechny prvky leží v malé části listu – nejsou souřadnice v px výřezu místo px skenu?');
+      }
+    }
+    if (!r.drawing.scale_denominator) warns.push('v čtení chybí měřítko – appka ho odhadne z kót');
+    return { ai: r, env, skenId: (env && env.sken_id) || null, listPx: (env && Array.isArray(env.list_px)) ? env.list_px : null, counts, warnings: warns };
+  }
+
   /** testovací režim: uložený výstup tests/fake_ai.py (při 300 DPI) přepočtený na DPI skenu */
   async function fake(sheet) {
     const r = await fetch('nastroje/test_ai_300dpi.json', { cache: 'no-store' });
@@ -1616,7 +1681,7 @@ ${TEMPLATE}`;
 
   return {
     analyze, fake, testKey, setFewshot, fewshotTurns, preflightKey, estimate, salvageJson, textToData, readMessage, callClaude, describeEstimate, plan, emptyTiles, fitSide, imgTokens, recordUsage, repairJson, buildParams, planTiles, planSig, jobKey, transientKind, retryDelay, transform, merge, foundList,
-    SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult,
+    SCHEMA, TEMPLATE, SYSTEM, PASSES, DEPTHS, normalize, parseJson, toResult, jobText, ccSpec, fromCteni,
     _geo: { clipPoly, clipSeg, clipPolyline, mergeDims, mergeSegs, mergeWalls },
   };
 })();

@@ -58,6 +58,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tests/test_vystup_fakta.py
 
+      - name: Balík pro Claude Code (export, sloucit.py, z_balicku.py, přesnost)
+        if: ${{ !cancelled() }}
+        run: python tests/test_balik_cc.py
       - name: Styl kanceláře (DXF, AutoLISP, drobnosti učení – bez AutoCADu)
         if: ${{ !cancelled() }}
         run: python tests/test_styl_kancelare.py

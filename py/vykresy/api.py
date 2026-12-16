@@ -618,6 +618,178 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
+def _sheet_id(img=None):
+    """otisk listu (pixely + rozměr) – pozná, že cteni.json z Claude Code patří k tomuto skenu (zápis 42)"""
+    import hashlib
+
+    img = _need_sheet() if img is None else img
+    h, w = img.shape[:2]
+    return hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"|{w}x{h}".encode()).hexdigest()[:16]
+
+
+def c_sheet_id():
+    img = _need_sheet()
+    h, w = img.shape[:2]
+    return {"sken_id": _sheet_id(img), "w": w, "h": h}
+
+
+def c_export_claude(name="vykres", spec=None, projekt="", app_version="", scale_den=None, knowhow=None):
+    """
+    Balík pro čtení výkresu ve vlastním Claude Code na PC (zápis 42): vyčištěný sken, přehled a výřezy přesně jako
+    při čtení přes API, zadání (SYSTEM, šablona, schéma a text každé úlohy – vše z js/ai.js, posílá appka ve `spec`),
+    know-how, sloucit.py (= cteni.py) a návod CTENI.md / CLAUDE.md. Nepotřebuje čtení ani API klíč.
+    Binární výstup = ZIP, meta["files"] jako u export_podklad.
+    """
+    import os
+
+    from . import balik, cteni
+
+    if not spec or not spec.get("ulohy"):
+        raise ValueError("Chybí zadání čtení (spec) – balík sestavuje appka.")
+    sheet = _need_sheet()
+    H, W = sheet.shape
+    sid = _sheet_id(sheet)
+    files = []
+    _report("export", 0, 3, "Připravuji vyčištěný sken…")
+    clean = normalize(sheet, S["dpi"])
+    ok, enc = cv2.imencode(".png", clean, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    del clean
+    files.append(("sken.png", enc.tobytes()))
+    del enc
+
+    def render(t, side, fname):
+        meta, jpg = c_tile_jpeg(t["x"], t["y"], t["w"], t["h"], max_side=side, quality=88)
+        files.append((fname, jpg))
+        return {"soubor": fname, "crop": [meta["x"], meta["y"], meta["w"], meta["h"]], "scale": meta["scale"],
+                "out_w": meta["out_w"], "out_h": meta["out_h"], "side": side}
+
+    vyrezy = []
+    pre = spec.get("prehled")
+    prehled = None
+    if pre:
+        prehled = {**render(pre["tile"], pre["side"], "prehled.jpg"), "tile": pre["tile"], "index": -1, "popis": "celý list (zmenšený)"}
+    n = len(spec.get("vyrezy") or [])
+    for i, v in enumerate(spec.get("vyrezy") or []):
+        _report("export", 1, 3, f"Výřez {i + 1} z {n}…")
+        t = v["tile"]
+        r = {"index": v["index"], "popis": t.get("label", ""), "tile": t, "prazdny": bool(v.get("prazdny"))}
+        if not v.get("prazdny"):
+            r.update(render(t, v["side"], f"vyrezy/v{v['index'] + 1:02d}.jpg"))
+        vyrezy.append(r)
+    by_i = {v["index"]: v for v in vyrezy}
+    ulohy = []
+    for u in spec["ulohy"]:
+        img = prehled if u["vyrez"] < 0 else by_i.get(u["vyrez"])
+        if img is None or not img.get("soubor"):
+            continue
+        txt = str(u["zadani"]).replace("{OUT_W}", str(img["out_w"])).replace("{OUT_H}", str(img["out_h"]))
+        zfile = f"zadani/{u['soubor'].rsplit('.', 1)[0]}.txt"
+        files.append((zfile, txt.encode("utf-8")))
+        ulohy.append({"poradi": u["poradi"], "pruchod": u["pruchod"], "vyrez": u["vyrez"], "obrazek": img["soubor"], "zadani": zfile,
+                      "soubor": u["soubor"], "popis": u["popis"], "faze": u.get("faze", 1)})
+    info = {"format": "vykresy-balik-cc", "verze": 1, "sken_id": sid, "projekt": projekt or name, "w": W, "h": H, "dpi": S["dpi"],
+            "paper_mm": S["paper_mm"], "zdroj": S.get("source"), "meritko": scale_den, "verze_appky": app_version,
+            "vytvoreno": time.strftime("%Y-%m-%dT%H:%M:%S"), "rezim": spec.get("rezim"), "pocet_vyrezu": len(vyrezy),
+            "prazdne_vyrezy": [v["index"] for v in vyrezy if v["prazdny"]]}
+    files.append(("sken_info.json", json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8")))
+    files.append(("zadani/system.md", str(spec.get("system", "")).encode("utf-8")))
+    files.append(("zadani/schema.json", json.dumps(spec.get("schema"), ensure_ascii=False).encode("utf-8")))
+    files.append(("zadani/ulohy.json", json.dumps({"prehled": prehled, "vyrezy": vyrezy, "ulohy": ulohy, "pruchody": spec.get("pruchody")},
+                                                  ensure_ascii=False, indent=1).encode("utf-8")))
+    kh = [k for k in (knowhow or []) if k.get("name") and k.get("text")]
+    for k in kh:
+        files.append((f"knowhow/{os.path.basename(k['name'])}", str(k["text"]).encode("utf-8")))
+    with open(cteni.__file__, encoding="utf-8") as f:
+        files.append(("sloucit.py", f.read().encode("utf-8")))
+    files.append(("cteni/README.txt", "Sem zapisuj výsledky jednotlivých úloh (prehled.json, v01_all.json, …) – viz CTENI.md.\n".encode("utf-8")))
+    md = _cteni_md(info, prehled, vyrezy, ulohy, spec, [os.path.basename(k["name"]) for k in kh])
+    files.append(("CTENI.md", md.encode("utf-8")))
+    files.append(("CLAUDE.md", _claude_md(info).encode("utf-8")))
+    _report("export", 2, 3, "Balím ZIP…")
+    zip_b = balik.make_zip(files)
+    fname = f"{name}_claude-code.zip"
+    _report("export", 3, 3, "Hotovo")
+    return _clean({"files": [{"role": "zip", "name": fname, "type": "application/zip", "offset": 0, "size": len(zip_b)}],
+                   "total": len(zip_b), "sken_id": sid, "ulohy": len(ulohy), "vyrezy": len(vyrezy),
+                   "prazdne": len(info["prazdne_vyrezy"]), "obsah": [n for n, _ in files]}), zip_b
+
+
+def _claude_md(info):
+    return f"""# Čtení výkresu pro appku Výkresy do CAD
+
+Tato složka je balík z appky „Výkresy do CAD“ (projekt **{info['projekt']}**, sken {info['w']}×{info['h']} px, {info['dpi']:.0f} DPI).
+Úkol: přečíst stavební výkres ze skenu a zapsat výsledek do `cteni.json`.
+
+**Postupuj přesně podle [CTENI.md](CTENI.md).** Komunikuj česky.
+
+Zásady:
+- Zadání každé úlohy je v `zadani/` – je to totéž zadání, jaké appka posílá Claudovi přes API. Nic v něm neměň a nezkracuj.
+- Výsledek každé úlohy = jeden soubor v `cteni/` (souřadnice v px obrázku té úlohy). Sloučení a přepočet na px skenu dělá
+  `python sloucit.py` – nepočítej to ručně.
+- Nic nevymýšlej: co nejde přečíst jistě, patří do `unreadable` a `confidence: low`.
+- Neposílej sken ani výsledky nikam mimo tento počítač.
+"""
+
+
+def _cteni_md(info, prehled, vyrezy, ulohy, spec, knowhow):
+    L = [f"# Postup čtení výkresu – {info['projekt']}", "",
+         f"Sken: `sken.png` – vyčištěný list v plném rozlišení {info['w']}×{info['h']} px, {info['dpi']:.0f} DPI, "
+         f"papír {info['paper_mm'][0]:.0f}×{info['paper_mm'][1]:.0f} mm" + (f", měřítko 1:{info['meritko']:.0f}" if info.get("meritko") else "") + ".",
+         f"Otisk skenu (sken_id): `{info['sken_id']}` – `sloucit.py` ho zapíše do `cteni.json`, appka podle něj pozná, že čtení patří k tomuto skenu.",
+         f"Režim čtení z appky: {spec.get('rezim_popis') or spec.get('rezim') or '?'}; úloh {len(ulohy)}, výřezů {len(vyrezy)}"
+         + (f" (prázdné bez kresby, nečtou se: {', '.join(str(i + 1) for i in info['prazdne_vyrezy'])})" if info["prazdne_vyrezy"] else "") + ".", "",
+         "## Jak číst",
+         "1. Přečti `zadani/system.md` – systémové zadání (pravidla čtení a šablona JSON). Platí pro KAŽDOU úlohu.",
+         "2. Projdi úlohy v tabulce níže **v uvedeném pořadí**. Pro každou: otevři obrázek (Read), přečti její zadání "
+         "`zadani/….txt` a výsledek zapiš jako **jeden objekt JSON** do souboru ve sloupci „výstup“ (složka `cteni/`).",
+         "   - Souřadnice jsou v **px toho obrázku** (počátek vlevo nahoře, y dolů) – přesně jako odpověď API. Nepřepočítávej je.",
+         "   - Vrať jen klíče, které zadání úlohy jmenuje. Hodnoty podle šablony v `zadani/system.md`.",
+         "   - Výřezy se překrývají; prvky přesahující okraj zakresli k okraji (sloučení je spojí).",
+         "   - Úlohy můžeš svěřit podagentům (každý dostane obrázek, `zadani/system.md`, zadání úlohy a cestu výstupu) – šetří to kontext. "
+         "Obrázek musí podagent otevřít sám (Read), jinak ho neuvidí.",
+         "3. **Kontrola úplnosti** (úlohy „check“, jsou-li v tabulce): seznam už nalezeného = obsah tvých souborů téhož výřezu "
+         "(`cteni/vNN_*.json`). Do `vNN_check.json` zapiš JEN to, co v nich chybí.",
+         "4. Sloučení: `python sloucit.py` (ve složce balíku, stačí čistý Python 3.9+). Zkontroluje každou část podle schématu, "
+         "přepočítá souřadnice na px skenu, sloučí výřezy stejně jako appka a zapíše `cteni.json`. Vypíše, co chybí – chybějící "
+         "nebo chybné části dočti a pusť ho znovu. `python sloucit.py --kontrola` jen vypíše stav.",
+         "5. Hotovo: `cteni.json`. Nakonec stručně česky shrň (měřítko, jednotky kót, počty zdí/kót/textů, nejistá místa).", "",
+         "## Úlohy", "", "| # | úloha | obrázek | zadání | výstup |", "|---|---|---|---|---|"]
+    for u in ulohy:
+        L.append(f"| {u['poradi'] + 1} | {u['popis']} | `{u['obrazek']}` | `{u['zadani']}` | `cteni/{u['soubor']}` |")
+    L += ["", "## Výřezy (poloha v px skenu)", "", "| výřez | poloha | jádro (vlastní oblast) | obrázek | měřítko obrázku |", "|---|---|---|---|---|"]
+    if prehled:
+        L.append(f"| přehled | celý list | – | `{prehled['soubor']}` {prehled['out_w']}×{prehled['out_h']} | {prehled['scale']:.4f} |")
+    for v in vyrezy:
+        c = v["tile"]["core"]
+        if v["prazdny"]:
+            L.append(f"| {v['index'] + 1} | {v['popis']} | x {c['x0']:.0f}–{c['x1']:.0f}, y {c['y0']:.0f}–{c['y1']:.0f} | prázdný (bez kresby) – nečte se | – |")
+        else:
+            x, y, w, h = v["crop"]
+            L.append(f"| {v['index'] + 1} | {v['popis']}: x {x}–{x + w}, y {y}–{y + h} | x {c['x0']:.0f}–{c['x1']:.0f}, y {c['y0']:.0f}–{c['y1']:.0f} | "
+                     f"`{v['soubor']}` {v['out_w']}×{v['out_h']} | {v['scale']:.4f} |")
+    L += ["", "px skenu = poloha výřezu + px obrázku / měřítko obrázku (to počítá `sloucit.py`).", ""]
+    if knowhow:
+        L += ["## Know-how ke čtení", "", "Při nejistotě nahlédni (přednost má vždy to, co je na papíře):", ""]
+        L += [f"- [`knowhow/{k}`](knowhow/{k})" for k in knowhow]
+        L.append("")
+    L += ["## Co dál s `cteni.json`", "",
+          "**a) Zpět do appky** (telefon i PC): otevřete projekt → Kontrola → „Načíst čtení z Claude Code (cteni.json)“. Appka čtení "
+          "zkontroluje, uloží jako novou verzi (zdroj „Claude Code na PC“), přepočítá model podle kót a ukáže místa k potvrzení; pak běžný Export.", "",
+          "**b) Rovnou na PC** (v repu appky, Python s requirements.txt):", "",
+          "```", "python nastroje/z_balicku.py <balik.zip nebo složka> cteni.json vystup/ [--styl styl_kancelare.json]", "```", "",
+          "Vznikne DXF (ověřené auditem ezdxf), model JSON pro AutoCAD, PDF k tisku, náhled PNG a protokol. Model JSON pak nakreslí "
+          "AutoCAD přes MCP server `vykresy-autocad` (nástroj `nakresli_dwg`, viz `autocad/README.md` v repu). Nejistá místa "
+          "z protokolu (NEPOTVRZENO) zkontrolujte v AutoCADu nebo v appce.", ""]
+    return "\n".join(L)
+
+
+def c_cteni_sloucit(sources, W, H, schema):
+    """sloučení částí čtení v Pythonu (cteni.merge) – kontrola shody s AI.merge v prohlížeči (zápis 42)"""
+    from . import cteni
+
+    return {"ai": cteni.merge(sources, float(W), float(H), schema)}
+
+
 def _popis(styl=None):
     """blok `popis` modelu z aktuálního stavu (zdroj, styl, nejistá místa, kontroly) – zápis 39"""
     from . import model as mdl

@@ -224,6 +224,8 @@
         <div class="row">
           <button id="btnRead" class="btn primary" data-icon="search">Přečíst výkres</button>
           <button id="btnRecalc" class="btn" data-icon="refresh" disabled>Přepočítat</button>
+          <button id="btnImportCC" class="btn" data-icon="folder" title="Načíst cteni.json z balíku pro Claude Code (čtení na PC)">Načíst čtení z Claude Code</button>
+          <input id="fileCC" type="file" accept=".json,application/json" hidden>
         </div>
         <div id="readInfo" class="muted small"></div>
       </div>
@@ -289,6 +291,7 @@
         <button id="btnDlPng" class="btn wide" data-icon="image" disabled>Stáhnout vyčištěný sken</button>
         <button id="btnDlTxt" class="btn wide" data-icon="download" disabled>Stáhnout protokol (TXT)</button>
         <button id="btnPodklad" class="btn wide" data-icon="download" hidden>Jen podklad k překreslení (bez čtení – není hotový výkres)</button>
+        <button id="btnBalikCC" class="btn wide" data-icon="cpu" hidden>Balík pro Claude Code (čtení na PC)</button>
         <button id="btnBackup" class="btn wide" data-icon="archive" disabled>Záloha projektu (pro jiné zařízení)</button>
       </div>
     </div>
@@ -444,13 +447,13 @@
 <script src="js/config.js?v=2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script src="js/errlog.js?v=5"></script>
-<script src="js/pyrt.js?v=17"></script>
+<script src="js/pyrt.js?v=18"></script>
 <script src="js/img.js?v=1"></script>
 <script src="js/store.js?v=4"></script>
 <script src="js/cloud.js?v=5"></script>
-<script src="js/ai.js?v=10"></script>
+<script src="js/ai.js?v=11"></script>
 <script src="js/shoda.js?v=1"></script>
-<script src="js/historie.js?v=1"></script>
+<script src="js/historie.js?v=2"></script>
 <script src="js/corners.js?v=2"></script>
 <script src="js/diag.js?v=4"></script>
 <script src="js/flow.js?v=3"></script>
@@ -458,6 +461,6 @@
 <script src="js/multishot.js?v=6"></script>
 <script src="js/review.js"></script>
 <script src="js/pruvodce.js?v=1"></script>
-<script src="js/app.js?v=19"></script>
+<script src="js/app.js?v=20"></script>
 </body>
 </html>
