@@ -37,3 +37,6 @@ tests/out/
 
 # Projekty uživatele pro učení appky (skeny + DWG/DXF projektanta) – nikdy necommitovat, repo je veřejné
 projekty-uceni/
+
+# Instalační soubor MCP s naučeným stylem kanceláře (z projektů uživatele) – necommitovat do veřejného repa
+NASTAVENI_AUTOCAD_MCP.md
