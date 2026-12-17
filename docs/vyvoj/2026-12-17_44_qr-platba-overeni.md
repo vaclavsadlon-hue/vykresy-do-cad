@@ -278,6 +278,10 @@ Podrobně v `supabase/functions/overeni-platby/README.md`:
 
 ### Požadavky na registrační session (nic z toho jsem nevytvářel)
 
+> Stav 2026-12-17: registrační session tabulku `platby_kontrola` přidala do migrace 04 (commit e61eef0, `platba_id … on delete set null`).
+> Potvrdila, že podmíněný PATCH je v pořádku. Po zaplacení AFTER trigger vystaví fakturu, a když selže, platbu nezablokuje.
+> Appka načítá dynamicky `js/lib/qrcode-generator.js` a pak `js/platba_qr.js`; soubory se doplní sloučením obou větví.
+
 1. Tabulka **`platby_kontrola`**: `bankovni_id text`, `platba_id uuid`, `duvod text`, `castka`, `mena`, `vs`, `datum`,
    `data jsonb`, `vytvoreno`, `vyreseno_at`, `poznamka`, `unique (bankovni_id, duvod)`, RLS bez politik. Přesné SQL je
    v README funkce.

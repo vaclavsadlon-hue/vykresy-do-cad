@@ -44,7 +44,14 @@ select cron.schedule('overeni-platby', '*/10 * * * *', $$
 $$);
 ```
 
-## Požadavek na schéma (zakládá registrační session, tady se nevytváří)
+## Schéma `platby_kontrola` (založila registrační session)
+
+Hotovo v migraci `supabase/migrace/20261217_04_registrace_platby.sql` (větev `claude/registrace-platba-0ce15a`, commit e61eef0):
+sloupce podle návrhu níže, jen `platba_id … on delete set null`. RLS je zapnutá bez politik a zapisuje se service role.
+Správce tabulku čte přes `rpc platby_ke_kontrole()` a řeší přes `kontrola_vyresit(kontrola uuid, poznamka text)`.
+Po přepnutí platby na `zaplaceno` vystaví AFTER trigger fakturu (`public.doklady`); chyba faktury PATCH nezastaví.
+
+Původní návrh:
 
 Tabulka pro platby ke ruční kontrole – funkce do ní zapisuje; když chybí, posílá jen e-mail správci (z webhooku):
 
