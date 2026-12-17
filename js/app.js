@@ -1462,13 +1462,50 @@ const App = (() => {
       const paid = $('acctPaid');
       paid.hidden = !pi || pi.bezPlateb;
       if (pi && !pi.bezPlateb) {
-        paid.textContent = pi.trvaly ? 'Přístup: trvalý (účet z doby před placenou registrací).'
+        paid.textContent = pi.trvaly ? 'Přístup: trvalý, zdarma.'
           : pi.spravce && !pi.zaplaceno_at ? 'Přístup: správce.'
           : `Přístup zaplacen ${pi.zaplaceno_at ? new Date(pi.zaplaceno_at).toLocaleDateString('cs-CZ') : ''}${pi.platba && pi.platba.stav === 'zaplaceno' ? ` (VS ${pi.platba.vs}, ${czk(pi.platba.castka)})` : ''}`
             + (pi.platnost_do ? `, platí do ${new Date(pi.platnost_do).toLocaleDateString('cs-CZ')}.` : ', platí natrvalo.')
-            + (pi.doklad === 'faktura' ? ' Fakturu posíláme e-mailem.' : ' Tento řádek slouží jako potvrzení o platbě.');
+            + (pi.doklad !== 'faktura' ? ' Tento řádek slouží jako potvrzení o platbě.'
+              : (pi.doklady || []).length ? ' Faktura je níže.' : pi.zaplaceno_at ? ' Fakturu vystavíme a objeví se tu.' : '');
       }
+      renderDoklady(pi && !pi.bezPlateb ? pi.doklady || [] : []);
       $('adminBox').hidden = !s.spravce;
+    }
+  }
+
+  /* ---------------- doklady (faktury) po zaplacení (zápis 43) ---------------- */
+  let dokladKey = '';
+  function renderDoklady(list) {
+    const ol = $('dokladList'), key = list.map(d => d.id).join();
+    ol.hidden = !list.length;
+    if (key === dokladKey) return;
+    dokladKey = key; ol.innerHTML = '';
+    for (const d of list) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span><b>Faktura ${esc(d.cislo)}</b> <span class="muted small">${esc(new Date(d.vystaveno).toLocaleDateString('cs-CZ'))}</span></span>
+        <span class="row"><button class="btn small" data-icon="download" data-dl>Stáhnout PDF</button>
+        <button class="btn small" data-icon="cloud-up" data-mail>Poslat e-mailem</button>
+        ${navigator.canShare ? '<button class="btn small" data-icon="share" data-share>Sdílet</button>' : ''}</span>`;
+      li.querySelector('[data-dl]').onclick = async () => {
+        busy('Připravuji fakturu…');
+        try { const f = await Cloud.dokladPdf(d.id); idle(); Img.download(f, f.name); }
+        catch (e) { error(e, 'faktura PDF', 'Fakturu se nepodařilo připravit'); }
+      };
+      li.querySelector('[data-mail]').onclick = async () => {
+        busy('Posílám fakturu…');
+        try { const r = await Cloud.poslatDoklad(d.id); idle(); toast(`Faktura ${d.cislo} odeslána${r && r.komu ? ' na ' + r.komu : ''}.`); }
+        catch (e) { idle(); toast(e.message); }
+      };
+      const sh = li.querySelector('[data-share]');
+      if (sh) sh.onclick = async () => {
+        try {
+          const f = await Cloud.dokladPdf(d.id);
+          if (!navigator.canShare({ files: [f] })) { Img.download(f, f.name); return; }
+          await navigator.share({ files: [f], title: `Faktura ${d.cislo}` });
+        } catch (e) { if (e && e.name !== 'AbortError') toast('Sdílet nejde – fakturu si stáhněte.'); }
+      };
+      ol.appendChild(li);
     }
   }
 
@@ -1477,11 +1514,13 @@ const App = (() => {
   /** QR kód dodává js/platba_qr.js (PlatbaQR.zobraz); když ještě není, zůstane zástupný blok s údaji */
   function ensureQR() {
     if (window.PlatbaQR) return Promise.resolve(true);
-    return qrLoad || (qrLoad = new Promise((res) => {
+    // knihovna QR (MIT) musí být načtená před js/platba_qr.js – obojí dodává session „QR platba“
+    const load = (src) => new Promise((res) => {
       const sc = document.createElement('script');
-      sc.src = 'js/platba_qr.js'; sc.onload = () => res(!!window.PlatbaQR); sc.onerror = () => { sc.remove(); res(false); };
+      sc.src = src; sc.onload = () => res(true); sc.onerror = () => { sc.remove(); res(false); };
       document.head.appendChild(sc);
-    }));
+    });
+    return qrLoad || (qrLoad = (async () => (await load('js/lib/qrcode-generator.js')) && (await load('js/platba_qr.js')) && !!window.PlatbaQR)());
   }
   function renderPay(s) {
     const pi = s.pristupInfo || {};
@@ -1608,6 +1647,17 @@ const App = (() => {
       payData = null; idle(); renderAccount();
     });
     $('btnAdminLoad').addEventListener('click', loadAdmin);
+    $('fakBox').addEventListener('toggle', () => {
+      const f = ($('fakBox').open && (Cloud.status().pristupInfo || {}).fakturacni) || null;
+      if (f) { $('fakJmeno').value = f.jmeno || ''; $('fakAdresa').value = f.adresa || ''; $('fakIco').value = f.ico || ''; $('fakDic').value = f.dic || ''; }
+    });
+    $('btnFakSave').addEventListener('click', async () => {
+      const msg = $('payMsg');
+      try {
+        await Cloud.nastavFakturacni({ jmeno: $('fakJmeno').value, adresa: $('fakAdresa').value, ico: $('fakIco').value.replace(/\s+/g, ''), dic: $('fakDic').value.replace(/\s+/g, '') });
+        msg.textContent = 'Fakturační údaje uložené.'; msg.className = 'small ok';
+      } catch (e) { msg.textContent = e.message; msg.className = 'small bad'; }
+    });
     $('btnLogout').addEventListener('click', async () => {
       const s = Cloud.status();
       let loose = 0; try { loose = (await Store.list()).filter(p => !p.owner).length; } catch (e) { /* nic */ }

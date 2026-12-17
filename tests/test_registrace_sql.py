@@ -8,7 +8,9 @@ Kontroluje text supabase/migrace/20261217_04_registrace_platby.sql a navazujíc�
   * tabulka platby: RLS zapnutá, klient má jen SELECT (žádný insert/update/delete), politika jen na select,
   * platba_zalozit smí jen service_role; potvrzení/zrušení/seznam kontrolují je_spravce(),
   * všechny funkce security definer mají pevné search_path a odebrané právo PUBLIC,
-  * trvalý přístup se stávajícím účtům dává jen při přidání sloupce (opakované spuštění ho nerozdá),
+  * přístup zdarma (trvaly_pristup) dostane jen účet terkymamka, a to PŘED zapnutím zámku, v jedné transakci s pojistkou,
+  * doklady: řada čísel bez mezer, údaje prodávajícího jen v tabulce bez práv klienta, vystavení triggerem,
+    neplátce DPH jako výchozí, platby_kontrola pro session „QR platba a ověření“,
   * domluvené schéma platby (sloupce pro session „QR platba a ověření“),
   * Edge Function zalozit-platbu nebere číslo účtu odjinud než z tajemství a do repa nepatří čísla účtů.
 Skutečné chování RLS v Postgresu ověřuje supabase/testy/rls_registrace.sql (spustit v SQL editoru, vše se vrátí zpět).
@@ -20,6 +22,7 @@ import sys
 KOREN = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 MIG = os.path.join(KOREN, "supabase", "migrace", "20261217_04_registrace_platby.sql")
 FN = os.path.join(KOREN, "supabase", "functions", "zalozit-platbu", "index.ts")
+FN2 = os.path.join(KOREN, "supabase", "functions", "poslat-doklad", "index.ts")
 SQLTEST = os.path.join(KOREN, "supabase", "testy", "rls_registrace.sql")
 
 rows = []
@@ -71,14 +74,15 @@ def main():
     # ---- funkce
     funcs = re.findall(r"create or replace function public\.(\w+)\((.*?)\)\s*(returns.*?)\$\$(.*?)\$\$;", sql, re.S | re.I)
     names = [f[0] for f in funcs]
-    for f in ["ma_pristup", "je_spravce", "stav_pristupu", "platba_zalozit", "platby_cekajici", "platba_potvrdit", "platba_zrusit", "novy_uzivatel", "platby_hlidac"]:
+    for f in ["ma_pristup", "je_spravce", "stav_pristupu", "platba_zalozit", "platby_cekajici", "platba_potvrdit", "platba_zrusit", "novy_uzivatel", "platby_hlidac",
+              "vystavit_doklad", "platby_po_zaplaceni", "vystavit_chybejici_doklady", "nastav_fakturacni_udaje", "platby_ke_kontrole", "kontrola_vyresit"]:
         ok(f"funkce {f} existuje", f in names)
     for name, args, hdr, body in funcs:
         h = hdr.lower()
         if "security definer" in h:
             ok(f"{name}: security definer s pevným search_path", "set search_path = public" in h)
         ok(f"{name}: odebráno právo PUBLIC", re.search(rf"revoke all on function public\.{name}\([^)]*\) from public", low) is not None)
-        if name in ("platby_cekajici", "platba_potvrdit", "platba_zrusit"):
+        if name in ("platby_cekajici", "platba_potvrdit", "platba_zrusit", "platby_ke_kontrole", "kontrola_vyresit"):
             ok(f"{name}: kontroluje je_spravce()", "if not public.je_spravce() then raise" in body.lower())
     gz = re.findall(r"grant execute on function public\.platba_zalozit\(uuid\) to ([\w, ]+);", low)
     ok("platba_zalozit: execute jen service_role", gz == ["service_role"], str(gz))
@@ -88,14 +92,50 @@ def main():
     ok("ma_pristup: cizí uživatel jen service role / správce / SQL editor", ma and "service_role" in ma[3] and "je_spravce()" in ma[3] and "authenticator" in ma[3])
     ok("ma_pristup: platnost ve dnech z nastavení", ma and "platnost_dni is null or p.zaplaceno_at + make_interval(days => n.platnost_dni) > now()" in ma[3])
 
-    # ---- trvalý přístup jen při prvním spuštění
-    m2 = re.search(r"if not exists \(select 1 from information_schema\.columns(.*?)end if;", low, re.S)
-    ok("trvalý přístup stávajícím účtům jen při přidání sloupce", m2 and "add column trvaly_pristup" in m2.group(1) and "update public.profily set trvaly_pristup = true" in m2.group(1))
+    # ---- přístup zdarma jen pro terkymamka, před zámkem, v jedné transakci
+    ok("migrace v jedné transakci (begin … commit)", re.match(r"\s*begin;", low[low.find("begin;") - 1:]) and low.rstrip().endswith("commit;") and low.count("begin;") == 1)
+    ok("nikdo jiný hromadně trvalý přístup nedostane", "update public.profily set trvaly_pristup = true" not in low and "set trvaly_pristup = true where" not in low)
+    tk = re.findall(r"insert into public\.profily \(user_id, jmeno, trvaly_pristup\)(.*?);", low, re.S)
+    ok("příznak zdarma jen pro terkymamka@vykresy.local (založí i chybějící profil)", len(tk) == 1 and "lower(u.email) = 'terkymamka@vykresy.local'" in tk[0] and "on conflict (user_id) do update set trvaly_pristup = true" in tk[0])
+    i_flag, i_lock = low.find("insert into public.profily (user_id, jmeno, trvaly_pristup)"), low.find("foreach t in array")
+    i_stor = low.find("create policy vykresy_vlastni_")
+    ok("příznak terkymamka se nastaví PŘED zámkem (RLS dat i Storage)", 0 < i_flag < i_lock and i_flag < i_stor, f"{i_flag} < {i_lock}, {i_stor}")
+    g = low.rfind("pojistka") if False else low.rfind("terkymamka@vykresy.local")
+    ok("pojistka na konci: terkymamka bez přístupu → výjimka (rollback)", g > i_lock and "not public.ma_pristup(u)" in low[g:] and "raise exception" in low[g:] and low[g:].rstrip().endswith("commit;"))
+    ok("v kódu appky žádné jméno terkymamka (jen příznak v DB)", all("terkymamka" not in open(os.path.join(KOREN, "js", f), encoding="utf-8").read().lower() for f in ("cloud.js", "app.js")))
     ok("profily: uživatel nedostal update", not re.search(r"grant [\w, ]*update[\w, ]* on public\.profily", low))
 
     # ---- nastavení
-    ok("nastaveni: cena 500, platnost null (jednorázově), doklad potvrzeni",
-       "cena numeric(10, 2) not null default 500" in low and "platnost_dni int check" in low and "default 'potvrzeni'" in low)
+    ok("nastaveni: cena 500, platnost null (jednorázově, bez omezení), doklad faktura",
+       "cena numeric(10, 2) not null default 500" in low and "platnost_dni int check" in low and "doklad text not null default 'faktura'" in low)
+    ok("nastaveni: výchozí neplátce DPH, sazba jen jako nastavení", "dph_platce boolean not null default false" in low and "sazba_dph numeric(5, 2) not null default 21" in low)
+
+    # ---- doklady
+    ok("prodavajici: RLS bez politik a bez práv klienta", "alter table public.prodavajici enable row level security" in low
+       and "revoke all on public.prodavajici from anon, authenticated" in low and "on public.prodavajici for" not in low
+       and not re.search(r"grant [\w, ]+ on public\.prodavajici", low))
+    ok("prodavajici: v migraci žádné vyplněné údaje (insert)", "insert into public.prodavajici" not in low)
+    ok("doklady_rada: bez práv klienta", "revoke all on public.doklady_rada from anon, authenticated" in low and not re.search(r"grant [\w, ]+ on public\.doklady_rada", low))
+    ok("doklady: klient jen čte vlastní (nebo správce)", re.findall(r"grant ([\w, ]+) on public\.doklady to ([\w, ]+);", low) == [("select", "authenticated")]
+       and re.findall(r"create policy (\w+) on public\.doklady for (\w+)", low) == [("doklady_vlastni", "select")])
+    ok("doklady: číslo jedinečné, (rok, pořadí) jedinečné, jeden doklad na platbu", "cislo text not null unique" in low and "unique (rok, poradi)" in low and "platba_id uuid unique references public.platby(id) on delete set null" in low)
+    vd = next((f for f in funcs if f[0] == "vystavit_doklad"), None)
+    vb = vd[3].lower() if vd else ""
+    ok("vystavit_doklad: číslo z řady v téže transakci (bez mezer)", "on conflict (rok) do update set posledni = public.doklady_rada.posledni + 1" in vb and "lpad(c::text, 4, '0')" in vb)
+    ok("vystavit_doklad: bez údajů prodávajícího nevystaví (číslo nespotřebuje)", vb.find("if not found or (n.dph_platce and s.dic is null)") < vb.find("insert into public.doklady_rada") and "return null" in vb)
+    ok("vystavit_doklad: jen service_role", re.findall(r"grant execute on function public\.vystavit_doklad\(uuid\) to ([\w, ]+);", low) == ["service_role"])
+    ok("vystavit_doklad: datum v časovém pásmu Prahy", "europe/prague" in vb)
+    pz = next((f for f in funcs if f[0] == "platby_po_zaplaceni"), None)
+    ok("trigger dokladu po zaplacení: chyba dokladu nezruší platbu", pz and "exception when others" in pz[3].lower()
+       and "after update of stav on public.platby" in low and "new.stav = 'zaplaceno' and old.stav is distinct from 'zaplaceno'" in low)
+    ok("stav_pristupu vrací seznam dokladů", "'doklady', coalesce((select jsonb_agg" in low)
+
+    # ---- platby_kontrola (zapisuje overeni-platby, čte jen správce)
+    ok("platby_kontrola: domluvené sloupce a unique (bankovni_id, duvod)", "create table if not exists public.platby_kontrola" in low and "unique (bankovni_id, duvod)" in low
+       and "platba_id uuid references public.platby(id) on delete set null" in low and "duvod text not null" in low)
+    ok("platby_kontrola: RLS bez politik a bez práv klienta", "alter table public.platby_kontrola enable row level security" in low
+       and "revoke all on public.platby_kontrola from anon, authenticated" in low and "on public.platby_kontrola for" not in low)
+
     ok("nastaveni: klient jen čte", "grant select on public.nastaveni to anon, authenticated" in low and not re.search(r"grant [\w, ]*(insert|update)[\w, ]* on public\.nastaveni", low))
 
     # ---- Edge Function a tajemství
@@ -103,6 +143,10 @@ def main():
     ok("zalozit-platbu: účet jen z tajemství UCET_IBAN / UCET_CISLO", 'env("UCET_IBAN")' in ts and 'env("UCET_CISLO")' in ts)
     ok("zalozit-platbu: ověřuje uživatele přes /auth/v1/user", "/auth/v1/user" in ts)
     ok("zalozit-platbu: VS z databáze (platba_zalozit), ne z požadavku", "rpc/platba_zalozit" in ts and "req.json" not in ts)
+    t2 = open(FN2, encoding="utf-8").read()
+    ok("poslat-doklad: klíč a odesílatel jen z tajemství", 'env("RESEND_API_KEY")' in t2 and 'env("MAIL_FROM")' in t2 and 'env("OWNER_EMAIL")' in t2)
+    ok("poslat-doklad: příjemce jen e-mail účtu, doklad přes RLS volajícího", "to: [user.email]" in t2 and "/rest/v1/doklady?id=eq." in t2 and "anon, jwt" in t2 and "service_role" not in t2.lower().replace("supabase_service_role_key", ""))
+    ok("poslat-doklad: kontrola PDF (hlavička, velikost)", '"%PDF-"' in t2 and "MAX_PDF" in t2)
 
     # ---- žádná čísla účtů v repu (kromě testovacího nulového IBAN)
     hits = []

@@ -31,6 +31,9 @@
     ok('0 testovací cloud a registrace zapnutá', Cloud.status().fake && Cloud.status().registrace && !$('btnRegister').hidden);
     if (Cloud.user) await Cloud.logout();
     Cloud._debug.setPoll(700);                       // místo ~20 s – jinak stejná logika automatické kontroly
+    // jako public.prodavajici vyplněná majitelem – jen SMYŠLENÉ údaje (skutečné jsou jen v Supabase)
+    await be()._prodavajici({ jmeno: 'Testovací Prodávající', adresa: 'Zkušební 1\n000 00 Testov', ico: '00000000' });
+    await be()._nastavit({ doklad: 'faktura', dph_platce: false });
 
     /* ---------- 1. registrace e-mailem s potvrzením ---------- */
     const emailA = `test.${rnd()}@example.com`, heslo = 'tajneheslo1';
@@ -76,6 +79,14 @@
     await until(() => /nedorazila/.test($('payMsg').textContent), 4000);
     ok('3 „Zkontrolovat platbu“ před zaplacením', /nedorazila/.test($('payMsg').textContent), $('payMsg').textContent);
 
+    $('fakBox').open = true;
+    $('fakJmeno').value = 'Test s.r.o.'; $('fakAdresa').value = 'Odběratelská 2\n111 11 Test'; $('fakIco').value = '123'; $('fakDic').value = '';
+    $('btnFakSave').click(); await until(() => /8 číslic/.test($('payMsg').textContent), 4000);
+    ok('3 fakturační údaje: špatné IČO odmítnuto', /8 číslic/.test($('payMsg').textContent), $('payMsg').textContent);
+    $('fakIco').value = '12345678'; $('btnFakSave').click(); await until(() => /uložené/.test($('payMsg').textContent), 4000);
+    ok('3 fakturační údaje uložené (nepovinné)', /uložené/.test($('payMsg').textContent) && Cloud.status().pristupInfo.fakturacni && Cloud.status().pristupInfo.fakturacni.ico === '12345678');
+    ok('3 před zaplacením žádný doklad', Cloud.doklady().length === 0 && $('dokladList').hidden);
+
     /* ---------- 4. automatické odemčení po zaplacení ---------- */
     const bid = 'cs-' + rnd();
     const t0 = Date.now();
@@ -88,6 +99,20 @@
     await be().upsert('projekty', { id: pid, nazev: 'po zaplaceni' });
     ok('4 po zaplacení data jdou zapsat i přečíst', (await be().select('projekty', { eq: { id: pid } })).length === 1);
     ok('4 nahrání do Storage po zaplacení', !(await throws(() => be().upload(`${me}/${pid}/list.png`, new Blob(['x'], { type: 'image/png' })))));
+    // doklad (faktura) se vystaví sám po zaplacení
+    const dA = Cloud.doklady()[0];
+    const rowA = dA && (await be()._tables()).doklady.find(d => d.id === dA.id);
+    ok('4 po zaplacení vystavena faktura s číslem RRRRNNNN', !!dA && /^\d{8}$/.test(dA.cislo) && dA.cislo.slice(0, 4) === new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' }).slice(0, 4), dA && dA.cislo);
+    ok('4 faktura: neplátce DPH, 500 Kč, VS, prodávající ze serveru, odběratel z fakturačních údajů',
+      rowA && rowA.dph_platce === false && rowA.dph == null && rowA.castka === 500 && rowA.vs === vs && rowA.prodavajici.ico === '00000000'
+      && rowA.kupujici.ico === '12345678' && rowA.kupujici.email === emailA && rowA.druh === 'faktura', JSON.stringify(rowA && rowA.kupujici));
+    ok('4 v Účtu seznam faktur s tlačítky', !$('dokladList').hidden && $('dokladList').textContent.includes(dA && dA.cislo) && !!$('dokladList').querySelector('[data-dl]') && !!$('dokladList').querySelector('[data-mail]'));
+    const pdf = await Cloud.dokladPdf(dA.id);
+    const head = new TextDecoder().decode(new Uint8Array(await pdf.slice(0, 5).arrayBuffer()));
+    ok('4 faktura PDF z Pythonu (doklad.py)', head === '%PDF-' && pdf.size > 2000 && pdf.name === `faktura_${dA.cislo}.pdf`, `${pdf.name} ${pdf.size} B`);
+    const sent = await Cloud.poslatDoklad(dA.id);
+    ok('4 „Poslat e-mailem“ jen na e-mail účtu', sent && sent.odeslano && sent.komu === emailA, JSON.stringify(sent));
+    ok('4 doklady klient nemění (jen čtení)', await throws(() => be().upsert('doklady', { id: dA.id, castka: 1 }), /permission denied/));
     ok('4 dvojí započtení stejného pohybu z banky odmítnuto', await throws(() => be()._zaplatit(vs, { bankovni_id: bid })));
     ok('4 nová platba už nejde (přístup je zaplacený)', await throws(() => Cloud.zalozitPlatbu(), /už má zaplacený/));
 
@@ -114,6 +139,9 @@
     await Cloud.logout();
     await Cloud.login(emailB, heslo);
     ok('5 druhý účet po ručním potvrzení odemčený', Cloud.status().pristup === true && !locked());
+    const dB = Cloud.doklady();
+    ok('5 druhý účet: vlastní faktura s dalším číslem v řadě (bez mezer)', dB.length === 1 && +dB[0].cislo === +dA.cislo + 1, `${dA.cislo} → ${dB[0] && dB[0].cislo}`);
+    ok('5 RLS: cizí doklad nejde číst ani poslat', (await be().select('doklady', { eq: { id: dA.id } })).length === 0 && await throws(() => Cloud.poslatDoklad(dA.id)));
 
     /* ---------- 6. platnost ve dnech (roční varianta) a trvalý přístup ---------- */
     await be()._nastavit({ platnost_dni: 365 });
@@ -131,7 +159,18 @@
     await Cloud.register(jm, 'heslo123');            // účet jménem (jako starý společný účet)
     ok('6 účet bez platby zamčený', Cloud.status().pristup === false);
     await be()._trvaly(true); await Cloud.refreshAccess();
-    ok('6 trvalý přístup (stávající účty) odemyká bez platby', Cloud.status().pristup === true && !locked() && /trvalý/.test($('acctPaid').textContent));
+    ok('6 příznak přístupu zdarma (trvaly_pristup, nastavuje jen SQL) odemyká bez platby', Cloud.status().pristup === true && !locked() && /trvalý, zdarma/.test($('acctPaid').textContent));
+    // jako účet terkymamka po migraci: příznak už je nastavený PŘED přihlášením → karta platby se nesmí ukázat ani na okamžik
+    await Cloud.logout();
+    let payShown = 0, wasLocked = 0;
+    const mo = new MutationObserver(() => { if (!$('acctPay').hidden) payShown++; if (Cloud.user && locked()) wasLocked++; });
+    mo.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['hidden', 'class'] });
+    await submitLogin(jm, 'heslo123', false);
+    await until(() => Cloud.status().pristup === true, 4000); await wait(1500);
+    mo.disconnect();
+    ok('6 účet zdarma: po přihlášení nikdy karta platby ani zámek', Cloud.user && Cloud.status().pristup === true && payShown === 0 && wasLocked === 0 && $('acctPay').hidden, `karta ${payShown}×, zámek ${wasLocked}×`);
+    ok('6 účet zdarma: žádná platba ani faktura', Cloud.doklady().length === 0 && !(await be()._tables()).platby.some(p => p.user_id === Cloud.user.id));
+    ok('6 účet zdarma: nová platba nejde založit', await throws(() => Cloud.zalozitPlatbu(), /už má zaplacený/));
     await Cloud.logout();
     ok('7 po odhlášení zase zamčeno', locked() && !$('acctOut').hidden);
   } catch (e) {

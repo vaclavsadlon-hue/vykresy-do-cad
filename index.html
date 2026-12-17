@@ -107,7 +107,15 @@
         <button id="btnPayCheck" class="btn" data-icon="refresh" hidden>Zkontrolovat platbu</button>
         <button id="btnPayLogout" class="btn" data-icon="logout">Odhlásit</button>
       </div>
-      <p class="small muted">Po připsání platby se appka odemkne sama (stav se kontroluje každých pár desítek sekund). Potvrzení najdete v Účtu.</p>
+      <details id="fakBox" class="small"><summary>Fakturační údaje (nepovinné)</summary>
+        <p class="small muted">Když chcete fakturu na firmu nebo jméno, vyplňte je před zaplacením. Jinak bude na faktuře jen e-mail účtu.</p>
+        <label>Jméno / firma <input id="fakJmeno" maxlength="120" autocomplete="organization"></label>
+        <label>Adresa <textarea id="fakAdresa" rows="2" maxlength="300" autocomplete="street-address"></textarea></label>
+        <label>IČO <input id="fakIco" maxlength="8" inputmode="numeric"></label>
+        <label>DIČ <input id="fakDic" maxlength="14"></label>
+        <button id="btnFakSave" class="btn small" data-icon="check">Uložit údaje</button>
+      </details>
+      <p class="small muted">Po připsání platby se appka odemkne sama (stav se kontroluje každých pár desítek sekund). Fakturu pak najdete v Účtu.</p>
     </div>
     <div id="acctIn" class="card" hidden>
       <div class="acct-user"><span class="avatar" data-icon="user"></span><div><p>Přihlášen(a) jako <b id="acctName"></b></p>
@@ -120,6 +128,7 @@
       </div>
       <ol id="histList" class="list hist" hidden></ol>
       <p id="acctPaid" class="small muted" hidden></p>
+      <ol id="dokladList" class="list" hidden></ol>
       <details id="adminBox" class="small" hidden><summary>Správa plateb (správce)</summary>
         <p class="small muted">Čekající platby. „Potvrdit platbu“ použijte, jen když peníze na účtu opravdu jsou a automatické ověření je nenašlo.</p>
         <button id="btnAdminLoad" class="btn small" data-icon="refresh">Načíst čekající platby</button>
@@ -468,7 +477,7 @@
 <script src="js/config.js?v=3"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script src="js/errlog.js?v=5"></script>
-<script src="js/pyrt.js?v=18"></script>
+<script src="js/pyrt.js?v=19"></script>
 <script src="js/img.js?v=1"></script>
 <script src="js/store.js?v=4"></script>
 <script src="js/cloud.js?v=6"></script>

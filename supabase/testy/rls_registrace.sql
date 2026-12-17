@@ -18,7 +18,25 @@ insert into auth.users (id, email, aud, role, raw_user_meta_data, email_confirme
   ('00000000-0000-4000-8000-0000000000b2', 'rls-test-b@example.test', 'authenticated', 'authenticated', '{}', now(), now(), now()),
   ('00000000-0000-4000-8000-0000000000c3', 'rls-test-c@example.test', 'authenticated', 'authenticated', '{}', now(), now(), now());
 update public.profily set spravce = true where user_id = '00000000-0000-4000-8000-0000000000c3';
-update public.nastaveni set platnost_dni = null where id;
+update public.nastaveni set platnost_dni = null, doklad = 'faktura', dph_platce = false where id;
+-- smyšlený prodávající jen pro test (když už skutečný je vyplněný, zůstane – rollback na konci nic nezmění)
+insert into public.prodavajici (jmeno, adresa, ico) values ('Testovací Prodávající', 'Zkušební 1, 000 00 Testov', '00000000')
+  on conflict (id) do nothing;
+
+do $$
+declare u uuid;
+begin
+  select id into u from auth.users where lower(email) = 'terkymamka@vykresy.local';
+  if u is null then raise notice 'OK (účet terkymamka v tomto projektu není – kontrola přístupu zdarma přeskočena)';
+  elsif not public.ma_pristup(u) or not (select trvaly_pristup from public.profily where user_id = u) then
+    raise exception 'CHYBA: účet terkymamka nemá přístup zdarma';
+  else raise notice 'OK účet terkymamka má přístup zdarma (trvaly_pristup) bez platby';
+  end if;
+  if exists (select 1 from public.profily p join auth.users x on x.id = p.user_id
+             where p.trvaly_pristup and lower(x.email) <> 'terkymamka@vykresy.local') then
+    raise notice 'POZOR: přístup zdarma mají i jiné účty než terkymamka (zkontrolujte, zda je to záměr)';
+  end if;
+end $$;
 
 do $$
 begin
@@ -182,6 +200,63 @@ select pg_temp.jako('00000000-0000-4000-8000-0000000000b2');
 do $$ begin
   if not public.ma_pristup() then raise exception 'CHYBA: B po ručním potvrzení nemá přístup'; end if;
   raise notice 'OK B po ručním potvrzení odemčený';
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------- doklady (faktury) po zaplacení
+do $$
+declare a int; b int;
+begin
+  select poradi into a from public.doklady where vs = (select vs_a from t_vs);
+  select poradi into b from public.doklady where vs = (select vs_b from t_vs);
+  if a is null or b is null then raise exception 'CHYBA: po zaplacení (banka i ručně) nevznikl doklad'; end if;
+  if b <> a + 1 then raise exception 'CHYBA: čísla dokladů nejdou popořadě (% → %)', a, b; end if;
+  if exists (select 1 from public.doklady where vs in ((select vs_a from t_vs), (select vs_b from t_vs))
+             and (dph_platce or dph is not null or druh <> 'faktura' or prodavajici->>'ico' is null)) then
+    raise exception 'CHYBA: doklad neplátce má DPH nebo chybí IČO prodávajícího';
+  end if;
+  raise notice 'OK doklady vystavené triggerem, čísla popořadě bez mezer (%, %)', a, b;
+end $$;
+select pg_temp.jako('00000000-0000-4000-8000-0000000000a1');
+do $$
+begin
+  if (select count(*) from public.doklady) <> 1 then raise exception 'CHYBA: A vidí cizí doklady'; end if;
+  if jsonb_array_length(public.stav_pristupu()->'doklady') <> 1 then raise exception 'CHYBA: stav_pristupu nevrací doklad'; end if;
+  raise notice 'OK A vidí jen svůj doklad (i ve stav_pristupu)';
+  begin
+    perform 1 from public.prodavajici;
+    raise exception 'CHYBA: klient čte údaje prodávajícího';
+  exception when insufficient_privilege then raise notice 'OK údaje prodávajícího klient nečte';
+  end;
+  begin
+    update public.doklady set castka = 1;
+    raise exception 'CHYBA: klient mění doklad';
+  exception when insufficient_privilege then raise notice 'OK doklad klient nezmění';
+  end;
+  begin
+    perform public.vystavit_doklad(gen_random_uuid());
+    raise exception 'CHYBA: klient volá vystavit_doklad';
+  exception when insufficient_privilege then raise notice 'OK vystavit_doklad jen service role';
+  end;
+  begin
+    perform 1 from public.platby_kontrola;
+    raise exception 'CHYBA: klient čte platby_kontrola';
+  exception when insufficient_privilege then raise notice 'OK platby_kontrola klient nečte';
+  end;
+  begin
+    perform public.platby_ke_kontrole();
+    raise exception 'CHYBA: nesprávce čte platby ke kontrole';
+  exception when insufficient_privilege then raise notice 'OK platby ke kontrole jen správce';
+  end;
+  perform public.nastav_fakturacni_udaje('{"jmeno": "Test s.r.o.", "ico": "12345678"}');
+  if (select fakturacni->>'ico' from public.profily where user_id = auth.uid()) <> '12345678' then raise exception 'CHYBA: fakturační údaje se neuložily'; end if;
+  raise notice 'OK fakturační údaje uložené přes nastav_fakturacni_udaje';
+end $$;
+reset role;
+select pg_temp.jako('00000000-0000-4000-8000-0000000000c3');
+do $$ begin
+  perform public.platby_ke_kontrole();
+  raise notice 'OK správce čte platby ke kontrole';
 end $$;
 reset role;
 

@@ -128,6 +128,16 @@ const Cloud = (() => {
         }
         return r.data;
       },
+      /** Edge Function poslat-doklad (PDF dokladu e-mailem na adresu účtu) */
+      async poslatDoklad(id, pdfBase64) {
+        const r = await sb.functions.invoke('poslat-doklad', { method: 'POST', body: { doklad_id: id, pdf_base64: pdfBase64 } });
+        if (r.error) {
+          let b = null; try { b = await r.error.context.json(); } catch (e) { /* bez těla */ }
+          const sc = (r.error.context && r.error.context.status) || 0;
+          throw new CloudError(b ? `${b.chyba || ''}: ${b.zprava || ''}` : (r.error.message || 'poslat-doklad selhala'), sc);
+        }
+        return r.data;
+      },
       async signIn(email, password) {
         const r = await sb.auth.signInWithPassword({ email, password });
         if (r.error) throw new CloudError(r.error.message, r.error.status);
@@ -224,8 +234,9 @@ const Cloud = (() => {
     async function tables() { return (await kget('tables')) || {}; }
     /* --- registrace s platbou: stejná pravidla jako migrace 20261217_04 (ma_pristup, RLS, platby) --- */
     const DATA = ['projekty', 'skeny', 'cteni', 'vysledky', 'operace'];        // RLS: vlastní řádky A ma_pristup
-    const READONLY = ['platby', 'profily', 'nastaveni'];                         // klient jen čte
-    const NAST0 = { cena: 500, mena: 'CZK', platnost_dni: null, doklad: 'potvrzeni', zprava: 'Vykresy do CAD' };
+    const READONLY = ['platby', 'profily', 'nastaveni', 'doklady'];              // klient jen čte
+    const NAST0 = { cena: 500, mena: 'CZK', platnost_dni: null, doklad: 'faktura', dph_platce: false, sazba_dph: 21,
+      predmet: 'Registrace a přístup do aplikace Výkresy do CAD (jednorázově, bez omezení doby)', zprava: 'Vykresy do CAD' };
     const TEST_IBAN = 'CZ3200000000000000001234';                                // testovací, neexistující účet
     const nast = async () => ({ ...NAST0, ...((await kget('nastaveni')) || {}) });
     const platne = (p, n) => p.stav === 'zaplaceno' && (n.platnost_dni == null || Date.parse(p.zaplaceno_at) + n.platnost_dni * 864e5 > Date.now());
@@ -234,6 +245,24 @@ const Cloud = (() => {
       const pr = (t.profily || []).find(r => r.user_id === me);
       if (pr && (pr.trvaly_pristup || pr.spravce)) return true;
       return (t.platby || []).some(p => p.user_id === me && platne(p, n));
+    }
+    const pragDate = (iso) => new Date(iso || Date.now()).toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+    /** jako public.vystavit_doklad: doklad k zaplacené platbě, číslo RRRR + 4 místa popořadě; bez prodávajícího nic */
+    async function vystavitDoklad(t, p) {
+      const n = await nast(), d = t.doklady = t.doklady || [];
+      if (p.stav !== 'zaplaceno' || n.doklad !== 'faktura' || d.some(x => x.platba_id === p.id)) return null;
+      const s = await kget('prodavajici');
+      if (!s || (n.dph_platce && !s.dic)) return null;
+      const dnes = pragDate(), rok = +dnes.slice(0, 4), rada = t.doklady_rada = t.doklady_rada || {};
+      const poradi = rada[rok] = (rada[rok] || 0) + 1;
+      const pr = (t.profily || []).find(r => r.user_id === p.user_id) || {};
+      const u = ((await kget('users')) || []).find(x => x.id === p.user_id) || {};
+      const zaklad = n.dph_platce ? Math.round(p.castka / (1 + n.sazba_dph / 100) * 100) / 100 : null;
+      const row = { id: crypto.randomUUID(), cislo: rok + String(poradi).padStart(4, '0'), rok, poradi, platba_id: p.id, user_id: p.user_id,
+        druh: n.dph_platce ? 'danovy_doklad' : 'faktura', vystaveno: dnes, datum_platby: pragDate(p.zaplaceno_at), castka: p.castka, mena: p.mena,
+        dph_platce: !!n.dph_platce, sazba_dph: n.dph_platce ? n.sazba_dph : null, zaklad, dph: n.dph_platce ? Math.round((p.castka - zaklad) * 100) / 100 : null,
+        predmet: n.predmet, vs: p.vs, prodavajici: { ...s }, kupujici: { ...(pr.fakturacni || {}), ...(u.email ? { email: u.email } : {}) }, vytvoreno: nowIso() };
+      d.push(row); return row;
     }
     const isAdmin = async (me) => { const pr = ((await tables()).profily || []).find(r => r.user_id === me); return !!(pr && pr.spravce); };
     const denied = (table) => new CloudError(`permission denied for table ${table}`, 403);
@@ -301,6 +330,7 @@ const Cloud = (() => {
         if (!p) throw new CloudError('platba_neceka', 400);
         if (o.bankovni_id && a.some(x => x.bankovni_id === o.bankovni_id)) throw new CloudError('duplicate key value violates unique constraint "platby_bankovni_id_key"', 409);
         Object.assign(p, { stav: 'zaplaceno', zaplaceno_at: o.kdy || nowIso(), zdroj_overeni: o.zdroj || 'banka', bankovni_id: o.bankovni_id || null });
+        await vystavitDoklad(t, p);                                                   // trigger platby_doklad_upd
         await kput('tables', t); return { ...p };
       },
       /** test: aktuálnímu uživateli zaplatit (jako ruční potvrzení správcem) – pro testy, které platbu neřeší */
@@ -308,6 +338,19 @@ const Cloud = (() => {
       async _spravce(on = true, userId) { const t = await tables(); const pr = (t.profily || []).find(r => r.user_id === (userId || uid())); if (pr) pr.spravce = !!on; await kput('tables', t); },
       async _trvaly(on = true, userId) { const t = await tables(); const pr = (t.profily || []).find(r => r.user_id === (userId || uid())); if (pr) pr.trvaly_pristup = !!on; await kput('tables', t); },
       async _upravPlatbu(vs, o) { const t = await tables(); const p = (t.platby || []).find(x => x.vs === vs); if (!p) throw new Error('neznámý VS'); Object.assign(p, o); await kput('tables', t); },
+      /** Edge Function poslat-doklad – testovací režim jen zaznamená „odeslaný“ e-mail */
+      async poslatDoklad(id, pdfBase64) {
+        await gate(); const me = uid();
+        if (!pdfBase64 || !atob(pdfBase64).startsWith('%PDF-')) throw new CloudError('spatne_pdf', 400);
+        const d = ((await tables()).doklady || []).find(x => x.id === id && x.user_id === me);
+        if (!d) throw new CloudError('doklad_nenalezen', 404);
+        const u = ((await kget('users')) || []).find(x => x.id === me) || {};
+        if (String(u.email || '').toLowerCase().endsWith('@' + DOMAIN)) throw new CloudError('bez_emailu: Účet nemá skutečný e-mail.', 400);
+        const out = (await kget('odeslane')) || []; out.push({ cislo: d.cislo, komu: u.email, t: nowIso() }); await kput('odeslane', out);
+        return { odeslano: true, komu: u.email };
+      },
+      /** test: majitel vyplnil public.prodavajici (jen smyšlené údaje!) */
+      async _prodavajici(o) { await kput('prodavajici', o); },
       async _nastavit(o) { await kput('nastaveni', { ...((await kget('nastaveni')) || {}), ...o }); },
       async upsert(table, rows) {
         await gate(); const me = uid();
@@ -380,9 +423,24 @@ const Cloud = (() => {
             return {
               pristup: await maPristup(me, t), trvaly: !!pr.trvaly_pristup, spravce: !!pr.spravce, jmeno: pr.jmeno || null,
               zaplaceno_at: last, platnost_do: n.platnost_dni != null && last ? new Date(Date.parse(last) + n.platnost_dni * 864e5).toISOString() : null,
-              cena: n.cena, mena: n.mena, platnost_dni: n.platnost_dni, doklad: n.doklad,
+              cena: n.cena, mena: n.mena, platnost_dni: n.platnost_dni, doklad: n.doklad, dph_platce: !!n.dph_platce, fakturacni: pr.fakturacni || null,
+              doklady: (t.doklady || []).filter(d => d.user_id === me).sort((a, b) => (a.cislo < b.cislo ? 1 : -1)).map(d => ({ id: d.id, cislo: d.cislo, vystaveno: d.vystaveno })),
               platba: p && { id: p.id, vs: p.vs, castka: p.castka, mena: p.mena, stav: p.stav, vytvoreno: p.vytvoreno, zaplaceno_at: p.zaplaceno_at, zdroj_overeni: p.zdroj_overeni },
             };
+          }
+          case 'nastav_fakturacni_udaje': {
+            if (!me) throw new CloudError('neprihlasen', 401);
+            const u = args.udaje || {}, v = {};
+            for (const [k, max] of [['jmeno', 120], ['adresa', 300], ['ico', 20], ['dic', 20]]) { const x = String(u[k] || '').trim().slice(0, max); if (x) v[k] = k === 'dic' ? x.toUpperCase() : x; }
+            if (v.ico && !/^[0-9]{8}$/.test(v.ico)) throw new CloudError('ico_neplatne', 400);
+            if (v.dic && !/^[A-Z]{2}[0-9A-Z]{2,12}$/.test(v.dic)) throw new CloudError('dic_neplatne', 400);
+            const pr = (t.profily || []).find(r => r.user_id === me); if (pr) pr.fakturacni = Object.keys(v).length ? v : null;
+            await kput('tables', t); return v;
+          }
+          case 'vystavit_chybejici_doklady': {
+            await jenSpravce(); let k = 0;
+            for (const p of (t.platby || []).filter(x => x.stav === 'zaplaceno').sort((a, b) => (a.zaplaceno_at > b.zaplaceno_at ? 1 : -1))) if (await vystavitDoklad(t, p)) k++;
+            await kput('tables', t); return k;
           }
           case 'platby_cekajici': {
             await jenSpravce();
@@ -395,7 +453,7 @@ const Cloud = (() => {
             await jenSpravce();
             const p = (t.platby || []).find(x => x.id === args.platba && x.stav === 'ceka');
             if (!p) throw new CloudError('platba_neceka', 400);
-            if (name === 'platba_potvrdit') Object.assign(p, { stav: 'zaplaceno', zaplaceno_at: nowIso(), zdroj_overeni: 'rucne', potvrdil: me });
+            if (name === 'platba_potvrdit') { Object.assign(p, { stav: 'zaplaceno', zaplaceno_at: nowIso(), zdroj_overeni: 'rucne', potvrdil: me }); await vystavitDoklad(t, p); }
             else p.stav = 'zruseno';
             await kput('tables', t); return { ...p };
           }
@@ -425,7 +483,7 @@ const Cloud = (() => {
     };
     // zápisy (čti–uprav–zapiš celé „tables“) za sebou, jinak by se souběžné zápisy přepisovaly
     let lockP = Promise.resolve();
-    for (const k of ['signUp', 'zalozitPlatbu', '_zaplatit', '_spravce', '_trvaly', '_upravPlatbu', 'upsert', 'remove', 'request', 'rpc']) {
+    for (const k of ['signUp', 'zalozitPlatbu', '_zaplatit', '_spravce', '_trvaly', '_upravPlatbu', '_prodavajici', 'upsert', 'remove', 'request', 'rpc']) {
       const f = api[k];
       api[k] = function (...a) { const r = lockP.then(() => f.apply(api, a)); lockP = r.catch(() => {}); return r; };
     }
@@ -632,6 +690,44 @@ const Cloud = (() => {
     const p = await be.rpc('platba_potvrdit', { platba: id });
     op('platba', `platba ${p && p.vs} potvrzena ručně`, { vs: p && p.vs, platba: id });
     return p;
+  }
+  /** doklady (faktury) přihlášeného účtu ze stav_pristupu: [{id, cislo, vystaveno}] */
+  function doklady() { return (st.pristupInfo && st.pristupInfo.doklady) || []; }
+  /** celý řádek dokladu (RLS: jen vlastní) → PDF přes Python (doklad.py); vrací File */
+  async function dokladPdf(id) {
+    if (!user || !be || !st.ready) throw new Error('Nejste přihlášeni nebo server není dostupný.');
+    const rows = await be.select('doklady', { eq: { id } });
+    if (!rows || !rows.length) throw new Error('Doklad se nenašel.');
+    const r = await PY.call('doklad_pdf', { doklad: rows[0] });
+    const f = r.files[0];
+    return new File([r._bin.subarray(f.offset, f.offset + f.size)], f.name, { type: 'application/pdf' });
+  }
+  /** pošle doklad e-mailem na adresu účtu (Edge Function poslat-doklad) */
+  async function poslatDoklad(id) {
+    if (!user || !be || !st.ready) throw new Error('Nejste přihlášeni nebo server není dostupný.');
+    if (!be.poslatDoklad) throw new Error('Posílání e-mailem tu není – PDF si stáhněte.');
+    const f = await dokladPdf(id);
+    const u8 = new Uint8Array(await f.arrayBuffer()); let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    try { return await be.poslatDoklad(id, btoa(bin)); }
+    catch (e) {
+      const m = (e && e.message) || '';
+      if (/nenastaveno/.test(m)) throw new Error('Posílání e-mailem zatím není na serveru nastavené – PDF si stáhněte.');
+      if (/bez_emailu/.test(m)) throw new Error('Účet nemá e-mail – PDF si stáhněte nebo pošlete přes Sdílet.');
+      if (classify(e).net) throw new Error('Bez spojení se serverem – zkontrolujte internet.');
+      throw new Error('E-mail se nepodařilo poslat: ' + m);
+    }
+  }
+  /** nepovinné fakturační údaje odběratele (platí pro doklady vystavené potom) */
+  async function nastavFakturacni(udaje) {
+    if (!user || !be || !st.ready) throw new Error('Nejste přihlášeni nebo server není dostupný.');
+    try { const v = await be.rpc('nastav_fakturacni_udaje', { udaje }); await refreshAccess(); return v; }
+    catch (e) {
+      const m = (e && e.message) || '';
+      if (/ico_neplatne/.test(m)) throw new Error('IČO má mít 8 číslic.');
+      if (/dic_neplatne/.test(m)) throw new Error('DIČ má tvar CZ a číslice.');
+      throw e;
+    }
   }
   async function zrusitPlatbu(id) { if (!st.spravce) throw new Error('Jen pro správce.'); return be.rpc('platba_zrusit', { platba: id }); }
 
@@ -910,7 +1006,7 @@ const Cloud = (() => {
   return {
     init, status, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
     register, login, logout, deleteAccount, normName, requestAccess, resendConfirm, isEmail,
-    refreshAccess, zalozitPlatbu, cekajiciPlatby, potvrditPlatbu, zrusitPlatbu,
+    refreshAccess, zalozitPlatbu, cekajiciPlatby, potvrditPlatbu, zrusitPlatbu, doklady, dokladPdf, poslatDoklad, nastavFakturacni,
     op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, shareLink, deleteProject, adopt,
     listProjects, fetchProject, history, flush, kick: () => kick(0), newId,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,
