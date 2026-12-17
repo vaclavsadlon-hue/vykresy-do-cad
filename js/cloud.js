@@ -147,6 +147,12 @@ const Cloud = (() => {
         if (r.error || !r.data) throw new CloudError('Odkaz ke stažení nejde vytvořit: ' + ((r.error && r.error.message) || path), (r.error && (r.error.status || r.error.statusCode)) || 0);
         return r.data.signedUrl;
       },
+      /** zápis 45: podepsaný odkaz do soukromého bucketu „soukrome“ (RLS: čte jen ma_pristup(auth.uid())) */
+      async signedUrlSoukrome(path, seconds, downloadName) {
+        const r = await sb.storage.from('soukrome').createSignedUrl(path, seconds, downloadName ? { download: downloadName } : undefined);
+        if (r.error || !r.data) throw new CloudError('Odkaz nejde vytvořit: ' + ((r.error && r.error.message) || path), (r.error && (r.error.status || r.error.statusCode)) || 400);
+        return r.data.signedUrl;
+      },
       async removeFiles(paths) {
         for (let i = 0; i < paths.length; i += 100) {
           const r = await sb.storage.from(BUCKET).remove(paths.slice(i, i + 100));
@@ -269,6 +275,17 @@ const Cloud = (() => {
         const b = await kget('file:' + path); if (!b) throw new CloudError('Object not found', 404);
         return URL.createObjectURL(b);                     // testovací režim: místní odkaz místo podepsané URL
       },
+      /** zápis 45: soukromý bucket „soukrome“ se zástupným ma_pristup (F.maPristup true/false, jinak zaplacený řádek v platby) */
+      async signedUrlSoukrome(path) {
+        await gate(); const me = uid();
+        const maPristup = typeof F.maPristup === 'boolean' ? F.maPristup
+          : ((await tables()).platby || []).some(r => r.user_id === me && (r.zaplaceno === true || ['zaplaceno', 'potvrzeno'].includes(r.stav)));
+        if (!maPristup) throw new CloudError('Object not found', 400);          // jako Storage: RLS soubor skryje
+        const b = await kget('soukrome:' + path); if (!b) throw new CloudError('Object not found', 404);
+        return URL.createObjectURL(b);
+      },
+      /** test: správce nahrál soubor do „soukrome“ (v ostrém provozu nastroje/nahraj_mcp_soubor.py) */
+      async _putSoukrome(path, blob) { await kput('soukrome:' + path, blob); },
       async removeFiles(paths) { await gate(); const me = uid(); for (const p of paths) if (p.split('/')[0] === me) await kdel('file:' + p); },
       async _files() { const d = await db(); return new Promise(res => { const r = d.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result.filter(k => String(k).startsWith('file:'))); }); },
       async _tables() { return tables(); },
@@ -648,6 +665,15 @@ const Cloud = (() => {
       owner: user.id, cloudSheet: row.list_cesta, sheetPng: new Blob([png], { type: 'image/png' }),
     };
   }
+  /* ================================================================ zápis 45: instalační soubor MCP (samostatný blok kvůli slučování) */
+  /** podepsaný odkaz na plnou verzi NASTAVENI_AUTOCAD_MCP.md → {url} nebo {url: null, duvod: 'ucet'|'offline'|'pristup'|'sit'} */
+  async function mcpSouborUrl() {
+    if (!be || !user || !st.ready) return { url: null, duvod: 'ucet' };
+    if (!navigator.onLine) return { url: null, duvod: 'offline' };
+    if (!be.signedUrlSoukrome) return { url: null, duvod: 'pristup' };
+    try { return { url: await be.signedUrlSoukrome('NASTAVENI_AUTOCAD_MCP.md', 600, 'NASTAVENI_AUTOCAD_MCP.md') }; }
+    catch (e) { const c = classify(e); return { url: null, duvod: c.net ? 'sit' : 'pristup', chyba: c.message }; }
+  }
   async function history(pid, limit = 200) {
     if (!user || !st.ready) return [];
     return be.select('operace', { eq: pid ? { projekt_id: pid } : {}, order: 'kdy', limit });
@@ -657,7 +683,7 @@ const Cloud = (() => {
     init, status, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
     register, login, logout, deleteAccount, normName, requestAccess,
     op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, shareLink, deleteProject, adopt,
-    listProjects, fetchProject, history, flush, kick: () => kick(0), newId,
+    listProjects, fetchProject, history, mcpSouborUrl, flush, kick: () => kick(0), newId,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,
     _debug: { get be() { return be; }, classify, enqueue, run },
   };
