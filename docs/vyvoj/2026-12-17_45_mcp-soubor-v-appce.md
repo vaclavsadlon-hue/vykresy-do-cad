@@ -107,3 +107,13 @@ Styl kanceláře je naučený z projektů uživatele, proto nesmí do veřejnéh
 - Plná verze se teď udržuje ručně. Když se obecná verze změní, plnou je potřeba upravit stejně a nahrát znovu.
   Šlo by ji skládat skriptem z obecné verze a místního `styl_kancelare.json`.
 - `balik_cc` kontrola výřezů: prověřit na čisté `tests/data/foto.jpg` z `make_synthetic.py` (v CI).
+
+## Nasazení (dělá hlavní session po sloučení všech tří větví)
+Na ostrém Supabase jsem nic nespustil. Udělal jsem jen čtecí kontrolu v SQL Editoru (2026-12-17):
+`ma_pristup` 0, tabulka `platby` 0, bucket `soukrome` 0. Dashboard ten dotaz uložil jako „Untitled query“
+mezi soukromé dotazy, jde smazat. Pořadí podle hlavní session:
+1. migrace 04 (registrace, zámek přes RLS),
+2. trvalý přístup pro stávající účet,
+3. nasazení appky,
+4. migrace 09 (bucket `soukrome`),
+5. nahrání plné verze (`nastroje/nahraj_mcp_soubor.py`, nebo Storage v dashboardu).
