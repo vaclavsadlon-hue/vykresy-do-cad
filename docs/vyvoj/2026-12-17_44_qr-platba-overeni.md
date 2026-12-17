@@ -126,20 +126,47 @@ Katalog API ČS (<https://developers.erstegroup.com/docs/apis/bank.csas>) má t�
 - **Shrnutí:** agregátor znamená prostředníka, nižší frekvenci (PSD2 bez přítomnosti uživatele až 4×/den), obnovu souhlasu
   a často firmu. Pro jeden vlastní účet u ČS nemá oproti Premium API žádnou výhodu.
 
-### d) Platební brány
+### d) Platební brány (uživatel je OSVČ s IČO, neplátce DPH, platba 500 Kč jednorázově)
 
-Ceny jsou z veřejných ceníků 2026-12-17, bez DPH a bez smluvních slev.
+Upřesnění zadání během práce: uživatel **má IČO**, **není plátce DPH** a registrace je **jednorázová platba 500 Kč**,
+ne opakovaná. Brány jsou tedy reálná možnost. Opakované platby se neřeší. Číslo IČO nepatří do repa; kdyby ho kód potřeboval
+(například na doklad), patří do Supabase secrets nebo do tabulky `nastaveni`, kterou vyplní uživatel.
 
-| brána | měsíčně | QR / převod | karta | IČO | zdroj |
-|---|---|---|---|---|---|
-| GoPay | Start 12 měs. zdarma, pak 80 Kč | QR i online převod 0,95 % (500 Kč → 4,75 Kč) + 10 Kč za vyúčtování | 0,95 % | **ano** („Stačí vaše údaje a IČO“) | <https://www.gopay.com/cs/cena/>, <https://www.gopay.com/cs/> |
-| Comgate | Start zdarma | převod v ČR 1 % (Profi 0,62 %) | 1 % (Profi 0,67 % + 1 Kč) | formulář chce IČ | <https://www.comgate.eu/cs/ceniky-platebni-brany> |
-| ThePay | 139 Kč do obratu 250 tis. | sazba QR neověřena (sazebník je PDF) | 0,99 % | neověřeno | <https://www.thepay.eu/cs/cenove-hladiny/> |
-| Stripe | 0 Kč | Pay by Bank 0,5 % + 6,50 Kč (500 Kč → 9 Kč), QR nenalezeno | EEA 1,5 % + 6,50 Kč (500 Kč → 14 Kč) | neověřeno | <https://stripe.com/cz/pricing> |
+Ceny jsou z veřejných ceníků 2026-12-17, bez smluvních slev. Poplatek je spočítaný z jedné platby 500 Kč.
 
-Brány potvrdí platbu okamžitě a mají ověřený webhook (v jejich API dokumentaci, tu jsem nečetl). Výplata jde na účet u ČS,
-u Comgate „obvykle druhý den“. Všechny ale znamenají **IČO** (u GoPay výslovně), smlouvu a onboarding. To je otevřené
-rozhodnutí uživatele (IČO, doklady), viz níže.
+| brána / tarif | měsíčně | QR / bankovní převod z 500 Kč | karta z 500 Kč | zdroj |
+|---|---|---|---|---|
+| GoPay Start | 0 Kč 12 měsíců, pak 80 Kč (do obratu 50 tis./měs.) | 0,95 % = **4,75 Kč** | 0 Kč (akce 12 měs. do 50 tis./měs.), pak 4,75 Kč | <https://www.gopay.com/cs/cena/> |
+| GoPay (všechny tarify) | – | + „Vyúčtování a převod na váš účet v bance 10 Kč“ (ze stránky není jasné, zda za platbu, nebo za dávku) | | tamtéž |
+| Comgate Start | 0 Kč, po 6 měsících přechod na Easy (100 Kč/měs. pod obratem 100 tis.) | 1 % = **5,00 Kč** | 0 Kč do 50 tis./měs. prvních 6 měs. | <https://www.comgate.eu/cs/ceniky-platebni-brany> |
+| Comgate Profi | 100 Kč pod obratem 100 tis./měs. | 0,62 % = 3,10 Kč | 0,67 % + 1 Kč = 4,35 Kč | tamtéž |
+| ThePay | 139 Kč do obratu 250 tis./měs. | 0,99 % = 4,95 Kč (souhrnná sazba, QR zvlášť neověřeno) | 4,95 Kč | <https://www.thepay.eu/cs/cenove-hladiny/> |
+| Stripe | 0 Kč | český QR/převod v CZK **nenalezen** (jen SEPA v EUR) | 1,5 % + 6,50 Kč = **14 Kč** | <https://stripe.com/cz/pricing> |
+
+- **DPH:** žádný z ceníků neuvádí, zda jsou poplatky s DPH, bez DPH, nebo osvobozené. Neplátce si DPH neodečte, takže
+  pokud ji brána přičítá, je poplatek o 21 % vyšší (například 4,75 Kč → 5,75 Kč). **Neověřeno**, zjistit u brány nebo účetní.
+- **Potvrzení:**
+  - GoPay při změně stavu posílá HTTP GET na `notification_url` jen s `id` platby; stav se ověří voláním
+    `GET /api/payments/payment/{id}`, kde PAID = uhrazeno (<https://doc.gopay.cz/>). U převodu: „Po přijetí platby na účet GoPay
+    bude platba označena jako uhrazená“. Jak rychle to je, neověřeno.
+  - Comgate posílá push na „URL pro předání výsledku“ a doporučuje ověřit stav přes `/2.0/status`
+    (<https://apidoc.comgate.cz/push-notifikace>). Opakuje až 1000×. Brána umí QR kódy pro CZ, EUR i SK
+    (<https://apidoc.comgate.cz/metody-platebni-brany>).
+  - Stripe má podepsaný webhook `payment_intent.succeeded` (<https://docs.stripe.com/webhooks>).
+- **Výplata na účet u ČS:**
+  - Comgate posílá na účet v ČR zdarma, každý pracovní den, „obvykle druhý den po nákupu“.
+  - GoPay za vyúčtování účtuje 10 Kč.
+  - U Stripe trvá první výplata 7–14 dní, minimum je 30 Kč (<https://docs.stripe.com/payouts>).
+- **Neověřeno:**
+  - dokumenty, které brány chtějí po OSVČ, a doba schválení (Comgate uvádí „zprovoznění služby v řádu dnů“);
+  - notifikace a QR u ThePay (dokumentace vrací 403, sazebník je PDF);
+  - zda se u Stripe dá registrovat jako fyzická osoba podnikatel.
+- **Hodnocení pro jednorázových 500 Kč:**
+  - Brána je jediná varianta, kde jde zaplatit i **kartou**, Apple Pay nebo Google Pay. Platbu brána párovat nepotřebuje:
+    VS ani přeplatky nehrozí.
+  - Cena je asi 5 Kč za platbu (plus případná DPH a u GoPay 10 Kč za vyúčtování). Po skončení akce k tomu měsíční paušál
+    80–139 Kč, a to i v měsíci, kdy se nikdo nezaregistruje. Ročně to je 960–1 668 Kč fixně.
+  - Navíc smlouva s bránou a to, že peníze jdou přes prostředníka a na účet chodí se zpožděním.
 
 ### e) Okamžité platby
 
@@ -158,20 +185,45 @@ pak přijde hned po zaúčtování.
 ### Doporučení
 
 **Premium Accounts API České spořitelny s notifikací (webhookem) do Edge Function `overeni-platby`, k tomu záložní
-kontrola transakcí z pg_cron každých 10 minut.**
+kontrola transakcí z pg_cron každých 10 minut. Platby chodí na osobní účet uživatele (fyzická osoba) u ČS.**
 
-| kritérium | Premium API ČS | e-mail z George | agregátor | platební brána |
+| kritérium | Premium API ČS | e-mail z George | agregátor | platební brána (GoPay / Comgate) |
 |---|---|---|---|---|
-| rychlost | sekundy (okamžitá platba + push) | sekundy až minuty, závisí na přeposílání | hodiny (4×/den) | sekundy |
-| cena | **0 Kč** na účtu FO, 300 Kč/měs. na podnikatelském | 0 Kč | neověřeno, spíš placené | ~5 Kč za platbu + měsíční poplatek |
-| spolehlivost | podepsané notifikace, opakování, `entryReference` | křehké parsování, formát se může změnit | souhlas 90 dní | vysoká |
-| náročnost pro jednoho člověka | jednorázová registrace a žádost o produkci, souhlas 1× za 180 dní (jen kvůli záložní kontrole) | malá, ale bez záruk | střední, často firma | IČO, smlouva, onboarding |
+| rychlost | sekundy (okamžitá platba + push) | sekundy až minuty, závisí na přeposílání | hodiny (4×/den) | sekundy (webhook brány) |
+| cena za 1 platbu 500 Kč | **0 Kč** | 0 Kč | neověřeno | 4,75–5 Kč (+ případná DPH, GoPay + 10 Kč vyúčtování) |
+| fixní cena | **0 Kč** na účtu FO; **300 Kč/měs.** na podnikatelském účtu | 0 Kč | neověřeno | 0 Kč 6–12 měsíců, pak 80–139 Kč/měs. |
+| způsoby platby | QR / převod | QR / převod | QR / převod | QR, převod, **karta, Apple/Google Pay** |
+| spolehlivost | podepsané notifikace, opakování, `entryReference` | křehké parsování, formát se může změnit | souhlas 90 dní | vysoká, brána páruje sama |
+| náročnost pro jednoho člověka | registrace na portálu, žádost o produkci, souhlas 1× za 180 dní (jen kvůli záložní kontrole) | malá, ale bez záruk | střední, často firma | smlouva s bránou (IČO má), onboarding, výplaty |
 | osobní údaje | zůstávají v bance a v Supabase | totéž | prostředník | brána |
 
-Když banka produkční přístup nepovolí, je záložní plán e-mail z George přes Resend inbound s kontrolou DMARC. Do té doby
-stačí ruční potvrzení správcem, které dělá registrační session. Platební bránu má smysl zvážit, až bude rozhodnuto o IČO.
+Rozhodují dvě věci:
 
-### Co musí uživatel sám založit nebo zapnout
+1. **Na jaký účet se bude platit.**
+   - **Osobní účet FO u ČS:** Premium API je zdarma a nic levnějšího ani rychlejšího neexistuje. OSVČ u nás obecně nemusí mít
+     oddělený podnikatelský účet. **Neověřeno:** zda obchodní podmínky osobního účtu ČS nezakazují podnikatelské příjmy;
+     ověřit v podmínkách účtu nebo u banky.
+   - **Podnikatelský účet:** Premium API stojí 300 Kč/měsíc (3 600 Kč/rok). To je víc než paušál brány (80–100 Kč/měs.).
+     Brána je pak levnější do zhruba 40 registrací měsíčně (300 − 80 = 220 Kč ÷ asi 5 Kč za platbu).
+2. **Jestli chce uživatel nabídnout platbu kartou.** To umí jen brána.
+
+Pro začátek doporučuji osobní účet a Premium API, protože je to bez poplatků a bez prostředníka. Kdyby banka produkční přístup
+nepovolila, je záložní plán e-mail z George přes Resend inbound s kontrolou DMARC. Do té doby stačí ruční potvrzení správcem,
+které dělá registrační session.
+
+Kdyby se uživatel rozhodl pro bránu (karta nebo podnikatelský účet), zvolil bych **Comgate** (výplaty zdarma, Start bez
+paušálu, QR i karta). Edge Function by pak ověřovala stav přes API brány místo bankovního API. Párování v `parovani.js` by
+se nepoužilo, `platby` a `ma_pristup` zůstanou stejné.
+
+### Co musí uživatel založit, kdyby zvolil bránu
+
+- **Comgate:** online smlouva jako OSVČ (IČO, účet u ČS pro výplaty, doklady podle brány). V klientském portálu nastavit
+  „URL pro předání výsledku“ na Edge Function. Merchant ID a secret uložit do Supabase secrets.
+- **GoPay:** registrace na <https://registration.gopay.com/cs/>. Client ID a Client Secret uložit do secrets.
+  Nastavit `notification_url` a povolit QR platbu.
+- U obou se zeptat, zda je k poplatkům DPH (u neplátce zvyšuje cenu) a jaké doklady chtějí.
+
+### Co musí uživatel sám založit nebo zapnout (doporučená varianta)
 
 Podrobně v `supabase/functions/overeni-platby/README.md`:
 
