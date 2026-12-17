@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test QR platby (SPAYD)</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+  h1 { font-size: 18px; }
+  table { border-collapse: collapse; margin: 8px 0 16px; }
+  td, th { border: 1px solid #ccc; padding: 3px 8px; text-align: left; vertical-align: top; }
+  .ok { color: #0a7a2f; } .bad { color: #c00; font-weight: 600; }
+  code { word-break: break-all; }
+  .btn { font: inherit; padding: 6px 12px; border: 1px solid #888; border-radius: 6px; background: #f4f4f4; cursor: pointer; }
+  .btn.primary { background: #1d5fd6; color: #fff; border-color: #1d5fd6; }
+  #ukazka { border: 1px dashed #bbb; padding: 12px; margin: 12px 0; max-width: 460px; }
+</style>
+</head>
+<body>
+<h1>Test QR platby (SPAYD) – modul js/platba_qr.js</h1>
+<p>Ukázková platba používá veřejný příklad IBAN ze specifikace QR Platby a ze stránek ČNB, ne skutečný účet.</p>
+<div id="ukazka"></div>
+<div id="out">Běží…</div>
+<script src="../js/lib/qrcode-generator.js"></script>
+<script src="../js/platba_qr.js"></script>
+<script src="test_platba_qr.js"></script>
+</body>
+</html>
