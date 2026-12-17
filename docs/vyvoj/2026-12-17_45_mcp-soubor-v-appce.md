@@ -7,7 +7,7 @@ V appce jde stáhnout instalační soubor `NASTAVENI_AUTOCAD_MCP.md` (zápis 41)
 a ten sám nastaví MCP server `vykresy-autocad`: místní znalosti, učení, doporučení Desktop Commanderu a styl kanceláře.
 
 Styl kanceláře je naučený z projektů uživatele, proto nesmí do veřejného repa ani na GitHub Pages.
-Výchozí řešení (uživatel ho ještě nepotvrdil): **plná verze se stylem jen pro zaplacené účty, ostatní dostanou obecnou verzi.**
+**Rozhodnutí (uživatel potvrdil 2026-12-17): plná verze se stylem jen pro zaplacené účty, ostatní dostanou obecnou verzi.**
 
 ## Návrh
 | část | kde leží | kdo ji dostane |
@@ -100,7 +100,7 @@ Výchozí řešení (uživatel ho ještě nepotvrdil): **plná verze se stylem j
   20/20 kót asociativních, 2/2 šrafy, asi 10 s. `tisk_pdf` → PDF 107 kB.
 
 ## Pro další práci
-- **Rozhodnutí čeká na uživatele:** plná verze jen pro zaplacené (výchozí), nebo jinak (třeba jen pro jeden účet kanceláře).
+- Rozhodnutí potvrzené 2026-12-17: plná verze jen pro zaplacené (zapsat do ROZHODNUTI.md při sloučení).
 - Sloučit s „Registrací s platbou“: zástupné `ma_pristup` ve falešném backendu sjednotit (moje kontroluje
   `stav = 'zaplaceno'` v `platby`, odpovídá jejich schématu). Text na kartě může po sloučení použít
   `Cloud.status().pristup` (true/false/null) a přímo říct, jestli se stáhne plná verze. Pořadí migrací: 04 → 09.
