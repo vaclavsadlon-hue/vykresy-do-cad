@@ -1,7 +1,7 @@
 -- Výkresy do CAD – soukromý bucket „soukrome“ pro plnou verzi instalačního souboru MCP (zápis 45)
 --
--- ZÁVISÍ NA funkci public.ma_pristup(uuid) returns boolean ze souběžné migrace „Registrace s platbou“
--- (tabulka platby + zámek přes RLS). Tuto migraci spusťte AŽ PO NÍ – jinak create policy skončí chybou
+-- ZÁVISÍ NA funkci public.ma_pristup(uzivatel uuid default auth.uid()) returns boolean z migrace
+-- 20261217_04_registrace_platby.sql (tabulka platby + zámek přes RLS). Tuto migraci spusťte AŽ PO NÍ – jinak create policy skončí chybou
 -- „function public.ma_pristup(uuid) does not exist“. Idempotentní, nic nemaže kromě vlastních politik.
 --
 -- Co dělá:

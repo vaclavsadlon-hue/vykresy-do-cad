@@ -36,8 +36,9 @@ Výchozí řešení (uživatel ho ještě nepotvrdil): **plná verze se stylem j
    create policy soukrome_cteni_s_pristupem on storage.objects for select to authenticated
      using (bucket_id = 'soukrome' and public.ma_pristup((select auth.uid())));
    ```
-   **Závisí na `public.ma_pristup(uuid) returns boolean`** ze souběžné session „Registrace s platbou 500 Kč“.
-   Spustit až po její migraci, jinak `create policy` skončí chybou „function does not exist“.
+   **Závisí na `public.ma_pristup(uzivatel uuid default auth.uid()) returns boolean`** ze souběžné session
+   „Registrace s platbou 500 Kč“ (migrace `20261217_04_registrace_platby.sql`, signaturu potvrdila ta session).
+   Politika volá funkci pozičně, název parametru `uzivatel` proto nevadí. Spustit až po migraci 04, jinak `create policy` skončí chybou „function does not exist“.
    Insert/update/delete pro klienty politika nemá, takže nahrávat jde jen service klíčem. `createSignedUrl` potřebuje
    právo select, takže bez přístupu Storage vrátí „Object not found“ (400) a odkaz nevydá.
 3. **cloud.js – jen malé samostatné doplňky (pozor při slučování se session „Registrace s platbou“):**
@@ -100,8 +101,9 @@ Výchozí řešení (uživatel ho ještě nepotvrdil): **plná verze se stylem j
 
 ## Pro další práci
 - **Rozhodnutí čeká na uživatele:** plná verze jen pro zaplacené (výchozí), nebo jinak (třeba jen pro jeden účet kanceláře).
-- Sloučit s „Registrací s platbou“: zástupné `ma_pristup` ve falešném backendu sjednotit, ověřit název a podpis
-  `public.ma_pristup(uuid)`, pořadí migrací (09 až po migraci `platby`).
+- Sloučit s „Registrací s platbou“: zástupné `ma_pristup` ve falešném backendu sjednotit (moje kontroluje
+  `stav = 'zaplaceno'` v `platby`, odpovídá jejich schématu). Text na kartě může po sloučení použít
+  `Cloud.status().pristup` (true/false/null) a přímo říct, jestli se stáhne plná verze. Pořadí migrací: 04 → 09.
 - Plná verze se teď udržuje ručně. Když se obecná verze změní, plnou je potřeba upravit stejně a nahrát znovu.
   Šlo by ji skládat skriptem z obecné verze a místního `styl_kancelare.json`.
 - `balik_cc` kontrola výřezů: prověřit na čisté `tests/data/foto.jpg` z `make_synthetic.py` (v CI).
