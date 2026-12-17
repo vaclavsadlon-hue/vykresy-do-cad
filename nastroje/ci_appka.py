@@ -3,7 +3,7 @@ Testy appky v headless prohlížeči (CI i lokálně) – BEZ API Claude a bez o
 
 python tests/make_synthetic.py        (test spolehlivosti potřebuje tests/data/foto.jpg)
 python nastroje/ci_appka.py           všechny testy
-python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc)
+python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace)
 python nastroje/ci_appka.py --jen-server    jen statický server (testy pak pustit ručně v prohlížeči)
 
 Potřebuje:  pip install playwright==1.55.0  &&  python -m playwright install chromium
@@ -40,6 +40,9 @@ TESTS = {
     # zápis 42: balík pro Claude Code (stažení, shoda se zadáním appky, sloučení JS = Python, import cteni.json)
     "balik_cc": ("index.html?cloud=fake", "nastroje/test_balik_cc.js",
                  "() => window.TEST_BALIK_CC && window.TEST_BALIK_CC.running === false", "() => window.TEST_BALIK_CC", 900),
+    # zápis 43: registrace s platbou, zámek (UI i RLS falešného backendu), automatické odemčení, správce
+    "registrace": ("index.html?cloud=fake&fakedb=registrace", "nastroje/test_registrace.js",
+                   "() => window.TEST_REGISTRACE && window.TEST_REGISTRACE.running === false", "() => window.TEST_REGISTRACE", 300),
 }
 
 

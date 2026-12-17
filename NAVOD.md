@@ -32,7 +32,7 @@ Při prvním spuštění se asi minutu stahuje výpočetní část appky (zhruba
 
 ### Přihlášení
 Appka je jen pro přihlášené a používá **jeden společný účet**. Jméno a heslo vám dá majitel appky.
-Zadejte je do polí **Jméno** a **Heslo** a klepněte na **Přihlásit**.
+Zadejte je do polí **E-mail nebo jméno** a **Heslo** a klepněte na **Přihlásit**.
 
 Co je dobré vědět:
 - Všechny skeny, čtení, opravy i exporty se ukládají do účtu. Projekt tak otevřete i v jiném telefonu.
@@ -40,6 +40,18 @@ Co je dobré vědět:
 - Bez internetu appka funguje dál (kromě čtení výkresu) a změny pošle do účtu, až se připojíte.
 - Když přihlášení vyprší, appka se zamkne. Přihlaste se znovu, rozpracovaná práce zůstane.
 - Klepnutím na obláček nahoře nebo tlačítkem **Účet** otevřete účet: **Synchronizovat teď**, **Historie operací**, **Odhlásit**.
+
+### Nový účet a platba (po zapnutí veřejné registrace)
+1. Na přihlašovací obrazovce klepněte na **Nový účet**, zadejte **e-mail** a **heslo** (aspoň 8 znaků) a **Založit účet**.
+2. Přijde vám e-mail s odkazem. Klepněte na něj (když nepřišel, podívejte se do spamu nebo klepněte na
+   **Poslat potvrzovací e-mail znovu**). Potom se v appce přihlaste e-mailem a heslem.
+3. Appka ukáže **Platbu za registraci**. Klepněte na **Zaplatit** a zaplaťte převodem: naskenujte QR kód
+   v bankovní aplikaci, nebo opište číslo účtu, částku a hlavně **variabilní symbol**.
+4. Jakmile platba dorazí na účet, appka se **sama odemkne** (kontroluje to každých asi 20 sekund, nemusíte nic dělat).
+   Převod mezi bankami může trvat i do dalšího pracovního dne. Mezitím můžete appku zavřít, stav se zkontroluje při dalším otevření.
+5. Po odemčení je v **Účtu** řádek s datem platby a VS. Ten slouží jako potvrzení o platbě.
+
+Stávající společný účet funguje dál beze změny a platit nemusí (má trvalý přístup).
 
 ### Nemáte jméno a heslo? Požádejte o přístup
 1. Na přihlašovací obrazovce klepněte na **Požádat o přístup**.
@@ -315,6 +327,36 @@ přepočítají. Postup je v **[autocad/NAVOD_AUTOCAD.md](autocad/NAVOD_AUTOCAD.
 - Na počítači: dvakrát klikněte na **`Spustit aplikaci.bat`** (běží na http://localhost:8765, okno nechte otevřené).
   Kameru nepotřebujete, použijte **Z galerie / PDF / zálohy**.
 - Účty a žádosti o přístup: viz `docs/vyvoj/2026-12-09_18_jeden-ucet.md`.
+- Registrace s platbou: viz `docs/vyvoj/2026-12-17_43_registrace-platba.md` a postup níže.
+
+### Nasazení registrace s platbou (dělá majitel, jednou)
+Všechno se zadává v dashboardu Supabase (supabase.com → projekt). Do repa ani do appky nepatří žádné heslo, klíč ani číslo účtu.
+1. **Migrace:** SQL Editor → vložit celý obsah `supabase/migrace/20261217_04_registrace_platby.sql` → Run.
+   Stávající účty dostanou trvalý přístup (jen při prvním spuštění).
+2. **Kontrola zámku:** SQL Editor → vložit `supabase/testy/rls_registrace.sql` → Run. Poslední řádek musí být
+   „VŠE PROŠLO“ (test po sobě všechno vrátí, nic nezůstane).
+3. **Správce:** SQL Editor → `update public.profily set spravce = true where jmeno = '<vaše jméno účtu>';`
+   Správce vidí v Účtu sekci **Správa plateb** s tlačítkem **Potvrdit platbu** (záloha, kdyby automatika nenašla platbu).
+4. **Tajemství pro platby:** Edge Functions → Secrets → přidat `UCET_IBAN` (IBAN vašeho účtu) a `UCET_CISLO`
+   (číslo účtu/kód banky). Volitelně `APP_ORIGIN` = adresa appky (např. `https://<uzivatel>.github.io`).
+5. **Edge Function:** Edge Functions → Deploy new function → název `zalozit-platbu`, obsah
+   `supabase/functions/zalozit-platbu/index.ts`. Nechat zapnuté „Enforce JWT verification“.
+   (Nebo v terminálu: `supabase functions deploy zalozit-platbu`.)
+6. **Automatické ověření plateb:** Edge Function `overeni-platby` (dodává ji session „QR platba a ověření“, má vlastní návod).
+   Do té doby platby potvrzuje správce ručně (bod 3).
+7. **E-maily:** Authentication → URL Configuration → Site URL = adresa appky, do Redirect URLs přidat tutéž adresu.
+   Authentication → Sign In / Providers → Email: zapnout **Confirm email**. Pro větší počet registrací nastavit
+   vlastní SMTP (Authentication → Emails → SMTP Settings), vestavěná služba posílá jen pár e-mailů za hodinu.
+8. **Zapnout registraci:** Authentication → Sign In / Providers → zapnout **Allow new users to sign up**
+   a v `js/config.js` nastavit `registrace: true` (pak verze přes `nastroje/zvys_verze.py` a nahrát).
+9. **Nastavení ceny a platnosti** (kdykoli, bez nového nasazení), SQL Editor:
+   - jednorázově (výchozí): `update public.nastaveni set platnost_dni = null;`
+   - ročně: `update public.nastaveni set platnost_dni = 365;`
+   - cena: `update public.nastaveni set cena = 500;`
+   - doklad: `update public.nastaveni set doklad = 'potvrzeni';` (jen potvrzení v appce) nebo `'faktura'`
+     (appka napíše „Fakturu posíláme e-mailem“, vystavit ji ale musíte sami)
+
+Pořadí je důležité: registraci (bod 8) zapínejte až po migraci (bod 1). Jinak by noví uživatelé měli přístup bez platby.
 - **Nastavení → Testování** (bez placení a bez kamery) slouží k vývoji; běžný uživatel ho nepotřebuje.
 - Jádro je v `py/vykresy/`. Při změně `.py` zvyšte `PY_VERSION` v `js/worker.js` a `VERSION` v `sw.js`.
 - Testy: `tests/run_all.py`; testy appky bez placeného čtení jsou v `nastroje/`.

@@ -1,6 +1,6 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v27-2026-12-16-balik-cc';
+const VERSION = 'v28-2026-12-17-registrace';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 // CDN cache: Pyodide, balíčky, SDK, pdf.js a přibalené wheely – neměnné verze, drží se přes aktualizace appky.
 // Jméno podle verze Pyodide. Při aktivaci se ze staré CDN cache převezme vše kromě zastaralých verzí známých
