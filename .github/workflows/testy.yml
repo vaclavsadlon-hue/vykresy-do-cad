@@ -42,6 +42,9 @@ jobs:
       - name: Export velkých výkresů
         if: ${{ !cancelled() }}
         run: python tests/test_export_velke.py
+      - name: Sken ke stažení bez čtení (PDF 1:1, PNG s DPI)
+        if: ${{ !cancelled() }}
+        run: python tests/test_sken_export.py
       - name: Prázdné výřezy
         if: ${{ !cancelled() }}
         run: python tests/test_tile_content.py
