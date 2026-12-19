@@ -26,7 +26,7 @@ const Cloud = (() => {
   const subs = new Set();
   const AUTH_KEY = 'vykresy.auth';
   let loggingOut = false;
-  const st = { inited: false, expired: '', configured: false, ready: false, online: navigator.onLine, pending: 0, uploading: null, lastError: '', lastSync: 0, syncing: false,
+  const st = { inited: false, expired: '', configured: false, ready: false, online: navigator.onLine, pending: 0, uploading: null, uploadsPending: 0, pendingProjects: [], lastError: '', lastSync: 0, syncing: false,
     pristup: null,          // true = zaplaceno / trvalý přístup, false = zamčeno (čeká na platbu), null = zatím neověřeno (offline)
     platba: null,           // poslední platba {id, vs, castka, mena, stav, …} ze stav_pristupu
     pristupInfo: null,      // celý výsledek stav_pristupu (cena, platnost, doklad, …)
@@ -58,8 +58,9 @@ const Cloud = (() => {
   const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '').trim());
 
   function device() {
-    let id = localStorage.getItem('vykresy.device');
-    if (!id) { id = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('vykresy.device', id); } catch (e) { /* nic */ } }
+    const DK = 'vykresy.device' + (typeof Store !== 'undefined' && Store.zarizeni ? '.' + Store.zarizeni : '');   // zápis 47: test dvou zařízení
+    let id = localStorage.getItem(DK);
+    if (!id) { id = Math.random().toString(36).slice(2, 10); try { localStorage.setItem(DK, id); } catch (e) { /* nic */ } }
     const ua = navigator.userAgent;
     const kind = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'jiné';
     return `${kind} ${id}`;
@@ -496,10 +497,12 @@ const Cloud = (() => {
       async removeFiles(paths) { await gate(); const me = uid(); if (!(await maPristup(me))) return; for (const p of paths) if (p.split('/')[0] === me) await kdel('file:' + p); },
       async _files() { const d = await db(); return new Promise(res => { const r = d.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result.filter(k => String(k).startsWith('file:'))); }); },
       async _tables() { return tables(); },
+      /** test (zápis 47): poškodit / upravit tabulky přímo (např. list v cloudu „zmizel“) */
+      async _upravTabulky(fn) { const t = await tables(); await fn(t); await kput('tables', t); },
     };
     // zápisy (čti–uprav–zapiš celé „tables“) za sebou, jinak by se souběžné zápisy přepisovaly
     let lockP = Promise.resolve();
-    for (const k of ['signUp', 'zalozitPlatbu', '_zaplatit', '_spravce', '_trvaly', '_upravPlatbu', '_prodavajici', 'upsert', 'remove', 'request', 'rpc']) {
+    for (const k of ['signUp', 'zalozitPlatbu', '_zaplatit', '_spravce', '_trvaly', '_upravPlatbu', '_prodavajici', '_upravTabulky', 'upsert', 'remove', 'request', 'rpc']) {
       const f = api[k];
       api[k] = function (...a) { const r = lockP.then(() => f.apply(api, a)); lockP = r.catch(() => {}); return r; };
     }
@@ -532,9 +535,11 @@ const Cloud = (() => {
       if (user) { loadAccess(); await refreshAccess(); }
     } catch (e) { st.lastError = e.message; ErrLog.add('cloud – start', e); }
     st.inited = true;
-    window.addEventListener('online', () => { st.online = true; emit(); if (user && st.pristup !== true) refreshAccess(); kick(0); });
+    window.addEventListener('online', () => { st.online = true; emit(); if (user && st.pristup !== true) refreshAccess(); wake(); });
     window.addEventListener('offline', () => { st.online = false; emit(); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (user && st.pristup === false) refreshAccess(); kick(0); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (user && st.pristup === false) refreshAccess(); wake(); });
+    // zápis 47: zavření appky během nahrávání → upozornit (data nezmizí, ale druhé zařízení je uvidí až po dalším otevření)
+    window.addEventListener('beforeunload', (ev) => { if (unsentWarning()) { ev.preventDefault(); ev.returnValue = ''; } });
     await countPending();
     emit();
     kick(0);
@@ -751,9 +756,27 @@ const Cloud = (() => {
   let chain = Promise.resolve();
   let inflight = null;
   const serial = (fn) => (chain = chain.then(fn, fn));
-  async function countPending() {
-    try { st.pending = (await Store.queue.all()).filter(q => user && q.user === user.id).length; } catch (e) { st.pending = 0; }
+  /** zápis 47: projekty, které mají ve frontě neodeslané zápisy (kromě operací) → stav „nahrává se“ / „čeká na připojení“ */
+  const pidOf = (q) => q.projekt_id || (q.row && (q.row.projekt_id || (q.table === 'projekty' ? q.row.id : null))) || null;
+  function setPending(items) {
+    st.pending = items.length;
+    st.uploadsPending = items.filter(q => q.kind === 'upload').length;
+    st.pendingProjects = [...new Set(items.filter(q => q.table !== 'operace').map(pidOf).filter(Boolean))];
   }
+  async function countPending() {
+    try { setPending((await Store.queue.all()).filter(q => user && q.user === user.id)); } catch (e) { setPending([]); }
+  }
+  /** připojení / návrat do appky: čekání po síťové chybě zkrátit a nahrát hned */
+  async function wake() {
+    if (!user) return;
+    const me = user.id;
+    await serial(async () => {          // čtení i zápis uvnitř fronty – nesmí vrátit už odeslaný (smazaný) zápis
+      try { for (const q of await Store.queue.all()) if (q.user === me && q.next && q.seq !== inflight && !q.auth) { q.next = 0; await Store.queue.put(q); } } catch (e) { /* nic */ }
+    });
+    kick(0);
+  }
+  /** je co ztratit zavřením appky? (online a neodeslané soubory / zápisy projektu) */
+  function unsentWarning() { return !!(user && st.online && (st.uploading || st.uploadsPending || (st.pendingProjects || []).length)); }
   /** přidá zápis do fronty; se stejným `key` nahradí ještě neodeslaný starší zápis (zůstane na jeho místě) */
   function enqueue(item) {
     if (!user || st.pristup === false) return Promise.resolve(false);
@@ -765,7 +788,7 @@ const Cloud = (() => {
           if (old) { await Store.queue.put({ ...it, seq: old.seq }); return true; }
         }
         await Store.queue.add(it);
-        st.pending++; emit();
+        await countPending(); emit();
         return true;
       } catch (e) { ErrLog.add('cloud – fronta', e); return false; }
     }).then((r) => { kick(); return r; });
@@ -784,7 +807,7 @@ const Cloud = (() => {
       for (;;) {
         if (!user) break;
         const items = (await Store.queue.all()).filter(q => q.user === user.id).sort((a, b) => a.seq - b.seq);
-        st.pending = items.length;
+        setPending(items);
         if (!items.length) { st.lastSync = Date.now(); st.lastError = ''; break; }
         const it = items[0];
         if (it.next && it.next > Date.now()) { kick(it.next - Date.now()); break; }
@@ -841,6 +864,7 @@ const Cloud = (() => {
           if (Date.now() - lastEmit > 150 || l >= t) { lastEmit = Date.now(); emit(); }
         });
         if (it.table) await be.upsert(it.table, it.row);
+        if (it.then) await be.upsert(it.then.table, it.then.row);       // zápis 47: např. list_cesta až po nahrání listu
         return;
       }
       case 'deleteProject': {
@@ -882,7 +906,8 @@ const Cloud = (() => {
       id: p.id, nazev: p.name || '', vytvoreno: new Date(p.created || Date.now()).toISOString(), upraveno: new Date(p.updated || Date.now()).toISOString(),
       sheet: p.sheet || null, thumb: p.thumb || null, ai: p.ai || null, usage: p.usage || null, low_mem: !!p.lowMem,
       stav: { hasAi: !!p.ai, warnings: p.result ? p.result.warnings.length : null, reading: !!(p.read && p.read.parts && Object.keys(p.read.parts).length && !p.read.finished && !p.ai) },
-      list_cesta: p.cloudSheet || null, cteni_id: p.cteniId || (p.read && p.read.id) || null,
+      // zápis 47: list_cesta se tu NEPOSÍLÁ – zapíše ji až nahrání listu (jinak jiné zařízení vidí projekt dřív než list)
+      cteni_id: p.cteniId || (p.read && p.read.id) || null,
     };
   }
   function readRow(p, extra = {}) {
@@ -900,14 +925,19 @@ const Cloud = (() => {
   /** projekt uložen lokálně → do cloudu (řádek projektu, rozpracované čtení, srovnaný list jednou) */
   function saveProject(p) {
     if (!mine(p)) return;
-    if (!p.cloudSheet && p.sheetPng) {
-      p.cloudSheet = `${base(p.id)}/list.png`;
-      const sh = p.sheet || {};
-      enqueue({ kind: 'upsert', table: 'projekty', key: 'projekty:' + p.id, row: projectRow(p) });
-      enqueue({ kind: 'upload', path: p.cloudSheet, blob: p.sheetPng, label: 'srovnaný list', table: 'skeny',
-        row: { id: p.id + '_list', projekt_id: p.id, druh: 'list', cesta: p.cloudSheet, mime: 'image/png', velikost: p.sheetPng.size, sirka: sh.w || null, vyska: sh.h || null, dpi: sh.dpi || null, meta: { paper_mm: sh.paper_mm, source: sh.source } } });
-    }
+    // řádek projektu první (skeny na něj odkazují cizím klíčem); se stejným klíčem se neodeslaný starší zápis jen nahradí
     enqueue({ kind: 'upsert', table: 'projekty', key: 'projekty:' + p.id, row: projectRow(p) });
+    if (!p.cloudSheet && p.sheetPng) {
+      /* zápis 47: list hned po naskenování (bez čtení). Pořadí ve frontě: soubor → řádek skeny → list_cesta v projektu,
+         takže jiné zařízení dostane list_cesta, až když soubor v cloudu opravdu je. */
+      const path = p.cloudSheet = `${base(p.id)}/list.png`;
+      const sh = p.sheet || {};
+      const int = (v) => (v == null ? null : Math.round(v));
+      enqueue({ kind: 'upload', path, blob: p.sheetPng, label: 'srovnaný list', table: 'skeny',
+        row: { id: p.id + '_list', projekt_id: p.id, druh: 'list', cesta: path, mime: 'image/png', velikost: p.sheetPng.size, sirka: int(sh.w), vyska: int(sh.h), dpi: sh.dpi || null, meta: { paper_mm: sh.paper_mm, source: sh.source } },
+        then: { table: 'projekty', row: { id: p.id, list_cesta: path } } })
+        .then((ok) => { if (!ok && p.cloudSheet === path) p.cloudSheet = null; });   // fronta zápis nepřijala → při dalším uložení znovu
+    }
     if (p.read && p.read.id && p.read.cfg) enqueue({ kind: 'upsert', table: 'cteni', key: 'cteni:' + p.read.id, row: readRow(p) });
   }
   /** originální fotky / PDF / přehled a části detailního skenu */
@@ -991,18 +1021,49 @@ const Cloud = (() => {
   }
 
   /* ================================================================ čtení z cloudu */
+  /** projekty účtu ze všech zařízení; zápis 47: list_ok = list v cloudu opravdu je (řádek skeny „<id>_list“ vzniká až po nahrání) */
   async function listProjects() {
     if (!user || !st.ready) return null;
-    return be.select('projekty', { cols: 'id,nazev,vytvoreno,upraveno,thumb,stav,list_cesta', order: 'upraveno' });
+    const rows = await be.select('projekty', { cols: 'id,nazev,vytvoreno,upraveno,thumb,stav,list_cesta', order: 'upraveno' });
+    let have = null;
+    try { have = new Set((await be.select('skeny', { cols: 'id,projekt_id', eq: { druh: 'list' } })).filter(s => s.id === s.projekt_id + '_list').map(s => s.projekt_id)); }
+    catch (e) { have = null; }                      // bez seznamu skenů platí list_cesta jako dřív
+    for (const r of rows) r.list_ok = !!r.list_cesta && (!have || have.has(r.id));
+    return rows;
+  }
+  /**
+   * zápis 47: vlastní projekt v tomto zařízení, jehož list v cloudu chybí (fronta ho dřív zahodila, plné úložiště, starší
+   * verze appky), a nic k němu nečeká ve frontě → list nahrát znovu. Vrací true, když se projekt změnil (uložit do Store).
+   * Projekt, který v cloudu vůbec není, se sám nenahrává (mohl být smazán na jiném zařízení) – to nabídne seznam.
+   */
+  function resync(p, row) {
+    if (!mine(p) || !row || row.list_ok || !p.sheetPng || !p.sheetPng.size) return false;
+    if ((st.pendingProjects || []).includes(p.id)) return false;
+    p.cloudSheet = null;
+    saveProject(p);                                  // řádek projektu (i data čtení) + list
+    op('nahrani', 'list projektu chyběl v cloudu – nahrává se znovu', { nazev: p.name }, p.id);
+    return true;
+  }
+  /** originální fotky / PDF projektu v cloudu (řádky skeny) – stáhnout jdou přes downloadFile(cesta) */
+  async function originals(pid) {
+    if (!user || !st.ready) return [];
+    return (await be.select('skeny', { eq: { projekt_id: pid } })).filter(s => s.druh !== 'list');
+  }
+  async function downloadFile(path) {
+    if (!be || !user) throw new Error('Cloud teď není dostupný.');
+    return be.download(path);
   }
   /** projekt z cloudu → objekt projektu pro IndexedDB (stáhne srovnaný list a poslední čtení) */
   async function fetchProject(pid, onProgress) {
     if (!be || !user) throw new Error('Cloud teď není dostupný (offline) – otevřít jde jen projekty uložené v tomto zařízení.');
     const [row] = await be.select('projekty', { eq: { id: pid } });
     if (!row) throw new Error('Projekt v cloudu nenalezen.');
-    if (!row.list_cesta) throw new Error('Projekt v cloudu ještě nemá nahraný list (nahrává se z jiného zařízení?).');
+    const notYet = () => Object.assign(new Error('List výkresu se ještě nahrává ze zařízení, kde projekt vznikl. Otevřete appku na tom zařízení a nechte ji připojenou, dokud u projektu nebude „nahráno“.'), { notUploaded: true });
+    if (!row.list_cesta) throw notYet();
     if (onProgress) onProgress('Stahuji list z cloudu…');
-    const png = await be.download(row.list_cesta);
+    let png;
+    try { png = await be.download(row.list_cesta); }
+    catch (e) { if (/not found/i.test(e.message || '') && !classify(e).net) throw notYet(); throw e; }
     let read = null;
     if (row.cteni_id) {
       const [c] = await be.select('cteni', { eq: { id: row.cteni_id } });
@@ -1034,6 +1095,7 @@ const Cloud = (() => {
     refreshAccess, zalozitPlatbu, cekajiciPlatby, potvrditPlatbu, zrusitPlatbu, doklady, dokladPdf, poslatDoklad, nastavFakturacni,
     op, saveProject, saveOriginals, saveRead, saveReadState, saveResult, saveExport, shareLink, deleteProject, adopt,
     listProjects, fetchProject, history, mcpSouborUrl, flush, kick: () => kick(0), newId,
+    resync, originals, downloadFile, unsentWarning,
     get user() { return user; }, get configured() { return st.configured; }, get ready() { return st.ready; }, mine,
     _debug: { get be() { return be; }, classify, enqueue, run,
       setPoll(ms) { pollMs = ms; schedulePoll(); },

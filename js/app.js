@@ -341,7 +341,8 @@ const App = (() => {
     idle();
     renderReview();
     show('review');
-    toast(`List ${info.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(info.dpi)} DPI. Teď „Přečíst výkres“ – sken jde hned stáhnout tlačítkem „Stáhnout sken“.`, 6000);
+    toast(`List ${info.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(info.dpi)} DPI. Teď „Přečíst výkres“ – sken jde hned stáhnout tlačítkem „Stáhnout sken“.` +
+      (project.owner ? ' List se hned nahrává do účtu – nechte appku chvíli otevřenou (stav ukazuje čip nahoře).' : ''), 6000);   // [zápis 47]
   }
 
   async function loadPreview() {
@@ -1422,10 +1423,11 @@ const App = (() => {
       const byId = new Map(list.map(p => [p.id, { ...p, where: p.owner ? 'oboje' : 'mistni' }]));
       if (cloudRows) for (const r of cloudRows) {
         const loc = byId.get(r.id);
-        if (loc) loc.inCloud = true;
+        if (loc) { loc.inCloud = true; loc.listOk = r.list_ok !== false; }
         else byId.set(r.id, { id: r.id, name: r.nazev, updated: Date.parse(r.upraveno), thumb: r.thumb, hasAi: !!(r.stav && r.stav.hasAi), warnings: r.stav ? r.stav.warnings : null,
-          reading: !!(r.stav && r.stav.reading), where: 'cloud', inCloud: true });
+          reading: !!(r.stav && r.stav.reading), where: 'cloud', inCloud: true, listOk: r.list_ok !== false });
       }
+      const cs = Cloud.status(), pend = new Set(cs.pendingProjects || []);     // [zápis 47] stav nahrávání projektu
       const all = [...byId.values()].sort((a, b) => b.updated - a.updated);
       el.innerHTML = '';
       if (cloudErr) { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = 'Projekty z cloudu teď nejde načíst (' + cloudErr + ') – zobrazené jsou jen projekty v tomto zařízení.'; el.appendChild(n); }
@@ -1443,15 +1445,22 @@ const App = (() => {
       }
       for (const p of all) {
         const d = document.createElement('div'); d.className = 'proj';
-        const badge = !me ? '' : p.where === 'cloud' ? '<span class="tag cloud" data-icon="cloud" title="Jen v cloudu – otevřením se stáhne">v cloudu</span>'
-          : p.where === 'mistni' ? '<span class="tag local" title="Jen v tomto zařízení">jen zde</span>' : (p.inCloud ? '<span class="tag ok" data-icon="cloud-check" title="Uloženo v účtu">v účtu</span>' : '<span class="tag" data-icon="cloud-up" title="Čeká na nahrání">čeká</span>');
+        // [zápis 47] nahrává se / čeká na připojení / nahráno; z jiného zařízení: v cloudu / ještě se nahrává
+        const lost = me && p.where === 'oboje' && cloudRows && !p.inCloud && !pend.has(p.id);
+        const badge = !me ? '' : p.where === 'cloud' ? (p.listOk ? '<span class="tag cloud" data-icon="cloud" title="Jen v cloudu – otevřením se stáhne">v cloudu</span>'
+            : '<span class="tag" data-icon="cloud-up" title="List se ještě nahrává ze zařízení, kde projekt vznikl">nahrává se z jiného zařízení</span>')
+          : p.where === 'mistni' ? '<span class="tag local" title="Jen v tomto zařízení">jen zde</span>'
+          : pend.has(p.id) ? (cs.online ? '<span class="tag warn" data-icon="cloud-up" title="Nahrává se do cloudu – nechte appku otevřenou">nahrává se</span>'
+            : '<span class="tag bad" data-icon="cloud-off" title="Bez internetu – nahraje se po připojení">čeká na připojení</span>')
+          : lost ? '<span class="tag local" title="V cloudu není (nenahrál se, nebo byl smazán na jiném zařízení)">není v cloudu</span>'
+          : (p.inCloud ? '<span class="tag ok" data-icon="cloud-check" title="Uloženo v účtu – otevře se i na jiném zařízení">nahráno</span>' : '<span class="tag" data-icon="cloud-up" title="Čeká na nahrání">čeká</span>');
         d.innerHTML = `<img src="${esc(p.thumb || '')}" alt=""><div class="meta"><b>${esc(p.name)}</b><span class="muted small">${new Date(p.updated).toLocaleString('cs-CZ')}${p.reading ? ' · čtení nedokončeno' : p.hasAi ? ` · ${p.warnings ?? '?'} upozornění` : ' · nepřečteno'} ${badge}</span></div>` +
-          (me && p.where === 'mistni' ? '<button class="up" data-icon="cloud-up" title="Nahrát do účtu" aria-label="Nahrát do účtu"></button>' : '') + '<button class="del" data-icon="trash" title="Smazat projekt" aria-label="Smazat projekt"></button>';
+          (me && (p.where === 'mistni' || lost) ? '<button class="up" data-icon="cloud-up" title="Nahrát do účtu" aria-label="Nahrát do účtu"></button>' : '') + '<button class="del" data-icon="trash" title="Smazat projekt" aria-label="Smazat projekt"></button>';
         d.addEventListener('click', () => (p.where === 'cloud' ? openCloudProject(p.id) : openProject(p.id)));
         const up = d.querySelector('.up');
         if (up) up.addEventListener('click', async (e) => {
           e.stopPropagation();
-          try { const full = await Store.get(p.id); if (Cloud.adopt(full)) { await Store.put(full); toast('Projekt se nahrává do účtu.'); renderProjects(); } }
+          try { const full = await Store.get(p.id); if (full && (!full.owner || full.owner === me) && Cloud.adopt(full)) { await Store.put(full); toast('Projekt se nahrává do účtu.'); renderProjects(); } }
           catch (err) { error(err, 'nahrání do účtu'); }
         });
         d.querySelector('.del').addEventListener('click', async (e) => {
@@ -1468,8 +1477,20 @@ const App = (() => {
     };
     draw(null);
     if (me && Cloud.ready) {
-      try { draw(await Cloud.listProjects()); }
+      let rows = null;
+      try { rows = await Cloud.listProjects(); draw(rows); }
       catch (e) { draw(null, (Cloud._debug.classify(e).net ? 'bez spojení' : e.message)); }
+      // [zápis 47] vlastní projekt, jehož list v cloudu chybí (a nic nečeká ve frontě) → nahrát znovu
+      if (rows && my === renderSeq) {
+        let n = 0;
+        for (const lp of list.filter(x => x.owner === me)) {
+          const row = rows.find(r => r.id === lp.id);
+          if (!row || row.list_ok) continue;
+          try { const full = await Store.get(lp.id); if (full && Cloud.resync(full, row)) { await Store.put(full); if (project && project.id === full.id) project.cloudSheet = full.cloudSheet; n++; } }
+          catch (e) { ErrLog.add('cloud – opětovné nahrání listu', e, { project: lp.id }); }
+        }
+        if (n) { toast(n === 1 ? 'List projektu v cloudu chyběl – nahrává se znovu.' : `Listy ${n} projektů v cloudu chyběly – nahrávají se znovu.`); setTimeout(renderProjects, 300); }
+      }
     }
   }
 
@@ -1482,6 +1503,7 @@ const App = (() => {
       op('stazeni_projektu', `projekt „${p.name}“ stažen z cloudu do zařízení`, { velikost: p.sheetPng.size }, p.id);
       return await openProject(p.id);
     } catch (e) {
+      if (e && e.notUploaded) { idle(); toast(e.message, 9000); return; }     // [zápis 47] list ještě není v cloudu – není to chyba
       error(e, 'stažení z cloudu', /Object not found|not found/i.test(e.message) ? 'List se ještě nahrává z původního zařízení – zkuste to za chvíli' : 'Projekt z cloudu se nepodařilo stáhnout');
     }
   }
@@ -1529,9 +1551,11 @@ const App = (() => {
     if (locked) { $('acctBar').hidden = true; return; }
     let txt, cls, ico;
     if (s.authExpired) { txt = 'přihlásit znovu'; cls = 'bad'; ico = 'user'; }
-    else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
-    else if (s.pending) { txt = `${s.online ? '' : 'offline · '}${s.pending} čeká`; cls = s.online ? 'warn' : 'bad'; ico = s.online ? 'cloud-up' : 'cloud-off'; }
-    else { txt = 'uloženo'; cls = 'ok'; ico = 'cloud-check'; }
+    // [zápis 47] nahrává se / čeká na připojení / nahráno
+    else if (!s.online && s.pending) { txt = `čeká na připojení (${s.pending})`; cls = 'bad'; ico = 'cloud-off'; }
+    else if (s.uploading) { txt = `nahrává se ${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
+    else if (s.pending) { txt = `nahrává se (${s.pending})`; cls = 'warn'; ico = 'cloud-up'; }
+    else { txt = 'nahráno'; cls = 'ok'; ico = 'cloud-check'; }
     chip.textContent = txt; chip.className = 'chip cloudchip ' + cls; chip.dataset.icon = ico;
     chip.title = `Účet ${s.user.jmeno}` + (s.lastError ? ` – poslední chyba: ${s.lastError}` : '');
     const bar = $('acctBar');
@@ -1680,6 +1704,14 @@ const App = (() => {
     if (typeof Cloud === 'undefined') return;
     Cloud.subscribe((s) => { renderAccount(s); });
     $('cloudChip').addEventListener('click', () => show('account'));
+    // [zápis 47] stav nahrávání projektů v seznamu sledovat průběžně (jen při změně a na obrazovce Projekty)
+    let pendKey = '', pendT = null;
+    Cloud.subscribe((s) => {
+      const k = (s.online ? '1' : '0') + (s.pendingProjects || []).join(',');
+      if (k === pendKey) return;
+      pendKey = k; clearTimeout(pendT);
+      pendT = setTimeout(() => { if (document.querySelector('#scr-home.active')) renderProjects(); }, 800);
+    });
     $('btnRegister').addEventListener('click', () => setRegMode(!regMode));
     let askOpened = 0;
     const askShow = (on) => { $('loginForm').hidden = on; $('askForm').hidden = !on; if (on) { askOpened = Date.now(); $('askMsg').textContent = ''; $('askName').focus(); } };
