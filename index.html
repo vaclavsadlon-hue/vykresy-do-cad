@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="ikony/ikona.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 <link rel="stylesheet" href="css/ikony.css?v=1">
 </head>
 <body class="locked">
@@ -254,6 +254,7 @@
         <div class="row">
           <button id="btnRead" class="btn primary" data-icon="search">Přečíst výkres</button>
           <button id="btnRecalc" class="btn" data-icon="refresh" disabled>Přepočítat</button>
+          <button id="btnSkenRev" class="btn" data-icon="download" title="Sken listu jako PDF ve skutečné velikosti (bez čtení)" hidden>Stáhnout sken</button>
           <button id="btnImportCC" class="btn" data-icon="folder" title="Načíst cteni.json z balíku pro Claude Code (čtení na PC)">Načíst čtení z Claude Code</button>
           <input id="fileCC" type="file" accept=".json,application/json" hidden>
         </div>
@@ -278,6 +279,15 @@
   <section id="scr-export" class="screen">
     <h2>Výstup pro AutoCAD</h2>
     <div id="expSummary" class="card muted">Nejdřív naskenujte a přečtěte výkres.</div>
+    <!-- zápis 46: sken jde stáhnout hned po naskenování, bez čtení -->
+    <div id="expSken" class="card exp-sken" hidden>
+      <div class="card-head" data-icon="image"><div><b>Sken listu</b><small id="expSkenInfo">PDF ve skutečné velikosti listu – tisk 1:1 i podklad do AutoCADu. Nemusí být přečtený.</small></div></div>
+      <div class="group">
+        <button id="btnSkenShare" class="btn wide" data-icon="share">Sdílet sken (PDF 1:1)</button>
+        <button id="btnSkenPdf" class="btn wide" data-icon="download">Stáhnout sken – PDF 1:1</button>
+        <button id="btnSkenPng" class="btn wide" data-icon="image">Stáhnout sken – obrázek PNG</button>
+      </div>
+    </div>
     <div id="expUnc" class="card exp-unc" hidden>
       <p id="expUncText"></p>
       <div class="row"><button id="btnUncGo" class="btn primary" data-icon="search">Projít na Kontrole</button><button id="btnUncAck" class="btn">Exportovat i tak</button></div>
@@ -487,10 +497,10 @@
 <script src="js/config.js?v=3"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script src="js/errlog.js?v=5"></script>
-<script src="js/pyrt.js?v=19"></script>
+<script src="js/pyrt.js?v=20"></script>
 <script src="js/img.js?v=1"></script>
-<script src="js/store.js?v=4"></script>
-<script src="js/cloud.js?v=6"></script>
+<script src="js/store.js?v=5"></script>
+<script src="js/cloud.js?v=7"></script>
 <script src="js/ai.js?v=11"></script>
 <script src="js/shoda.js?v=1"></script>
 <script src="js/historie.js?v=2"></script>
@@ -501,6 +511,6 @@
 <script src="js/multishot.js?v=6"></script>
 <script src="js/review.js"></script>
 <script src="js/pruvodce.js?v=1"></script>
-<script src="js/app.js?v=21"></script>
+<script src="js/app.js?v=23"></script>
 </body>
 </html>

@@ -210,6 +210,22 @@ Výkres je v milimetrech v měřítku 1:1.
 
 Záložka **Export** (nadpis „Výstup pro AutoCAD“).
 
+### Sken hned po naskenování (bez čtení)
+Sken jde uložit hned, ještě než ho Claude přečte. Na **Kontrole** je tlačítko **Stáhnout sken**, v **Exportu**
+nahoře karta **Sken listu**:
+- **Sdílet sken (PDF 1:1)** – pošle PDF e-mailem, na Disk, do WhatsAppu… (na iPhonu někdy napoprvé jen připraví
+  soubor, pak klepněte znovu),
+- **Stáhnout sken – PDF 1:1** – `název_sken.pdf`, jedna strana přesně ve velikosti listu (A3, A4…),
+- **Stáhnout sken – obrázek PNG** – `název_sken.png` v plném rozlišení. U velmi velkých listů je to `název_sken.jpg`.
+
+Sken je vyčištěný: papír je bílý a stíny jsou pryč. Funguje to i bez internetu.
+
+**Tisk 1:1:** PDF tiskněte se **Skutečnou velikostí** (100 %), ne s „Přizpůsobit stránce“.
+
+**Do AutoCADu jako podklad:** příkaz `PDFATTACH` (nebo Vložit → PDF podklad), měřítko 1. Jedna jednotka v AutoCADu
+odpovídá 1 mm na papíře. Pro výkres v metrech skutečnosti nastavte měřítko podle výkresu, třeba 100 pro 1 : 100.
+Obrázek PNG/JPG má v sobě DPI skenu, takže i prohlížeče fotek a tisk znají jeho skutečnou velikost.
+
 Když ještě zůstávají nepotvrzená místa, export je zamčený. Vyberte **Projít na Kontrole**, nebo **Exportovat i tak**
 (výkres pak může mít chybu; zapíše se to do historie).
 
@@ -250,7 +266,7 @@ Na jiném telefonu ho otevřete přes **Z galerie / PDF / zálohy**. Běžně ji
 v účtu. Hodí se jako pojistka. Do e-mailu bývá moc velká.
 
 ### Výkres ještě není přečtený?
-V Exportu se nabízí **Jen podklad k překreslení**. Dostanete jen obrázek a čáry ze skenu s velkým nápisem
+Samotný sken stáhnete hned (viz **Sken hned po naskenování** výše). Navíc se v Exportu nabízí **Jen podklad k překreslení**. Dostanete jen obrázek a čáry ze skenu s velkým nápisem
 „PODKLAD K PŘEKRESLENÍ“. **Není to hotový výkres** a rozměry v něm neplatí.
 
 ### Čtení na počítači ve vlastním Claude Code (bez API klíče)

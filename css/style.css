@@ -435,6 +435,8 @@ body.locked #scr-account > * { max-width: 460px; margin-left: auto; margin-right
 .tag.cloud { color: var(--c-info); background: var(--c-info-soft); }
 .tag.ok { color: var(--c-ok); background: var(--c-ok-soft); }
 .tag.local { color: var(--c-muted); }
+.tag.warn { color: var(--c-warn-strong); background: var(--c-warn-soft); }   /* zápis 47: nahrává se */
+.tag.bad { color: var(--c-bad); background: var(--c-bad-soft); }            /* zápis 47: čeká na připojení */
 
 /* ---------------- spodní navigace ---------------- */
 .tabbar {
@@ -680,6 +682,8 @@ body.fullscreen main { padding: 0; max-width: none; }
 .exp-link input { width: 100%; font-size: var(--fs-xs); margin: var(--sp-2) 0; }
 .exp-link .row { display: flex; gap: var(--sp-2); }
 .exp-link .row .btn { flex: 1 1 0; }
+.exp-sken .group { box-shadow: none; }
+.exp-sken .card-head { margin-bottom: var(--sp-2); }
 #scr-export .note { display: flex; gap: var(--sp-2); align-items: flex-start; }
 #scr-export .note::before { --icon-size: 18px; margin-top: 1px; color: var(--c-accent); }
 .proto {

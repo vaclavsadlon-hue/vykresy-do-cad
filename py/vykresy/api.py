@@ -627,6 +627,41 @@ def c_export_podklad(name="vykres", image="auto", quality=85):
     return _clean({"report": rep, "files": meta, "share": [f[1] for f in files], "total": off, "kind": "podklad"}), b"".join(out)
 
 
+def c_export_sken(name="vykres", pdf=True, png=True, pdf_mode="auto", clean=True):
+    """
+    Sken listu ke stažení HNED po naskenování – bez čtení a bez modelu (zápis 46).
+      PDF: jedna strana ve skutečné velikosti listu (paper_mm), obrázek přes celou stranu → tisk 1:1, PDFATTACH v AutoCADu.
+      PNG: plné rozlišení s DPI v souboru (pHYs); když by bylo nad balik.MAX_B, JPEG v plném rozlišení.
+    clean=True: vyrovnané osvětlení (bílý papír) jako „vyčištěný sken“ v exportu; False = list tak, jak je uložený.
+    Binární výstup = soubory za sebou, offsety v meta["files"] (jako export_pdf).
+    """
+    from . import balik
+
+    sheet = _need_sheet()
+    dpi, paper = S["dpi"], S["paper_mm"]
+    _report("export", 0, 2, "Připravuji sken…")
+    img = normalize(sheet, dpi) if clean else sheet
+    files, info = [], {"w": int(sheet.shape[1]), "h": int(sheet.shape[0]), "dpi": round(float(dpi), 2),
+                       "paper_mm": [round(paper[0], 2), round(paper[1], 2)], "clean": bool(clean)}
+    _report("export", 1, 2, "Kóduji sken…")
+    pdf_b, pi, img_b, ii = balik.sken_soubory(img, dpi, paper, pdf=bool(pdf), png=bool(png), pdf_mode=pdf_mode, title=f"{name} – sken 1:1")
+    del img
+    if pdf_b is not None:
+        files.append(("pdf", f"{name}_sken.pdf", "application/pdf", pdf_b))
+        info["pdf"] = pi
+    if img_b is not None:
+        files.append(("img", f"{name}_sken.{ii['ext']}", ii["mime"], img_b))
+        info["img"] = ii
+    out, meta, off = [], [], 0
+    for role, n, mime, b in files:
+        meta.append({"role": role, "name": n, "type": mime, "offset": off, "size": len(b)})
+        out.append(b)
+        off += len(b)
+    info["verdict"] = balik.verdict(off)
+    _report("export", 2, 2, "Hotovo")
+    return _clean({"info": info, "files": meta, "total": off}), b"".join(out)
+
+
 def _sheet_id(img=None):
     """otisk listu (pixely + rozměr) – pozná, že cteni.json z Claude Code patří k tomuto skenu (zápis 42)"""
     import hashlib
