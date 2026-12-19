@@ -3,7 +3,7 @@ Testy appky v headless prohlížeči (CI i lokálně) – BEZ API Claude a bez o
 
 python tests/make_synthetic.py        (test spolehlivosti potřebuje tests/data/foto.jpg)
 python nastroje/ci_appka.py           všechny testy
-python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace, platba_qr, overeni_platby, mcp_soubor)
+python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace, platba_qr, overeni_platby, mcp_soubor, dve_zarizeni)
 python nastroje/ci_appka.py --jen-server    jen statický server (testy pak pustit ručně v prohlížeči)
 
 Potřebuje:  pip install playwright==1.55.0  &&  python -m playwright install chromium
@@ -52,6 +52,9 @@ TESTS = {
     # zápis 45: instalační soubor MCP – obecná / plná verze ze soukromého bucketu (zástupné ma_pristup)
     "mcp_soubor": ("index.html?cloud=fake", "nastroje/test_mcp_soubor.js",
                    "() => window.TEST_MCP_SOUBOR && window.TEST_MCP_SOUBOR.running === false", "() => window.TEST_MCP_SOUBOR", 300),
+    # zápis 47: dvě zařízení jednoho účtu – A naskenuje (offline, utržené nahrání), B otevře, přečte a exportuje
+    "dve_zarizeni": ("index.html?cloud=fake&fakedb=dvezarizeni", "nastroje/test_dve_zarizeni.js",
+                     "() => window.TEST_DVE_ZARIZENI && window.TEST_DVE_ZARIZENI.running === false", "() => window.TEST_DVE_ZARIZENI", 600),
 }
 
 

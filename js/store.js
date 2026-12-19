@@ -2,11 +2,15 @@
 'use strict';
 
 const Store = (() => {
+  /* zápis 47: ?cloud=fake&zarizeni=B → vlastní místní úložiště „jiného zařízení“ (test dvou zařízení v jednom prohlížeči;
+     falešný cloud zůstává společný). Mimo testovací cloud se parametr ignoruje. */
+  const ZAR = /[?&]cloud=fake\b/.test(location.search) ? ((/[?&]zarizeni=([\w-]+)/.exec(location.search) || [])[1] || '') : '';
+  const DBNAME = 'vykresy' + (ZAR ? '-zarizeni-' + ZAR : '');
   let dbp = null;
   function db() {
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('vykresy', 2);
+      const r = indexedDB.open(DBNAME, 2);
       r.onupgradeneeded = (ev) => {
         const d = r.result;
         if (ev.oldVersion < 1) d.createObjectStore('projects', { keyPath: 'id' });
@@ -48,5 +52,5 @@ const Store = (() => {
     del: (seq) => tx('readwrite', st => st.delete(seq), 'queue'),
     all: () => tx('readonly', st => st.getAll(), 'queue').then(a => a || []),
   };
-  return { put, get, del, list, summary, persist, queue };
+  return { put, get, del, list, summary, persist, queue, zarizeni: ZAR };
 })();

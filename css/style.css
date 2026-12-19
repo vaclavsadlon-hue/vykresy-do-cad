@@ -435,6 +435,8 @@ body.locked #scr-account > * { max-width: 460px; margin-left: auto; margin-right
 .tag.cloud { color: var(--c-info); background: var(--c-info-soft); }
 .tag.ok { color: var(--c-ok); background: var(--c-ok-soft); }
 .tag.local { color: var(--c-muted); }
+.tag.warn { color: var(--c-warn-strong); background: var(--c-warn-soft); }   /* zápis 47: nahrává se */
+.tag.bad { color: var(--c-bad); background: var(--c-bad-soft); }            /* zápis 47: čeká na připojení */
 
 /* ---------------- spodní navigace ---------------- */
 .tabbar {
