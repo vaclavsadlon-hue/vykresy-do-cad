@@ -1,6 +1,6 @@
 /* Service worker: appka funguje offline a Pyodide + balíčky se stahují jen poprvé. */
 'use strict';
-const VERSION = 'v27-2026-12-16-balik-cc';
+const VERSION = 'v28-2026-12-17-registrace';
 const APP_CACHE = 'vykresy-app-' + VERSION;
 // CDN cache: Pyodide, balíčky, SDK, pdf.js a přibalené wheely – neměnné verze, drží se přes aktualizace appky.
 // Jméno podle verze Pyodide. Při aktivaci se ze staré CDN cache převezme vše kromě zastaralých verzí známých
@@ -24,7 +24,7 @@ const staleCdn = (url) => CDN_VERZE.some(([rodina, aktualni]) => url.startsWith(
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css', 'css/ikony.css',
   'js/config.js', 'js/errlog.js', 'js/pyrt.js', 'js/worker.js', 'js/img.js', 'js/store.js', 'js/cloud.js', 'js/ai.js', 'js/shoda.js', 'js/historie.js', 'js/corners.js', 'js/diag.js', 'js/flow.js', 'js/sweep.js', 'js/multishot.js', 'js/review.js', 'js/pruvodce.js', 'js/app.js',
-  'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py', 'py/vykresy/kancelar.py', 'py/vykresy/vectorize.py', 'py/vykresy/classify.py', 'py/vykresy/kontrola.py', 'py/vykresy/zdi.py', 'py/vykresy/balik.py', 'py/vykresy/model.py', 'py/vykresy/popisky.py', 'py/vykresy/pismo.py', 'py/vykresy/pdfout.py', 'py/vykresy/cteni.py',
+  'py/vykresy/__init__.py', 'py/vykresy/api.py', 'py/vykresy/scan.py', 'py/vykresy/linework.py', 'py/vykresy/reconstruct.py', 'py/vykresy/dxfout.py', 'py/vykresy/kancelar.py', 'py/vykresy/vectorize.py', 'py/vykresy/classify.py', 'py/vykresy/kontrola.py', 'py/vykresy/zdi.py', 'py/vykresy/balik.py', 'py/vykresy/model.py', 'py/vykresy/popisky.py', 'py/vykresy/pismo.py', 'py/vykresy/pdfout.py', 'py/vykresy/cteni.py', 'py/vykresy/doklad.py',
   // know-how ke čtení – přibaluje se do balíku pro Claude Code (zápis 42), i offline
   'docs/knowhow/cteni/README.md', 'docs/knowhow/cteni/01_struktura-dokumentace.md', 'docs/knowhow/cteni/02_slovnik-zkratek-a-znacek.md', 'docs/knowhow/cteni/03_koty-a-jednotky.md', 'docs/knowhow/cteni/04_srafy-a-materialy.md', 'docs/knowhow/cteni/05_projekcni-minimum.md', 'docs/knowhow/cteni/06_kontrolni-pravidla.md', 'docs/knowhow/cteni/07_typicke-chyby-cteni.md', 'docs/knowhow/cteni/08_postup-cteni.md', 'docs/knowhow/cteni/09_druhy-vykresu.md',
   'ikony/ikona.svg', 'ikony/ikona-180.png', 'ikony/ikona-192.png', 'ikony/ikona-512.png',

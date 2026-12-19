@@ -586,6 +586,15 @@ def c_export_pdf(name="vykres", dpi=100.0, kontrola=False, fmt=None, pdf=True, p
     return _clean({"info": r["info"], "files": meta, "total": off}), b"".join(out)
 
 
+def c_doklad_pdf(doklad=None):
+    """Doklad o přijaté platbě (faktura) jako PDF A4 – zápis 43 (doklad.py). Data dokladu z tabulky public.doklady."""
+    from . import doklad as _doklad
+
+    b = _doklad.to_pdf(doklad or {})
+    name = "faktura_" + "".join(c for c in str((doklad or {}).get("cislo") or "doklad") if c.isalnum() or c in "-_") + ".pdf"
+    return {"files": [{"role": "pdf", "name": name, "type": "application/pdf", "offset": 0, "size": len(b)}], "total": len(b)}, b
+
+
 def c_export_podklad(name="vykres", image="auto", quality=85):
     """
     Bez čtení Claudem: PODKLAD K PŘEKRESLENÍ (ne hotový výkres) – čáry ze skenu v hladině PODKLAD, sken jako obrázek,

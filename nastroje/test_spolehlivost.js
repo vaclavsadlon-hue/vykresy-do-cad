@@ -30,7 +30,7 @@
     /* ---------- 0. testovací účet (falešný cloud) ---------- */
     const fake = Cloud.status().fake;
     const acct = 'spol' + Math.random().toString(36).slice(2, 7);
-    if (fake) { if (Cloud.user) await Cloud.logout(); await Cloud.register(acct, 'heslo123'); }
+    if (fake) { if (Cloud.user) await Cloud.logout(); await Cloud.register(acct, 'heslo123'); await Cloud._debug.odemknout(); }   // zápis 43: nový účet je do zaplacení zamčený
     ok('0 testovací účet (falešný cloud)', !fake || (Cloud.user && Cloud.user.jmeno === acct), fake ? acct : 'cloud=fake není zapnutý – část cloudu se přeskočí');
 
     /* ---------- 1. syntetická fotka → projekt ---------- */
@@ -158,7 +158,7 @@
     if (fake) {
       ok('6 výpadek cloudu: čtení proběhlo, zápisy čekají ve frontě', Cloud.status().pending > 0, `čeká ${Cloud.status().pending}`);
       Cloud._debug.be.F.offline = false;
-      localStorage.removeItem('vykresy.fakesession');                // přihlášení vypršelo (token nejde obnovit)
+      Cloud._debug.be._zneplatnit();                                 // přihlášení vypršelo (token nejde obnovit)
       Cloud.kick(0);
       await until(() => Cloud.status().authExpired, 20000);
       const pend = Cloud.status().pending;
