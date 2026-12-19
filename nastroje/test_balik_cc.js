@@ -49,7 +49,7 @@
 
     /* ---------- 0. testovací účet (falešný cloud) ---------- */
     const fake = Cloud.status().fake;
-    if (fake) { if (Cloud.user) await Cloud.logout(); await Cloud.register('balik' + Math.random().toString(36).slice(2, 7), 'heslo123'); }
+    if (fake) { if (Cloud.user) await Cloud.logout(); await Cloud.register('balik' + Math.random().toString(36).slice(2, 7), 'heslo123'); await Cloud._debug.odemknout(); }   // zápis 43: nový účet je do zaplacení zamčený
 
     /* ---------- 1. syntetická fotka → projekt (nic přečteno, bez klíče) ---------- */
     await PY.start();

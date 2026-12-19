@@ -3,7 +3,7 @@ Testy appky v headless prohlížeči (CI i lokálně) – BEZ API Claude a bez o
 
 python tests/make_synthetic.py        (test spolehlivosti potřebuje tests/data/foto.jpg)
 python nastroje/ci_appka.py           všechny testy
-python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc)
+python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace, platba_qr, overeni_platby, mcp_soubor)
 python nastroje/ci_appka.py --jen-server    jen statický server (testy pak pustit ručně v prohlížeči)
 
 Potřebuje:  pip install playwright==1.55.0  &&  python -m playwright install chromium
@@ -40,6 +40,18 @@ TESTS = {
     # zápis 42: balík pro Claude Code (stažení, shoda se zadáním appky, sloučení JS = Python, import cteni.json)
     "balik_cc": ("index.html?cloud=fake", "nastroje/test_balik_cc.js",
                  "() => window.TEST_BALIK_CC && window.TEST_BALIK_CC.running === false", "() => window.TEST_BALIK_CC", 900),
+    # zápis 43: registrace s platbou, zámek (UI i RLS falešného backendu), automatické odemčení, správce
+    "registrace": ("index.html?cloud=fake&fakedb=registrace", "nastroje/test_registrace.js",
+                   "() => window.TEST_REGISTRACE && window.TEST_REGISTRACE.running === false", "() => window.TEST_REGISTRACE", 300),
+    # zápis 44: QR platba (SPAYD) – obrázky QR se navíc dekódují přes OpenCV zpět (nastroje/dekoduj_qr.py)
+    "platba_qr": ("nastroje/test_platba_qr.html", None,
+                  "() => !!window.TEST_VYSLEDEK", "() => window.TEST_VYSLEDEK", 120),
+    # zápis 44: párování příchozích plateb (Edge Function overeni-platby) na simulovaných výpisech
+    "overeni_platby": ("nastroje/test_overeni_platby.html", None,
+                       "() => !!window.TEST_VYSLEDEK", "() => window.TEST_VYSLEDEK", 120),
+    # zápis 45: instalační soubor MCP – obecná / plná verze ze soukromého bucketu (zástupné ma_pristup)
+    "mcp_soubor": ("index.html?cloud=fake", "nastroje/test_mcp_soubor.js",
+                   "() => window.TEST_MCP_SOUBOR && window.TEST_MCP_SOUBOR.running === false", "() => window.TEST_MCP_SOUBOR", 300),
 }
 
 
@@ -143,6 +155,19 @@ def run_test(browser, base, name, args):
         f.write("\n".join(log))
     with open(os.path.join(args.out, name + ".json"), "w", encoding="utf-8") as f:
         json.dump({"error": error, "result": result}, f, ensure_ascii=False, indent=1)
+
+    if result and result.get("qr"):          # QR obrázky z testu přečíst zpět čtečkou (OpenCV)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from dekoduj_qr import over
+        chyby_qr = over(result["qr"])
+        result["qr_dekodovano"] = len(result["qr"]) - len({c.split(" ")[1] for c in chyby_qr})
+        if chyby_qr:
+            result["pass"] = False
+            result["fails"] = list(result.get("fails") or []) + chyby_qr
+        for q in result["qr"]:
+            q.pop("png", None)               # do JSON s výsledky obrázky nepatří (jsou v .png snímku stránky)
+        with open(os.path.join(args.out, name + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"error": error, "result": result}, f, ensure_ascii=False, indent=1)
 
     passed = error is None and bool(result and result.get("pass"))
     rows = len((result or {}).get("rows") or [])

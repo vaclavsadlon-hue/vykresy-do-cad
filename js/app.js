@@ -1398,7 +1398,11 @@ const App = (() => {
 
   /* ---------------- účet ---------------- */
   let regMode = false;
-  /** bez přihlášení je appka zamčená: přihlašovací obrazovka překryje vše, ostatní je nedostupné (inert) */
+  let lastPristup = null;   // předchozí stav přístupu → hláška „odemčeno“ po zaplacení
+  let payData = null;       // {user, vs, castka, iban, cislo_uctu, zprava} z Cloud.zalozitPlatbu
+  let payBusy = false;
+  const czk = (n) => `${Number(n || 0).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} Kč`;
+  /** bez přihlášení (nebo bez zaplaceného přístupu) je appka zamčená: obrazovka účtu překryje vše, ostatní je inert */
   function setLocked(on) {
     document.body.classList.toggle('locked', on);
     for (const el of document.querySelectorAll('.screen:not(#scr-account), .tabbar, #cloudChip')) el.inert = on;
@@ -1409,21 +1413,30 @@ const App = (() => {
     const s = stt || Cloud.status();
     const chip = $('cloudChip');
     const wasLocked = document.body.classList.contains('locked');
-    setLocked(!s.user);
+    const unpaid = !!s.user && s.pristup === false;          // přihlášen, ale nezaplaceno → zamčeno (data hlídá i RLS)
+    const locked = !s.user || unpaid;
+    setLocked(locked);
     if (!s.user && !wasLocked && s.expired) toast('Přihlášení vypršelo – přihlaste se znovu. Rozpracovaná práce zůstává.', 8000);
-    if (s.user && wasLocked) { if (document.querySelector('#scr-account.active')) show('home'); else if (document.querySelector('#scr-home.active')) renderProjects(); }
-    $('acctTitle').textContent = s.user ? 'Účet' : 'Přihlášení';
+    if (s.user && lastPristup === false && s.pristup === true) toast('Platba přijata – appka je odemčená. Děkujeme!', 8000);
+    lastPristup = s.user ? s.pristup : null;
+    if (!locked && wasLocked) { if (document.querySelector('#scr-account.active')) show('home'); else if (document.querySelector('#scr-home.active')) renderProjects(); }
+    $('acctTitle').textContent = !s.user ? 'Přihlášení' : unpaid ? 'Aktivace účtu' : 'Účet';
     $('acctWait').hidden = s.inited;
     $('acctNoCloud').hidden = !s.inited || s.configured;
     $('acctOut').hidden = !s.inited || !s.configured || !!s.user;
-    $('acctIn').hidden = !s.user;
-    $('btnRegister').hidden = !s.fake;
-    $('delAcctBox').hidden = !s.fake;     // jediný společný účet se z appky mazat nedá
+    $('acctIn').hidden = !s.user || unpaid;
+    $('acctPay').hidden = !unpaid;
+    $('btnRegister').hidden = !s.registrace;
+    $('btnAskAccess').hidden = regMode || s.registrace;      // s veřejnou registrací se o přístup nežádá
+    const trvaly = !!(s.pristupInfo && s.pristupInfo.trvaly);
+    $('delAcctBox').hidden = !(s.fake || (s.registrace && !trvaly));     // společný účet (trvalý přístup) se z appky mazat nedá
     $('acctIntro').textContent = s.expired ? `Přihlášení účtu ${s.expired} vypršelo. Přihlaste se znovu – rozpracovaná práce i hotová čtení zůstávají v tomto zařízení a po přihlášení se dopíšou do cloudu.`
+      : s.registrace ? 'Přihlaste se e-mailem a heslem, nebo si založte nový účet. Každý sken, čtení, oprava i export se ukládá do cloudu a projekty otevřete i v jiném zařízení.'
       : 'Appka je jen pro přihlášené. Přihlaste se společným účtem – každý sken, čtení, oprava i export se pak ukládá do cloudu a projekty otevřete i v jiném zařízení.';
     $('acctIntro').className = 'small ' + (s.expired ? 'bad' : 'muted');
-    chip.hidden = !s.user;
-    if (!s.user) { $('acctBar').hidden = true; return; }
+    chip.hidden = locked;
+    if (unpaid) renderPay(s);
+    if (locked) { $('acctBar').hidden = true; return; }
     let txt, cls, ico;
     if (s.authExpired) { txt = 'přihlásit znovu'; cls = 'bad'; ico = 'user'; }
     else if (s.uploading) { txt = `${Math.round(100 * s.uploading.loaded / Math.max(1, s.uploading.total))} %`; cls = 'warn'; ico = 'cloud-up'; }
@@ -1445,6 +1458,118 @@ const App = (() => {
       if (s.lastError && s.pending) parts.push(`Poslední chyba: ${s.lastError} (zkusím znovu).`);
       $('syncInfo').textContent = parts.join(' ');
       const pr = $('syncProg'); pr.hidden = !s.uploading; if (s.uploading) pr.value = s.uploading.loaded / Math.max(1, s.uploading.total);
+      const pi = s.pristupInfo;
+      const paid = $('acctPaid');
+      paid.hidden = !pi || pi.bezPlateb;
+      if (pi && !pi.bezPlateb) {
+        paid.textContent = pi.trvaly ? 'Přístup: trvalý, zdarma.'
+          : pi.spravce && !pi.zaplaceno_at ? 'Přístup: správce.'
+          : `Přístup zaplacen ${pi.zaplaceno_at ? new Date(pi.zaplaceno_at).toLocaleDateString('cs-CZ') : ''}${pi.platba && pi.platba.stav === 'zaplaceno' ? ` (VS ${pi.platba.vs}, ${czk(pi.platba.castka)})` : ''}`
+            + (pi.platnost_do ? `, platí do ${new Date(pi.platnost_do).toLocaleDateString('cs-CZ')}.` : ', platí natrvalo.')
+            + (pi.doklad !== 'faktura' ? ' Tento řádek slouží jako potvrzení o platbě.'
+              : (pi.doklady || []).length ? ' Faktura je níže.' : pi.zaplaceno_at ? ' Fakturu vystavíme a objeví se tu.' : '');
+      }
+      renderDoklady(pi && !pi.bezPlateb ? pi.doklady || [] : []);
+      $('adminBox').hidden = !s.spravce;
+    }
+  }
+
+  /* ---------------- doklady (faktury) po zaplacení (zápis 43) ---------------- */
+  let dokladKey = '';
+  function renderDoklady(list) {
+    const ol = $('dokladList'), key = list.map(d => d.id).join();
+    ol.hidden = !list.length;
+    if (key === dokladKey) return;
+    dokladKey = key; ol.innerHTML = '';
+    for (const d of list) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span><b>Faktura ${esc(d.cislo)}</b> <span class="muted small">${esc(new Date(d.vystaveno).toLocaleDateString('cs-CZ'))}</span></span>
+        <span class="row"><button class="btn small" data-icon="download" data-dl>Stáhnout PDF</button>
+        <button class="btn small" data-icon="cloud-up" data-mail>Poslat e-mailem</button>
+        ${navigator.canShare ? '<button class="btn small" data-icon="share" data-share>Sdílet</button>' : ''}</span>`;
+      li.querySelector('[data-dl]').onclick = async () => {
+        busy('Připravuji fakturu…');
+        try { const f = await Cloud.dokladPdf(d.id); idle(); Img.download(f, f.name); }
+        catch (e) { error(e, 'faktura PDF', 'Fakturu se nepodařilo připravit'); }
+      };
+      li.querySelector('[data-mail]').onclick = async () => {
+        busy('Posílám fakturu…');
+        try { const r = await Cloud.poslatDoklad(d.id); idle(); toast(`Faktura ${d.cislo} odeslána${r && r.komu ? ' na ' + r.komu : ''}.`); }
+        catch (e) { idle(); toast(e.message); }
+      };
+      const sh = li.querySelector('[data-share]');
+      if (sh) sh.onclick = async () => {
+        try {
+          const f = await Cloud.dokladPdf(d.id);
+          if (!navigator.canShare({ files: [f] })) { Img.download(f, f.name); return; }
+          await navigator.share({ files: [f], title: `Faktura ${d.cislo}` });
+        } catch (e) { if (e && e.name !== 'AbortError') toast('Sdílet nejde – fakturu si stáhněte.'); }
+      };
+      ol.appendChild(li);
+    }
+  }
+
+  /* ---------------- platba (zápis 43) ---------------- */
+  let qrLoad = null;
+  /** QR kód dodává js/platba_qr.js (PlatbaQR.zobraz); když ještě není, zůstane zástupný blok s údaji */
+  function ensureQR() {
+    if (window.PlatbaQR) return Promise.resolve(true);
+    // knihovna QR (MIT) musí být načtená před js/platba_qr.js – obojí dodává session „QR platba“
+    const load = (src) => new Promise((res) => {
+      const sc = document.createElement('script');
+      sc.src = src; sc.onload = () => res(true); sc.onerror = () => { sc.remove(); res(false); };
+      document.head.appendChild(sc);
+    });
+    return qrLoad || (qrLoad = (async () => (await load('js/lib/qrcode-generator.js')) && (await load('js/platba_qr.js')) && !!window.PlatbaQR)());
+  }
+  function renderPay(s) {
+    const pi = s.pristupInfo || {};
+    const cena = pi.cena != null ? czk(pi.cena) : '';
+    $('payIntro').innerHTML = `Účet <b>${esc(s.user.jmeno)}</b> je založený. Celou appku odemkne ${pi.platnost_dni ? `platba ${esc(cena)} (platí ${pi.platnost_dni} dní)` : `jednorázová platba ${esc(cena)}`}.`;
+    const ceka = s.platba && s.platba.stav === 'ceka';
+    $('btnPayStart').hidden = !!(payData && payData.user === s.user.id);
+    $('btnPayStart').textContent = cena ? `Zaplatit ${cena}` : 'Zaplatit';
+    $('btnPayCheck').hidden = !ceka;
+    if (ceka && !(payData && payData.user === s.user.id) && !payBusy) startPay(true);     // čekající platba z dřívějška → hned ukázat údaje
+    if (!(payData && payData.user === s.user.id)) $('payBox').hidden = true;
+  }
+  async function startPay(auto) {
+    if (payBusy) return;
+    payBusy = true;
+    const msg = $('payMsg');
+    if (!auto) { msg.textContent = 'Připravuji platbu…'; msg.className = 'small'; }
+    $('btnPayStart').disabled = true;
+    try {
+      const r = await Cloud.zalozitPlatbu();
+      payData = { ...r, user: Cloud.user && Cloud.user.id };
+      msg.textContent = 'Zaplaťte převodem – nejrychleji naskenováním QR kódu v bankovní aplikaci. Na variabilním symbolu záleží.';
+      msg.className = 'small';
+      await drawPay();
+    } catch (e) { msg.textContent = e.message; msg.className = 'small bad'; }
+    finally { payBusy = false; $('btnPayStart').disabled = false; renderAccount(); }
+  }
+  async function drawPay() {
+    const box = $('payBox');
+    if (!payData) { box.hidden = true; return; }
+    box.hidden = false;
+    const d = payData;
+    const iban = String(d.iban || '').replace(/(.{4})/g, '$1 ').trim();
+    box.innerHTML = `<div id="payQr" class="payqr"></div>
+      <dl class="payrows">
+        ${d.cislo_uctu ? `<div><dt>Číslo účtu</dt><dd><b>${esc(d.cislo_uctu)}</b></dd></div>` : ''}
+        <div><dt>IBAN</dt><dd>${esc(iban)}</dd></div>
+        <div><dt>Částka</dt><dd><b>${esc(czk(d.castka))}</b></dd></div>
+        <div><dt>Variabilní symbol</dt><dd><b>${esc(d.vs)}</b> <button type="button" class="btn small" data-copy="${esc(d.vs)}" data-icon="copy">Kopírovat</button></dd></div>
+        <div><dt>Zpráva pro příjemce</dt><dd>${esc(d.zprava || '')}</dd></div>
+      </dl>`;
+    for (const b of box.querySelectorAll('[data-copy]')) b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Zkopírováno.'); } catch (e) { toast('Kopírování nejde – opište údaj ručně.'); } };
+    const qr = box.querySelector('#payQr');
+    if (await ensureQR()) {
+      try { window.PlatbaQR.zobraz(qr, { iban: d.iban, castka: d.castka, vs: d.vs, zprava: d.zprava }); }
+      catch (e) { ErrLog.add('platba – QR', e); qr.hidden = true; }
+    } else {
+      qr.className = 'payqr none';
+      qr.textContent = 'QR kód tu zatím není – zadejte platbu ručně podle údajů níže.';
     }
   }
   function setRegMode(on) {
@@ -1452,9 +1577,14 @@ const App = (() => {
     $('loginPass2Row').hidden = !on;
     $('loginPass').autocomplete = on ? 'new-password' : 'current-password';
     $('btnLogin').textContent = on ? 'Založit účet' : 'Přihlásit';
-    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Registrovat (testovací cloud)';
-    $('loginMsg').textContent = on ? 'Nový účet: zvolte jméno (3–32 znaků, bez diakritiky) a heslo (aspoň 6 znaků).' : '';
+    $('btnRegister').textContent = on ? 'Zpět na přihlášení' : 'Nový účet';
+    $('loginNameLbl').textContent = on ? 'E-mail' : 'E-mail nebo jméno';
+    $('loginName').autocomplete = on ? 'email' : 'username';
+    $('loginPass').minLength = on ? 8 : 6; $('loginPass2').minLength = on ? 8 : 6;
+    $('btnAskAccess').hidden = on || Cloud.status().registrace;      // s registrací už žádost o přístup není potřeba
+    $('loginMsg').textContent = on ? 'Nový účet: zadejte svůj e-mail a heslo (aspoň 8 znaků). Přijde vám e-mail s odkazem na potvrzení. Používání appky je placené – po potvrzení e-mailu zaplatíte převodem a appka se sama odemkne.' : '';
     $('loginMsg').className = 'small';
+    $('btnResend').hidden = true;
   }
   function bindAccount() {
     if (typeof Cloud === 'undefined') return;
@@ -1486,12 +1616,47 @@ const App = (() => {
       try {
         const u = wasReg ? await Cloud.register(name, pass) : await Cloud.login(name, pass);
         $('loginPass').value = ''; $('loginPass2').value = ''; setRegMode(false);
+        if (u.needsConfirm) {
+          $('loginName').value = u.email;
+          msg.textContent = `Účet je založený. Na ${u.email} jsme poslali e-mail s odkazem – klikněte na něj (zkontrolujte i spam) a pak se tu přihlaste e-mailem a heslem.`;
+          msg.className = 'small ok'; $('btnResend').hidden = false;
+          return;
+        }
         toast(wasReg ? `Účet ${u.jmeno} založen.` : `Přihlášen(a) jako ${u.jmeno}.`);
         if (project && project.owner && project.owner !== u.id) project = null;    // jiný účet → jeho projekt zavřít
         else if (project && project.owner === u.id) cloud(C => C.saveProject(project));   // po vypršení dopsat, co vzniklo mezitím
         if (document.querySelector('#scr-account.active')) show('home');
-      } catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+      } catch (err) { msg.textContent = err.message; msg.className = 'small bad'; $('btnResend').hidden = !/nen[ií] potvrzen/.test(err.message); }
       finally { $('btnLogin').disabled = false; }
+    });
+    $('btnResend').addEventListener('click', async () => {
+      const msg = $('loginMsg');
+      try { await Cloud.resendConfirm($('loginName').value); msg.textContent = 'Potvrzovací e-mail jsme poslali znovu.'; msg.className = 'small ok'; }
+      catch (err) { msg.textContent = err.message; msg.className = 'small bad'; }
+    });
+    $('btnPayStart').addEventListener('click', () => startPay(false));
+    $('btnPayCheck').addEventListener('click', async () => {
+      const msg = $('payMsg'); msg.textContent = 'Kontroluji platbu…'; msg.className = 'small';
+      const ok = await Cloud.refreshAccess();
+      if (ok === false) { msg.textContent = 'Platba zatím nedorazila. Převod mezi bankami může trvat i do druhého pracovního dne; appka to hlídá sama.'; msg.className = 'small'; }
+      else if (ok == null) { msg.textContent = 'Teď to nejde ověřit (bez spojení). Zkusím to znovu sám.'; msg.className = 'small bad'; }
+    });
+    $('btnPayLogout').addEventListener('click', async () => {
+      busy('Odhlašuji…');
+      try { await Cloud.logout(); } catch (e) { ErrLog.add('cloud – odhlášení', e); }
+      payData = null; idle(); renderAccount();
+    });
+    $('btnAdminLoad').addEventListener('click', loadAdmin);
+    $('fakBox').addEventListener('toggle', () => {
+      const f = ($('fakBox').open && (Cloud.status().pristupInfo || {}).fakturacni) || null;
+      if (f) { $('fakJmeno').value = f.jmeno || ''; $('fakAdresa').value = f.adresa || ''; $('fakIco').value = f.ico || ''; $('fakDic').value = f.dic || ''; }
+    });
+    $('btnFakSave').addEventListener('click', async () => {
+      const msg = $('payMsg');
+      try {
+        await Cloud.nastavFakturacni({ jmeno: $('fakJmeno').value, adresa: $('fakAdresa').value, ico: $('fakIco').value.replace(/\s+/g, ''), dic: $('fakDic').value.replace(/\s+/g, '') });
+        msg.textContent = 'Fakturační údaje uložené.'; msg.className = 'small ok';
+      } catch (e) { msg.textContent = e.message; msg.className = 'small bad'; }
     });
     $('btnLogout').addEventListener('click', async () => {
       const s = Cloud.status();
@@ -1529,6 +1694,27 @@ const App = (() => {
       try { await Cloud.deleteAccount(); project = null; idle(); toast('Účet smazán.'); show('home'); renderAccount(); }
       catch (e) { error(e, 'smazání účtu', 'Účet se nepodařilo smazat'); }
     });
+  }
+
+  /** správce: seznam čekajících plateb s ručním potvrzením (záloha za automatické ověření z banky) */
+  async function loadAdmin() {
+    const ol = $('adminList');
+    ol.innerHTML = '<li class="muted">Načítám…</li>';
+    try {
+      const rows = await Cloud.cekajiciPlatby();
+      ol.innerHTML = rows.length ? '' : '<li class="muted">Žádné čekající platby.</li>';
+      for (const r of rows) {
+        const li = document.createElement('li');
+        li.innerHTML = `<span><b>VS ${esc(r.vs)}</b> · ${esc(czk(r.castka))} · ${esc(r.email || r.jmeno || '?')} <span class="muted small">${new Date(r.vytvoreno).toLocaleString('cs-CZ')}</span></span>
+          <button class="btn small primary" data-pay="${esc(r.id)}">Potvrdit platbu</button>`;
+        li.querySelector('[data-pay]').onclick = async () => {
+          if (!confirm(`Opravdu přišlo ${czk(r.castka)} s VS ${r.vs} (${r.email || r.jmeno})? Účet se tím odemkne.`)) return;
+          try { await Cloud.potvrditPlatbu(r.id); toast(`Platba VS ${r.vs} potvrzena.`); loadAdmin(); }
+          catch (e) { error(e, 'potvrzení platby', 'Platbu se nepodařilo potvrdit'); }
+        };
+        ol.appendChild(li);
+      }
+    } catch (e) { ol.innerHTML = `<li class="bad">Platby nejde načíst: ${esc(e.message)}</li>`; }
   }
 
   async function renderStorage() {
@@ -1657,6 +1843,42 @@ const App = (() => {
     });
     $('btnStylDel').addEventListener('click', () => { localStorage.removeItem(STYL_KEY); localStorage.removeItem(STYL_KEY + '.info'); renderStyl(); toast('Styl kanceláře odebraný.'); });
     renderStyl((() => { try { return JSON.parse(localStorage.getItem(STYL_KEY + '.info') || 'null'); } catch (e) { return null; } })());
+    // [zápis 45] instalační soubor MCP pro Claude Code: plná verze (se stylem kanceláře) jen pro účet s přístupem
+    const MCP_OBECNE = 'Obecná verze: celá instalace, zkušenosti a učení. Styl kanceláře (hladiny, kóty, písmo) je jen pro zaplacené účty.';
+    const renderMcp = () => { if (!$('mcpInfo').dataset.hotovo) $('mcpInfo').textContent = typeof Cloud !== 'undefined' && Cloud.user ? 'Se zaplaceným účtem se stáhne plná verze se stylem kanceláře.' : MCP_OBECNE; };
+    $('btnMcpSoubor').addEventListener('click', async () => {
+      const btn = $('btnMcpSoubor'); btn.disabled = true;
+      const say = (t) => { $('mcpInfo').textContent = t; $('mcpInfo').dataset.hotovo = '1'; };
+      try {
+        let r = { url: null, duvod: 'ucet' };
+        if (typeof Cloud !== 'undefined' && Cloud.user) { say('Ověřuji přístup…'); r = await Cloud.mcpSouborUrl(); }
+        if (r.url) {
+          try {
+            const res = await fetch(r.url, { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const b = await res.blob();
+            Img.download(new File([b], 'NASTAVENI_AUTOCAD_MCP.md', { type: 'text/markdown' }), 'NASTAVENI_AUTOCAD_MCP.md');
+            op('mcp_soubor', 'stažen instalační soubor MCP (plná verze)', { verze: 'plna', velikost: b.size }, null);
+            say('Stažena plná verze se stylem kanceláře. Přetáhněte ji do Claude Code a napište „postupuj podle tohoto souboru“.');
+            return;
+          } catch (e) { ErrLog.add('mcp soubor – plná verze', e); r = { url: null, duvod: 'sit' }; }
+        }
+        const res = await fetch('autocad/NASTAVENI_AUTOCAD_MCP_obecne.md');        // z cache service workeru i offline
+        if (!res.ok) throw new Error('soubor nejde načíst (HTTP ' + res.status + ')');
+        const b = await res.blob();
+        Img.download(new File([b], 'NASTAVENI_AUTOCAD_MCP.md', { type: 'text/markdown' }), 'NASTAVENI_AUTOCAD_MCP.md');
+        op('mcp_soubor', 'stažen instalační soubor MCP (obecná verze)', { verze: 'obecna', duvod: r.duvod, velikost: b.size }, null);
+        const proc = { ucet: 'Styl kanceláře je pro zaplacené účty – po přihlášení se stáhne plná verze.',
+          pristup: 'Styl kanceláře je pro zaplacené účty – tento účet ho zatím nemá.',
+          offline: 'Bez internetu jde jen obecná verze – plnou se stylem kanceláře stáhnete po připojení.',
+          sit: 'Plnou verzi se teď nepodařilo stáhnout (spojení) – zkuste to znovu později.' }[r.duvod] || '';
+        say(`Stažena obecná verze (bez stylu kanceláře). ${proc} Přetáhněte ji do Claude Code a napište „postupuj podle tohoto souboru“.`);
+      } catch (e) {
+        ErrLog.add('mcp soubor', e); say('Soubor se nepodařilo stáhnout: ' + (e.message || e));
+      } finally { btn.disabled = false; }
+    });
+    renderMcp();
+    if (typeof Cloud !== 'undefined') Cloud.subscribe(renderMcp);
     $('setTest').addEventListener('change', renderDev);
     $('setDiag').addEventListener('change', renderDev);
     const howTo = () => { if (typeof Pruvodce !== 'undefined') Pruvodce.open('foto'); };

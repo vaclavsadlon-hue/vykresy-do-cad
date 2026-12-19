@@ -32,7 +32,7 @@ Při prvním spuštění se asi minutu stahuje výpočetní část appky (zhruba
 
 ### Přihlášení
 Appka je jen pro přihlášené a používá **jeden společný účet**. Jméno a heslo vám dá majitel appky.
-Zadejte je do polí **Jméno** a **Heslo** a klepněte na **Přihlásit**.
+Zadejte je do polí **E-mail nebo jméno** a **Heslo** a klepněte na **Přihlásit**.
 
 Co je dobré vědět:
 - Všechny skeny, čtení, opravy i exporty se ukládají do účtu. Projekt tak otevřete i v jiném telefonu.
@@ -40,6 +40,22 @@ Co je dobré vědět:
 - Bez internetu appka funguje dál (kromě čtení výkresu) a změny pošle do účtu, až se připojíte.
 - Když přihlášení vyprší, appka se zamkne. Přihlaste se znovu, rozpracovaná práce zůstane.
 - Klepnutím na obláček nahoře nebo tlačítkem **Účet** otevřete účet: **Synchronizovat teď**, **Historie operací**, **Odhlásit**.
+
+### Nový účet a platba (po zapnutí veřejné registrace)
+1. Na přihlašovací obrazovce klepněte na **Nový účet**, zadejte **e-mail** a **heslo** (aspoň 8 znaků) a **Založit účet**.
+2. Přijde vám e-mail s odkazem. Klepněte na něj (když nepřišel, podívejte se do spamu nebo klepněte na
+   **Poslat potvrzovací e-mail znovu**). Potom se v appce přihlaste e-mailem a heslem.
+3. Appka ukáže **Platbu za registraci**. Klepněte na **Zaplatit** a zaplaťte převodem: naskenujte QR kód
+   v bankovní aplikaci, nebo opište číslo účtu, částku a hlavně **variabilní symbol**.
+   Chcete fakturu na firmu nebo své jméno? Před zaplacením rozbalte **Fakturační údaje (nepovinné)**,
+   vyplňte je a klepněte na **Uložit údaje**. Jinak bude na faktuře jen e-mail účtu.
+4. Jakmile platba dorazí na účet, appka se **sama odemkne** (kontroluje to každých asi 20 sekund, nemusíte nic dělat).
+   Převod mezi bankami může trvat i do dalšího pracovního dne. Mezitím můžete appku zavřít, stav se zkontroluje při dalším otevření.
+5. Po odemčení je v **Účtu** řádek s datem platby a VS. Pod ním je **faktura**. Můžete ji stáhnout (**Stáhnout PDF**),
+   poslat si ji na e-mail účtu (**Poslat e-mailem**) nebo ji v telefonu **Sdílet** (např. do e-mailu či do účetní aplikace).
+
+Platba je jednorázová a přístup platí natrvalo, bez dalších plateb a upomínek.
+Vlastní účet majitele (terkymamka) funguje dál beze změny a platit nemusí (má v databázi přístup zdarma).
 
 ### Nemáte jméno a heslo? Požádejte o přístup
 1. Na přihlašovací obrazovce klepněte na **Požádat o přístup**.
@@ -315,6 +331,63 @@ přepočítají. Postup je v **[autocad/NAVOD_AUTOCAD.md](autocad/NAVOD_AUTOCAD.
 - Na počítači: dvakrát klikněte na **`Spustit aplikaci.bat`** (běží na http://localhost:8765, okno nechte otevřené).
   Kameru nepotřebujete, použijte **Z galerie / PDF / zálohy**.
 - Účty a žádosti o přístup: viz `docs/vyvoj/2026-12-09_18_jeden-ucet.md`.
+- Registrace s platbou: viz `docs/vyvoj/2026-12-17_43_registrace-platba.md` a postup níže.
+
+### Nasazení registrace s platbou (dělá majitel, jednou)
+Všechno se zadává v dashboardu Supabase (supabase.com → projekt). Do repa ani do appky nepatří žádné heslo, klíč ani číslo účtu.
+1. **Migrace:** SQL Editor → vložit celý obsah `supabase/migrace/20261217_04_registrace_platby.sql` → Run.
+   Migrace běží jako jedna transakce. Účtu **terkymamka** nastaví přístup zdarma (`trvaly_pristup`) ještě **před**
+   zapnutím zámku. Na konci ověří, že terkymamka přístup má; když ne, skončí chybou a nezmění se nic.
+   Ostatní stávající účty přístup zdarma nedostanou. Kdyby ho někdo měl mít, nastavíte ho jen v SQL editoru:
+   `update public.profily set trvaly_pristup = true where jmeno = '<jméno účtu>';`.
+   Hned potom spusťte další migrace, které na ni navazují (např. `20261217_09_soukrome_mcp_soubor.sql`).
+2. **Kontrola zámku:** SQL Editor → vložit `supabase/testy/rls_registrace.sql` → Run. Poslední řádek musí být
+   „VŠE PROŠLO“ (test po sobě všechno vrátí, nic nezůstane).
+3. **Správce:** SQL Editor → `update public.profily set spravce = true where jmeno = '<vaše jméno účtu>';`
+   Správce vidí v Účtu sekci **Správa plateb** s tlačítkem **Potvrdit platbu** (záloha, kdyby automatika nenašla platbu).
+4. **Tajemství pro platby:** Edge Functions → Secrets → přidat `UCET_IBAN` (IBAN vašeho účtu) a `UCET_CISLO`
+   (číslo účtu/kód banky). Volitelně `APP_ORIGIN` = adresa appky (např. `https://<uzivatel>.github.io`).
+5. **Edge Function:** Edge Functions → Deploy new function → název `zalozit-platbu`, obsah
+   `supabase/functions/zalozit-platbu/index.ts`. Nechat zapnuté „Enforce JWT verification“.
+   (Nebo v terminálu: `supabase functions deploy zalozit-platbu`.)
+6. **Automatické ověření plateb:** Edge Function `overeni-platby` (dodává ji session „QR platba a ověření“, má vlastní návod).
+   Do té doby platby potvrzuje správce ručně (bod 3).
+7. **E-maily:** Authentication → URL Configuration → Site URL = adresa appky, do Redirect URLs přidat tutéž adresu.
+   Authentication → Sign In / Providers → Email: zapnout **Confirm email**. Pro větší počet registrací nastavit
+   vlastní SMTP (Authentication → Emails → SMTP Settings), vestavěná služba posílá jen pár e-mailů za hodinu.
+8. **Zapnout registraci:** Authentication → Sign In / Providers → zapnout **Allow new users to sign up**
+   a v `js/config.js` nastavit `registrace: true` (pak verze přes `nastroje/zvys_verze.py` a nahrát).
+9. **Nastavení ceny a platnosti** (kdykoli, bez nového nasazení), SQL Editor:
+   - jednorázově, natrvalo (výchozí): `update public.nastaveni set platnost_dni = null;`
+   - s omezenou platností (jen kdyby se to někdy změnilo): `update public.nastaveni set platnost_dni = 365;`
+   - cena: `update public.nastaveni set cena = 500;`
+   - doklad: `'faktura'` (výchozí, faktura PDF po zaplacení) nebo `update public.nastaveni set doklad = 'potvrzeni';`
+     (bez faktury, jen řádek o platbě v appce)
+10. **Údaje prodávajícího na fakturu** (jen v databázi, nikdy do repa ani do appky). SQL Editor:
+    ```sql
+    insert into public.prodavajici (jmeno, adresa, ico, rejstrik, email)
+    values ('<jméno a příjmení>', '<ulice a č. p.>\n<PSČ obec>', '<IČO, 8 číslic>',
+            '<např. Fyzická osoba zapsaná v živnostenském rejstříku>', '<kontaktní e-mail>')
+    on conflict (id) do update set jmeno = excluded.jmeno, adresa = excluded.adresa, ico = excluded.ico,
+      rejstrik = excluded.rejstrik, email = excluded.email, upraveno = now();
+    ```
+    Údaje vidí jen databáze. Uživatel je dostane až jako součást své faktury. Bez nich se faktura nevystaví a číslo
+    se nespotřebuje. Platby zaplacené dřív se dají doplnit: `select public.vystavit_chybejici_doklady();`.
+    - **Neplátce DPH** (výchozí): na faktuře je „Nejsem plátce DPH.“ a žádná DPH.
+    - **Plátce DPH:** doplnit `dic` (`update public.prodavajici set dic = 'CZ…';`) a zapnout
+      `update public.nastaveni set dph_platce = true, sazba_dph = 21;`. Faktura je pak „Faktura – daňový doklad“
+      se základem a DPH (cena 500 Kč je včetně DPH).
+    - Čísla faktur jdou popořadě bez mezer, zvlášť pro každý rok (`20270001`, `20270002`, …).
+    - Text položky: `update public.nastaveni set predmet = '…';`
+    - **Náležitosti faktury si nechte zkontrolovat od účetní** (údaje, rejstřík, číslování, archivace).
+      Appka je jen vyplní podle nastavení.
+11. **Faktura e-mailem** (nepovinné, bez toho jde faktura stáhnout a sdílet):
+    účet u služby [Resend](https://resend.com) s ověřenou vlastní doménou → Edge Functions → Secrets:
+    `RESEND_API_KEY`, `MAIL_FROM` (např. `Výkresy do CAD <faktury@vase-domena.cz>`), volitelně `OWNER_EMAIL`
+    (skrytá kopie každé faktury vám). Pak nasadit funkci `poslat-doklad` (obsah `supabase/functions/poslat-doklad/index.ts`,
+    „Enforce JWT verification“ zapnuté). Faktura se posílá jen na e-mail účtu, jiný příjemce zadat nejde.
+
+Pořadí je důležité: registraci (bod 8) zapínejte až po migraci (bod 1). Jinak by noví uživatelé měli přístup bez platby.
 - **Nastavení → Testování** (bez placení a bez kamery) slouží k vývoji; běžný uživatel ho nepotřebuje.
 - Jádro je v `py/vykresy/`. Při změně `.py` zvyšte `PY_VERSION` v `js/worker.js` a `VERSION` v `sw.js`.
 - Testy: `tests/run_all.py`; testy appky bez placeného čtení jsou v `nastroje/`.
