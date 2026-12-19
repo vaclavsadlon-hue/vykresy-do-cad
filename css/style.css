@@ -912,3 +912,8 @@ details.adv > .card:first-of-type { margin-top: var(--sp-3); }
 .wiz-nav .btn { flex: 1 1 0; }
 .wiz-nav .btn:only-child { flex-basis: 100%; }
 body.wiz-open { overflow: hidden; }
+
+/* zápis 45: návod pod tlačítkem „Stáhnout nastavení MCP“ */
+.mcp-navod { margin: 8px 0 0; padding-left: 1.3em; }
+.mcp-navod li { margin: 2px 0; }
+#mcpInfo:empty { display: none; }

@@ -1843,6 +1843,42 @@ const App = (() => {
     });
     $('btnStylDel').addEventListener('click', () => { localStorage.removeItem(STYL_KEY); localStorage.removeItem(STYL_KEY + '.info'); renderStyl(); toast('Styl kanceláře odebraný.'); });
     renderStyl((() => { try { return JSON.parse(localStorage.getItem(STYL_KEY + '.info') || 'null'); } catch (e) { return null; } })());
+    // [zápis 45] instalační soubor MCP pro Claude Code: plná verze (se stylem kanceláře) jen pro účet s přístupem
+    const MCP_OBECNE = 'Obecná verze: celá instalace, zkušenosti a učení. Styl kanceláře (hladiny, kóty, písmo) je jen pro zaplacené účty.';
+    const renderMcp = () => { if (!$('mcpInfo').dataset.hotovo) $('mcpInfo').textContent = typeof Cloud !== 'undefined' && Cloud.user ? 'Se zaplaceným účtem se stáhne plná verze se stylem kanceláře.' : MCP_OBECNE; };
+    $('btnMcpSoubor').addEventListener('click', async () => {
+      const btn = $('btnMcpSoubor'); btn.disabled = true;
+      const say = (t) => { $('mcpInfo').textContent = t; $('mcpInfo').dataset.hotovo = '1'; };
+      try {
+        let r = { url: null, duvod: 'ucet' };
+        if (typeof Cloud !== 'undefined' && Cloud.user) { say('Ověřuji přístup…'); r = await Cloud.mcpSouborUrl(); }
+        if (r.url) {
+          try {
+            const res = await fetch(r.url, { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const b = await res.blob();
+            Img.download(new File([b], 'NASTAVENI_AUTOCAD_MCP.md', { type: 'text/markdown' }), 'NASTAVENI_AUTOCAD_MCP.md');
+            op('mcp_soubor', 'stažen instalační soubor MCP (plná verze)', { verze: 'plna', velikost: b.size }, null);
+            say('Stažena plná verze se stylem kanceláře. Přetáhněte ji do Claude Code a napište „postupuj podle tohoto souboru“.');
+            return;
+          } catch (e) { ErrLog.add('mcp soubor – plná verze', e); r = { url: null, duvod: 'sit' }; }
+        }
+        const res = await fetch('autocad/NASTAVENI_AUTOCAD_MCP_obecne.md');        // z cache service workeru i offline
+        if (!res.ok) throw new Error('soubor nejde načíst (HTTP ' + res.status + ')');
+        const b = await res.blob();
+        Img.download(new File([b], 'NASTAVENI_AUTOCAD_MCP.md', { type: 'text/markdown' }), 'NASTAVENI_AUTOCAD_MCP.md');
+        op('mcp_soubor', 'stažen instalační soubor MCP (obecná verze)', { verze: 'obecna', duvod: r.duvod, velikost: b.size }, null);
+        const proc = { ucet: 'Styl kanceláře je pro zaplacené účty – po přihlášení se stáhne plná verze.',
+          pristup: 'Styl kanceláře je pro zaplacené účty – tento účet ho zatím nemá.',
+          offline: 'Bez internetu jde jen obecná verze – plnou se stylem kanceláře stáhnete po připojení.',
+          sit: 'Plnou verzi se teď nepodařilo stáhnout (spojení) – zkuste to znovu později.' }[r.duvod] || '';
+        say(`Stažena obecná verze (bez stylu kanceláře). ${proc} Přetáhněte ji do Claude Code a napište „postupuj podle tohoto souboru“.`);
+      } catch (e) {
+        ErrLog.add('mcp soubor', e); say('Soubor se nepodařilo stáhnout: ' + (e.message || e));
+      } finally { btn.disabled = false; }
+    });
+    renderMcp();
+    if (typeof Cloud !== 'undefined') Cloud.subscribe(renderMcp);
     $('setTest').addEventListener('change', renderDev);
     $('setDiag').addEventListener('change', renderDev);
     const howTo = () => { if (typeof Pruvodce !== 'undefined') Pruvodce.open('foto'); };
