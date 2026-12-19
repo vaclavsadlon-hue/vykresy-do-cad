@@ -1,6 +1,6 @@
 /* Test stažení instalačního souboru MCP (zápis 45) v aplikaci – testovací cloud (?cloud=fake), bez Supabase a bez API.
    Ověřuje: obecná verze pro nepřihlášené / účet bez přístupu / offline, plná verze ze soukromého bucketu přes podepsaný
-   odkaz (zástupné ma_pristup: F.maPristup i zaplacený řádek v platby), RLS skryje soubor bez přístupu, obsah obecné verze
+   odkaz (ma_pristup falešného backendu: F.maPristup i zaplacení přes Cloud._debug.odemknout), RLS skryje soubor bez přístupu, obsah obecné verze
    (kroky 0–9, bez stylu kanceláře) a že je obecná verze v APP_FILES service workeru (offline).
    Spuštění v aplikaci otevřené s ?cloud=fake (konzole):
      document.body.appendChild(Object.assign(document.createElement('script'), { src: 'nastroje/test_mcp_soubor.js?' + Date.now() }))
@@ -59,8 +59,8 @@
     r = await klik();
     ok('bez přístupu: stáhne obecnou verzi', r.text === obecna && /tento účet ho zatím nemá/.test(r.info), r.info);
 
-    /* ---------- zaplacený řádek v platby (zástupné ma_pristup) → plná ---------- */
-    await be().upsert('platby', [{ id: 'p1', stav: 'zaplaceno', castka: 500 }]);
+    /* ---------- zaplaceno přes falešný backend (platbu přepne jen „server“, ne klient) → plná ---------- */
+    await Cloud._debug.odemknout();
     const u1 = await Cloud.mcpSouborUrl();
     ok('zaplaceno (platby): podepsaný odkaz', !!u1.url, JSON.stringify({ ...u1, url: u1.url && u1.url.slice(0, 12) }));
     r = await klik();
