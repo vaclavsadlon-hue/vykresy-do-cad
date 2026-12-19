@@ -97,7 +97,7 @@ const App = (() => {
     if (name === 'review') requestAnimationFrame(() => Review.resize());
     if (name === 'home') renderProjects();
     if (name === 'account') renderAccount();
-    if (name === 'export') { renderExport(); prepareExport(); }
+    if (name === 'export') { renderExport(); prepareExport(); prepareSken(); }
     if (name === 'settings') { renderStorage(); renderDev(); renderNotify(); if (estimateFn) estimateFn(); if (typeof Diag !== 'undefined') Diag.updateInfo(); }
     window.scrollTo(0, 0);
   }
@@ -341,7 +341,7 @@ const App = (() => {
     idle();
     renderReview();
     show('review');
-    toast(`List ${info.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(info.dpi)} DPI. Teď „Přečíst výkres“.`, 5000);
+    toast(`List ${info.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(info.dpi)} DPI. Teď „Přečíst výkres“ – sken jde hned stáhnout tlačítkem „Stáhnout sken“.`, 6000);
   }
 
   async function loadPreview() {
@@ -826,6 +826,7 @@ const App = (() => {
     $('btnRead').dataset.icon = rs && rs.resumable ? 'resume' : 'search';
     $('btnRecalc').disabled = !(project && project.ai); $('btnRecalc').classList.toggle('primary', dirty);
     $('btnImportCC').disabled = !project;
+    $('btnSkenRev').hidden = !project;
     const ai = project && project.ai, res = project && project.result;
     const info = [];
     if (project) info.push(`List ${project.sheet.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(project.sheet.dpi)} DPI (${{ foto: 'fotka', pruchod: 'průjezd', pdf: 'PDF', import: 'import' }[project.sheet.source] || project.sheet.source})`);
@@ -1004,6 +1005,7 @@ const App = (() => {
     $('btnBalikCC').hidden = !project;
     if (lastExport && !lastExport.png && exportFresh()) $('btnDlPng').disabled = true;
     $('btnBackup').disabled = !project;
+    renderSken();
     $('expOpts').hidden = !has;
     $('expImage').value = expOpts.image; $('expPack').value = expOpts.pack; $('expPdf').checked = !!expOpts.pdf;
     $('expLinkBox').hidden = !(has && canLink());
@@ -1014,7 +1016,7 @@ const App = (() => {
       ? `Měřítko 1:${Math.round(r.scale_den)} · zdí ${r.stats.walls} · otvorů ${r.stats.openings} · kót ${r.stats.dims} · místností ${r.rooms.length}<br>` +
         `Ke kontrole: ${r.warnings.filter(w => w.level !== 'info').length} (v DXF hladina KONTROLA)` +
         (lastExport ? `<br>DXF: ${lastExport.report.entities} entit, kontrola souboru – chyb ${lastExport.report.errors}` : '')
-      : 'Výkres ještě není přečtený – jde jen uložit záloha.');
+      : 'Výkres ještě není přečtený – sken jde stáhnout hned (PDF 1:1 nebo PNG níže), DXF až po přečtení.');
     $('expProto').hidden = !lastExport; if (lastExport) $('expProto').textContent = lastExport.protocol;
   }
 
@@ -1187,6 +1189,94 @@ const App = (() => {
       op('podklad', `podklad k překreslení (bez čtení): ${ex.report.podklad} čar`, { report: ex.report });
       toast('Staženo: PODKLAD k překreslení (není hotový výkres).', 6000);
     } catch (e) { error(e, 'export'); }
+  }
+
+  /* ---------------- [zápis 46] sken ke stažení hned po naskenování (bez čtení) ----------------
+     PDF: jedna strana ve skutečné velikosti listu (tisk „Skutečná velikost“ = 1:1, AutoCAD PDFATTACH), PNG s DPI v souboru.
+     Soubory se drží v paměti pro projekt a rozměr listu (jméno souboru se dosadí až při stažení) – sdílení na iPhonu
+     pak proběhne hned po klepnutí, jako u ostatních exportů. */
+  let skenCache = null, skenPreparing = null;
+  const skenKey = () => (project && project.sheet ? `${project.id}:${project.sheet.w}x${project.sheet.h}@${project.sheet.dpi}` : '');
+  const skenReady = () => !!(skenCache && project && skenCache.key === skenKey());
+  async function buildSken() {
+    if (!project) throw new Error('Nejdřív naskenujte výkres.');
+    const key = skenKey();
+    if (skenReady()) return skenCache;
+    if (skenPreparing && skenPreparing.key === key) return skenPreparing.p;
+    const p = (async () => {
+      await ensureSheet();
+      const t0 = Date.now();
+      const ex = await PY.call('export_sken', { name: 'sken' });
+      const files = {};
+      for (const m of ex.files) files[m.role] = { blob: new Blob([ex._bin.subarray(m.offset, m.offset + m.size)], { type: m.type }), ext: m.name.split('.').pop(), type: m.type };
+      skenCache = { key, files, info: ex.info, ms: Date.now() - t0 };
+      return skenCache;
+    })();
+    skenPreparing = { key, p };
+    try { return await p; } finally { if (skenPreparing && skenPreparing.p === p) skenPreparing = null; renderSken(); }
+  }
+  function skenFile(c, role) {
+    const f = c.files[role];
+    return new File([f.blob], `${safeName(project.name)}_sken.${f.ext}`, { type: f.type });
+  }
+  /** připravit na pozadí (obrazovka Export) – jen když je list v jádře, jinak až po klepnutí */
+  function prepareSken() {
+    if (!project || skenReady() || skenPreparing || !PY.isReady || sheetGen !== PY.generation) return;
+    buildSken().catch(e => { console.warn('sken', e); });
+    renderSken();
+  }
+  async function skenNow() {
+    if (skenReady()) return skenCache;
+    busy('Připravuji sken ke stažení…');
+    try { return await buildSken(); } finally { idle(); }
+  }
+  async function skenDl(role) {
+    if (!project) { toast('Nejdřív naskenujte výkres.'); return null; }
+    try {
+      const c = await skenNow();
+      const f = skenFile(c, role);
+      Img.download(f, f.name);
+      const i = role === 'pdf' ? c.info.pdf : c.info.img;
+      op('sken_stazeni', `staženo ${f.name} (${fmtMB(f.size)})`, { druh: role, velikost: f.size, fmt: i.fmt, dpi: i.dpi, page_mm: c.info.paper_mm, ms: c.ms });
+      toast(role === 'pdf' ? `Staženo ${f.name} – list ${c.info.paper_mm.map(v => Math.round(v)).join('×')} mm. Tiskněte ve „Skutečné velikosti“ (100 %).`
+        : `Staženo ${f.name} (${i.fmt === 'png' ? 'PNG' : 'JPEG'}, ${Math.round(i.dpi)} DPI).`, 6000);
+      return f;
+    } catch (e) { error(e, 'export', 'Sken se nepodařilo připravit'); return null; }
+  }
+  /** sdílení PDF skenu (e-mail, Disk, WhatsApp…) – iPhone povolí sdílet jen přímo po klepnutí, proto nejdřív připravit */
+  async function skenShare() {
+    if (!project) { toast('Nejdřív naskenujte výkres.'); return; }
+    if (!skenReady()) {
+      try { await skenNow(); } catch (e) { error(e, 'export', 'Sken se nepodařilo připravit'); return; }
+      toast('Sken je připravený – klepněte znovu na „Sdílet sken“.', 6000);
+      return;
+    }
+    const f = skenFile(skenCache, 'pdf');
+    const can = (fs) => { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: fs })); } catch (e) { return false; } };
+    if (can([f])) {
+      try {
+        await navigator.share({ files: [f] });          // bez title/text (viz share())
+        op('sken_sdileni', `sdílen ${f.name} (${fmtMB(f.size)})`, { velikost: f.size });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        console.warn('share', e);
+      }
+    }
+    Img.download(f, f.name);
+    op('sken_stazeni', `staženo ${f.name} (sdílení nejde)`, { druh: 'pdf', velikost: f.size });
+    toast(`${f.name} je ve Stažených souborech (tady nejde sdílet).`, 6000);
+  }
+  function renderSken() {
+    $('expSken').hidden = !project;
+    $('btnSkenRev').hidden = !project;
+    if (!project) return;
+    const sh = project.sheet, base = `${sh.paper_mm.map(v => Math.round(v)).join('×')} mm, ${Math.round(sh.dpi)} DPI`;
+    const c = skenReady() ? skenCache : null;
+    $('expSkenInfo').textContent = c
+      ? `PDF ${base} (${c.info.pdf.fmt === 'png' ? 'bezztrátově' : 'JPEG ' + Math.round(c.info.pdf.dpi) + ' DPI'}) ${fmtMB(c.files.pdf.blob.size)} · ` +
+        `${c.files.img.ext.toUpperCase()} ${fmtMB(c.files.img.blob.size)}. Tisk ve „Skutečné velikosti“ = 1:1; v AutoCADu PDFATTACH (1 mm listu = 1 jednotka).`
+      : `PDF ve skutečné velikosti listu (${base}) – tisk 1:1 i podklad do AutoCADu. Výkres nemusí být přečtený.${skenPreparing ? ' Připravuji…' : ''}`;
   }
 
   /* ---------------- [zápis 42] čtení ve vlastním Claude Code na PC ---------------- */
@@ -1796,6 +1886,10 @@ const App = (() => {
     $('btnDlTxt').addEventListener('click', () => dl('txt'));
     $('btnBackup').addEventListener('click', backup);
     $('btnPodklad').addEventListener('click', podklad);
+    $('btnSkenPdf').addEventListener('click', () => skenDl('pdf'));
+    $('btnSkenPng').addEventListener('click', () => skenDl('img'));
+    $('btnSkenShare').addEventListener('click', skenShare);
+    $('btnSkenRev').addEventListener('click', () => skenDl('pdf'));
     $('btnBalikCC').addEventListener('click', balikCC);
     $('btnImportCC').addEventListener('click', () => { if (!project) return toast('Nejdřív otevřete projekt.'); $('fileCC').value = ''; $('fileCC').click(); });
     $('fileCC').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) importCC(f); });
@@ -1955,7 +2049,7 @@ const App = (() => {
     setDev, popisOdhadu, kc, askNotify, renderNotify,
     get dev() { return dev; },
     get settings() { return settings; }, get project() { return project; },
-    _debug: { buildExport, balikCC, importCC, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, resultSig, modelReady, readUi, signal, get pendingOrig() { return pendingOrig; } },
+    _debug: { buildExport, buildSken, skenDl, skenShare, get skenCache() { return skenCache; }, balikCC, importCC, readDrawing, preflight, applyRescue, rescueAll, reconstruct, recalc, onSheet, openProject, openCloudProject, readState, afterCrash, saveProject, renderProjects, resultSig, modelReady, readUi, signal, get pendingOrig() { return pendingOrig; } },
   };
 })();
 

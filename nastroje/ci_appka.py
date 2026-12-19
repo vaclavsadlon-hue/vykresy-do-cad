@@ -3,7 +3,7 @@ Testy appky v headless prohlížeči (CI i lokálně) – BEZ API Claude a bez o
 
 python tests/make_synthetic.py        (test spolehlivosti potřebuje tests/data/foto.jpg)
 python nastroje/ci_appka.py           všechny testy
-python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace, platba_qr, overeni_platby, mcp_soubor)
+python nastroje/ci_appka.py uspora    jen vybrané (spolehlivost, historie, odolnost, uspora, balik_cc, registrace, platba_qr, overeni_platby, mcp_soubor, sken_stazeni)
 python nastroje/ci_appka.py --jen-server    jen statický server (testy pak pustit ručně v prohlížeči)
 
 Potřebuje:  pip install playwright==1.55.0  &&  python -m playwright install chromium
@@ -52,6 +52,9 @@ TESTS = {
     # zápis 45: instalační soubor MCP – obecná / plná verze ze soukromého bucketu (zástupné ma_pristup)
     "mcp_soubor": ("index.html?cloud=fake", "nastroje/test_mcp_soubor.js",
                    "() => window.TEST_MCP_SOUBOR && window.TEST_MCP_SOUBOR.running === false", "() => window.TEST_MCP_SOUBOR", 300),
+    # zápis 46: stažení skenu hned po naskenování bez čtení (PDF 1:1, PNG s DPI, sdílení, velký list)
+    "sken_stazeni": ("index.html?cloud=fake", "nastroje/test_sken_stazeni.js",
+                     "() => window.TEST_SKEN && window.TEST_SKEN.running === false", "() => window.TEST_SKEN", 600),
 }
 
 
@@ -202,7 +205,7 @@ def main():
     unknown = [n for n in names if n not in TESTS]
     if unknown:
         ap.error("neznámý test: " + ", ".join(unknown))
-    if "spolehlivost" in names and not os.path.exists(os.path.join(ROOT, "tests", "data", "foto.jpg")):
+    if {"spolehlivost", "sken_stazeni", "balik_cc"} & set(names) and not os.path.exists(os.path.join(ROOT, "tests", "data", "foto.jpg")):
         sys.exit("Chybí tests/data/foto.jpg – spusťte python tests/make_synthetic.py")
     os.makedirs(args.cache, exist_ok=True)
     os.makedirs(args.out, exist_ok=True)

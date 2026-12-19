@@ -1006,6 +1006,43 @@ def to_pdf(sh: Sheet, title: str = "výkres", compress: bool = True) -> bytes:
     return bytes(out)
 
 
+def image_pdf(data: bytes, filt: str, w: int, h: int, page_mm, title: str = "sken", gray: bool = True) -> bytes:
+    """
+    Jednostránkové PDF 1.4 s jedním obrázkem přes celou stranu o rozměru page_mm (sken 1:1, zápis 46).
+      data + filt: 'png' = spojená data IDAT z 8bit šedého PNG (zlib s prediktory PNG – PDF je umí přímo, /Predictor 15);
+                   'dct' = celý soubor JPEG.
+    Rozlišení obrázku v PDF = w / (page_mm[0] / 25,4) DPI – tisk „Skutečná velikost“ dá list 1:1.
+    """
+    if filt not in ("png", "dct"):
+        raise ValueError(f"Neznámý filtr obrázku {filt}")
+    W, H = float(page_mm[0]) * PT, float(page_mm[1]) * PT
+    cs = "/DeviceGray" if gray else "/DeviceRGB"
+    f = (f"/FlateDecode /DecodeParms << /Predictor 15 /Colors {1 if gray else 3} /BitsPerComponent 8 /Columns {int(w)} >>"
+         if filt == "png" else "/DCTDecode")
+    content = f"q {_n(W)} 0 0 {_n(H)} 0 0 cm /Im1 Do Q\n".encode("ascii")
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_n(W)} {_n(H)}] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>").encode(),
+        _stream(content, True),
+        f"<< /Type /XObject /Subtype /Image /Width {int(w)} /Height {int(h)} /ColorSpace {cs} /BitsPerComponent 8 /Filter {f} /Length {len(data)} >>\nstream\n".encode()
+        + data + b"\nendstream",
+        (f"<< /Title {_pdf_str(title)} /Producer {_pdf_str('Digitalizace výkresů – sken 1:1 (pdfout.image_pdf)')} "
+         f"/CreationDate (D:{time.strftime('%Y%m%d%H%M%S')}) >>").encode(),
+    ]
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offs = []
+    for i, ob in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n".encode() + ob + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for o in offs:
+        out += f"{o:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
 
 # ---------------------------------------------------------------- PNG náhled (OpenCV)
 def to_png(sh: Sheet, dpi: float = 100.0, kontrola: bool = False):
